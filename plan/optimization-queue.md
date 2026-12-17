@@ -121,3 +121,18 @@ Slint-кода), thin LTO для nightly. Меньше размер и быст�
 Дальше к цели 30–50 МБ: отпускать кадровые буферы у скрытого окна (macOS ⌘W, Windows-трей), бюджет обложек
 не от размера экрана, кэш глифов Skia 16 → 8 МБ, `opt-level = "s"` для UI-крейта (код 23,5 МБ),
 поиск самого всплеска при запуске (heaptrack не установлен). Для мака — решить про Metal как опцию.
+
+## GPU на Linux: замер 18.12.2026 (b550, 9070 XT, Mesa 26.3, 2560×1440, окно развёрнуто, пауза)
+
+Один бинарник, рендерер через переменную (тестовое дерево, в plus не шло):
+- skia-software: RSS 87 МБ, PSS 81, своя 19, кадровые буферы 28 МБ shm.
+- skia-vulkan (RADV через wgpu): RSS 105, PSS 98, своя 28; libLLVM 25 МБ, libvulkan_radeon 5 МБ, буферов в RSS нет.
+- skia-opengl (radeonsi): RSS 143, PSS 132, своя 45; libLLVM 35 МБ + libgallium 20 МБ.
+- Простой: процессор одинаковый (~0). Полная перерисовка без остановки (SLINT_DEBUG_PERFORMANCE=refresh_full_speed):
+  software 66 кадров/с при 94 % ядра (~14 мс на кадр), Vulkan и GL — 165 кадров/с (герцовка) при 11–13 % ядра.
+- «skia-vulkan» без фичи `renderer-skia-vulkan` молча становится OpenGL (видно по libgallium в maps).
+
+Вывод: на Linux GPU-путь — Vulkan, не GL. Путь к «экономно и плавно»: настройка рендерера при перезапуске
+с откатом на software; гигиена GPU (бюджет кэша Skia, free_gpu_resources у скрытого окна); прямой Skia→Vulkan
+без wgpu с VK_KHR_incremental_present и частичной перерисовкой (vendor); пятно как SkSL на GPU.
+Свой Vulkan-рендерер вместо Skia — нет: постоянная цена сидит в драйвере, а не в Skia.
