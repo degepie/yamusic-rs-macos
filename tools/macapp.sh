@@ -52,7 +52,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
-# Бандл не переподписываем: бинарник уже подписан компоновщиком (ad-hoc), и его подпись
-# зависит только от кода. Подпись бандла включала бы значок и Info.plist, и после любой
-# пересборки Keychain снова спрашивал бы пароль.
+# Подпись. Keychain узнаёт приложение по подписи: с сертификатом Apple Development — по
+# идентификатору и команде, и «Всегда разрешать» действует и на следующие сборки. Без
+# сертификата остаётся ad-hoc-подпись компоновщика: она меняется с кодом, и после каждой
+# сборки с новым кодом Keychain дважды спрашивает пароль. Бандл в этом случае не
+# переподписываем, чтобы смена значка или Info.plist подпись не меняла.
+# Сертификат можно задать явно: MACOS_SIGN_IDENTITY="Apple Development: …".
+IDENTITY=${MACOS_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
+  | sed -n 's/.*"\(Apple Development: .*\)"$/\1/p' | head -1)}
+if [ -n "$IDENTITY" ]; then
+  codesign --force --sign "$IDENTITY" --identifier io.github.yamusic-rs --timestamp=none "$APP"
+  echo "подписано: $IDENTITY"
+else
+  echo "сертификата Apple Development нет — ad-hoc-подпись компоновщика"
+fi
 echo "$APP"
