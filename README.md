@@ -166,7 +166,7 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 (macOS 27.2): приложение занимает 28 МБ на диске, через 7 минут на главной — 76 МБ памяти (phys_footprint,
 как в Мониторинге системы). Свежая сборка
 каждого коммита ветки `plus` — в пререлизе [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).
-Собрать самому: `sh tools/macapp.sh`, результат — `target/macos/Яндекс Музыка RS.app`.
+Собрать самому: `PROFILE=release sh tools/macapp.sh` (без `PROFILE` — быстрая пробная сборка), результат — `target/macos/Яндекс Музыка RS.app`.
 
 ## Где работает
 
