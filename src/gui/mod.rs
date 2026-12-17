@@ -282,11 +282,26 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     if !start_hidden {
         reveal(&ui);
     }
+    // Что сделать перед выходом. Один раз: на macOS выход через AppKit (⌘Q, Dock) зовёт это
+    // из делегата, и тогда процесс кончается там же, до кода после цикла.
+    let finish = {
+        let (ui, places, player, done) = (ui.as_weak(), places.clone(), player.clone(), Rc::new(Cell::new(false)));
+        move || {
+            if done.replace(true) {
+                return;
+            }
+            player.leave();
+            if let Some(ui) = ui.upgrade() {
+                save_places(&ui, &places);
+            }
+            with_ctx(|c| c.flush_saves());
+            sys::cleanup();
+        }
+    };
+    #[cfg(target_os = "macos")]
+    sys::on_terminate(finish.clone());
     slint::run_event_loop_until_quit()?;
-    player.leave();
-    save_places(&ui, &places);
-    with_ctx(|c| c.flush_saves());
-    sys::cleanup();
+    finish();
     // Фоновые потоки (аудио, сеть, обложки) не ждём: иначе процесс может остаться
     // без окна и держать мьютекс, и следующий запуск молча закроется.
     std::process::exit(0)

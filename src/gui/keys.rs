@@ -379,11 +379,17 @@ pub(super) fn on_key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
             had.is_some()
         });
     }
-    // Ctrl+Q — выход, как у других приложений Linux и Windows; работает и в поле ввода.
-    // На macOS выход — ⌘Q из меню приложения.
-    if cfg!(not(target_os = "macos")) && code == KeyCode::KeyQ && !repeat && MODS.get() == ModifiersState::CONTROL {
+    // Ctrl+Q — выход на всех системах, на macOS ещё и ⌘Q; работает и в поле ввода. Обычно ⌘Q
+    // перехватывает меню приложения раньше окна (выход через applicationShouldTerminate:), сюда
+    // оно доходит, только если меню не сработало. Путь один: shell::quit, потом сохранение.
+    if !repeat && quits(code, MODS.get()) {
         super::shell::quit();
         return true;
+    }
+    // macOS: ⌘F поиск, ⌘, настройки, ⌘W спрятать окно, ⌘M свернуть. По физической клавише, как и
+    // остальные, поэтому работают и в русской раскладке, и при фокусе в поле ввода. ⌘Q — из меню.
+    if cfg!(target_os = "macos") && MODS.get() == ModifiersState::SUPER {
+        return !repeat && command(code);
     }
     // Удерживают клавишу без повтора (K, W, Esc…), нажатие которой уже забрали. Иначе
     // удержанный Esc, закрыв меню, дошёл бы до полноэкранного плеера и закрыл бы и его.
@@ -407,6 +413,41 @@ pub(super) fn on_key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
             }
         });
     }
+    done
+}
+
+/// Ctrl+Q, а на macOS и ⌘Q: выход из приложения.
+fn quits(code: KeyCode, mods: ModifiersState) -> bool {
+    code == KeyCode::KeyQ && (mods == ModifiersState::CONTROL || (cfg!(target_os = "macos") && mods == ModifiersState::SUPER))
+}
+
+/// Сочетание с ⌘ на macOS. `false` — не наше (⌘C, ⌘V и другие достаются полю ввода).
+fn command(code: KeyCode) -> bool {
+    let mut done = false;
+    with_ctx(|c| {
+        let ui = c.ui();
+        let app = ui.global::<App>();
+        done = match code {
+            KeyCode::KeyF if !app.get_logged_out() => {
+                app.invoke_navigate(Page::Search);
+                true
+            }
+            KeyCode::Comma if !app.get_logged_out() => {
+                app.set_account_open(false);
+                app.invoke_navigate(Page::Settings);
+                true
+            }
+            KeyCode::KeyW => {
+                app.invoke_close();
+                true
+            }
+            KeyCode::KeyM => {
+                app.invoke_minimize();
+                true
+            }
+            _ => false,
+        };
+    });
     done
 }
 
@@ -543,6 +584,16 @@ mod tests {
             assert_eq!(action(KeyCode::KeyK, m, false), None);
             assert_eq!(action(KeyCode::ArrowRight, m, false), None);
         }
+    }
+
+    #[test]
+    fn ctrl_q_and_cmd_q_quit() {
+        assert!(quits(KeyCode::KeyQ, ModifiersState::CONTROL));
+        assert_eq!(quits(KeyCode::KeyQ, ModifiersState::SUPER), cfg!(target_os = "macos"));
+        for m in [ModifiersState::empty(), ModifiersState::ALT, ModifiersState::SHIFT, ModifiersState::CONTROL | ModifiersState::SHIFT] {
+            assert!(!quits(KeyCode::KeyQ, m), "{m:?}+Q");
+        }
+        assert!(!quits(KeyCode::KeyW, ModifiersState::CONTROL));
     }
 
     #[test]
