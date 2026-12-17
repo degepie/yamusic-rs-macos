@@ -207,7 +207,12 @@ pub(super) fn crop(crop: [f32; 4]) {
 pub(super) fn hidden() {
     GPU.with_borrow_mut(|g| {
         g.shown = false;
-        g.pending = None;
+        // Брошенный кадр — тоже «показан»: иначе поток ждёт подтверждения и встаёт навсегда.
+        if g.pending.take().is_some() {
+            if let Some(v) = &g.vibe {
+                v.frame_shown();
+            }
+        }
     });
 }
 
