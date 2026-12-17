@@ -18,7 +18,7 @@ Everything else is upstream, checked against it nightly.
 [![fresh](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fbuild.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly)
 [![upstream](https://img.shields.io/badge/upstream-SpolzerMod%2Fyamusic--rs-2b2b30?labelColor=1c1c1f&logo=github)](https://github.com/SpolzerMod/yamusic-rs)
 
-<a href="https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip"><img height="40" alt="macOS" src="https://img.shields.io/badge/macOS-download%20.app-ffd60a?style=for-the-badge&logo=apple&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
+<a href="https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg"><img height="40" alt="macOS" src="https://img.shields.io/badge/macOS-download%20.dmg-ffd60a?style=for-the-badge&logo=apple&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
 <a href="https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-x86_64.AppImage"><img height="40" alt="Linux AppImage" src="https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20Wayland%20fix-ffd60a?style=for-the-badge&logo=linux&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
 <a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest"><img height="40" alt="Windows, Android" src="https://img.shields.io/badge/Windows%20%C2%B7%20Android-from%20upstream-ffd60a?style=for-the-badge&logo=github&logoColor=white&labelColor=1c1c1f"></a>
 
@@ -145,8 +145,8 @@ the notification. New versions show up in the profile, the APK installs over the
 
 ### macOS
 
-Download [`yamusic-rs-macos-arm64.zip`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip) (Apple Silicon, macOS 11+),
-unzip and move «Яндекс Музыка RS» to Applications. The build is ad-hoc signed and not notarized, so clear
+Download [`yamusic-rs-macos-arm64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg) (Apple Silicon, macOS 11+),
+open it and drag «Яндекс Музыка RS» to Applications (a [`.zip`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip) is there too). The build is ad-hoc signed and not notarized, so clear
 the quarantine flag before the first launch:
 
 ```bash
