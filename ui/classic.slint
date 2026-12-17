@@ -600,7 +600,7 @@ export component ClassicShell inherits Rectangle {
         clip: true;
 
         // Строка заголовка: значок 20 или «Назад» в колонке 48 и название 12.
-        if !root.back && Classic.hdr > 0: Image {
+        if !root.back && Classic.inline-back: Image {
             x: 14px;
             y: 6px;
             width: 20px;
@@ -609,9 +609,9 @@ export component ClassicShell inherits Rectangle {
         }
         if root.back: Rectangle {
             x: 0;
-            y: Classic.hdr > 0 ? 0px : 48px;
+            y: Classic.inline-back ? 0px : Classic.hdr + 48px;
             width: Classic.pane-compact;
-            height: Classic.hdr > 0 ? 32px : 40px;
+            height: Classic.inline-back ? 32px : 40px;
             background: back-ta.has-hover ? Classic.pane-hover : transparent;
             Icon {
                 size: 12px;
@@ -623,7 +623,7 @@ export component ClassicShell inherits Rectangle {
                 clicked => { App.go-back(); }
             }
         }
-        if !compact && Classic.hdr > 0: Text {
+        if !compact && Classic.inline-back: Text {
             x: 60px;
             y: 0;
             height: 32px;
@@ -656,7 +656,7 @@ export component ClassicShell inherits Rectangle {
 
         VerticalLayout {
             x: 0;
-            y: Classic.hdr > 0 ? 92px : root.back ? 96px : 60px;
+            y: Classic.inline-back ? 92px : Classic.hdr + (root.back ? 96px : 60px);
             width: parent.width;
             alignment: start;
             if !App.hide-nav-trends: NavItem {

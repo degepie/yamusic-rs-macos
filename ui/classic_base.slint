@@ -50,6 +50,10 @@ export global Classic {
     // Строка заголовка 32 (без системной рамки) и строка поиска 48.
     out property <length> hdr: !App.system-frame || App.mini ? 32px : 0px;
     out property <length> top: hdr + 48px;
+    // macOS: в строке заголовка системный «светофор», значок и название не рисуем,
+    // а «Назад» уходит под гамбургер, как без строки заголовка.
+    out property <bool> lights: App.native-frame && !App.mini;
+    out property <bool> inline-back: hdr > 0 && !lights;
     out property <length> page-pad: 32px;
     public pure function page-w(width: length) -> length {
         return min(1280px, width - 2 * page-pad);
