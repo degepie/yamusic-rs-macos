@@ -2,22 +2,24 @@
 
 <img src="docs/logo.png" width="112" height="112" alt="">
 
-# Яндекс Музыка RS
+# Яндекс Музыка RS для macOS
 
-Яндекс Музыка в одном exe на 26 МБ: тот же интерфейс, но в 13 раз меньше памяти.
+Неофициальный клиент Яндекс Музыки для Mac: тот же интерфейс, что у официального приложения,
+но в одном лёгком .app на Rust вместо Electron.
 
 **Русский** · [English](README.en.md)
 
-Форк [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs): своя сборка под macOS (медиаклавиши, «Сейчас играет», токены в Keychain)
-и фикс зависания окна на Wayland. Всё остальное — как в оригинале, он сверяется с ним каждую ночь.
+Форк [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) с приложением для macOS на Apple Silicon:
+медиаклавиши, «Сейчас играет» в пункте управления, токены в Keychain. Заодно — фикс зависания окна на Linux/Wayland.
+Всё остальное — как в оригинале, форк сверяется с ним каждую ночь.
 
-[![сборка](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-plus/plus.yml?branch=plus&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/actions/workflows/plus.yml)
-[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-plus%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/compare/plus...SpolzerMod:yamusic-rs:main)
-[![fresh](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-plus%2Fbadges%2Fbuild.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/releases/tag/nightly)
+[![сборка](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/plus.yml?branch=plus&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/plus.yml)
+[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/compare/plus...SpolzerMod:yamusic-rs:main)
+[![fresh](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fbuild.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly)
 [![оригинал](https://img.shields.io/badge/%D0%BE%D1%80%D0%B8%D0%B3%D0%B8%D0%BD%D0%B0%D0%BB-SpolzerMod%2Fyamusic--rs-2b2b30?labelColor=1c1c1f&logo=github)](https://github.com/SpolzerMod/yamusic-rs)
 
-<a href="https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-macos-arm64.zip"><img height="40" alt="macOS" src="https://img.shields.io/badge/macOS-%D1%81%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20.app-ffd60a?style=for-the-badge&logo=apple&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
-<a href="https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-x86_64.AppImage"><img height="40" alt="Linux AppImage" src="https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20Wayland--%D1%84%D0%B8%D0%BA%D1%81-ffd60a?style=for-the-badge&logo=linux&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
+<a href="https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip"><img height="40" alt="macOS" src="https://img.shields.io/badge/macOS-%D1%81%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20.app-ffd60a?style=for-the-badge&logo=apple&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
+<a href="https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-x86_64.AppImage"><img height="40" alt="Linux AppImage" src="https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20Wayland--%D1%84%D0%B8%D0%BA%D1%81-ffd60a?style=for-the-badge&logo=linux&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
 <a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest"><img height="40" alt="Windows, Android" src="https://img.shields.io/badge/Windows%20%C2%B7%20Android-%D1%83%20%D0%BE%D1%80%D0%B8%D0%B3%D0%B8%D0%BD%D0%B0%D0%BB%D0%B0-ffd60a?style=for-the-badge&logo=github&logoColor=white&labelColor=1c1c1f"></a>
 
 <br><br>
@@ -144,7 +146,7 @@ Windows 11, Core i3-13100, 2560×1440 с масштабом 125%, окно 1280�
 
 ### macOS
 
-Скачайте [`yamusic-rs-macos-arm64.zip`](https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-macos-arm64.zip) (Apple Silicon, macOS 11+),
+Скачайте [`yamusic-rs-macos-arm64.zip`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip) (Apple Silicon, macOS 11+),
 распакуйте и перенесите «Яндекс Музыка RS» в «Программы». Сборка подписана ad-hoc, без нотаризации, поэтому
 перед первым запуском снимите карантин:
 
@@ -153,7 +155,7 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 ```
 
 Токены лежат в Keychain, медиаклавиши и «Сейчас играет» в пункте управления работают. Свежая сборка
-каждого коммита ветки `plus` — в пререлизе [nightly](https://github.com/degepie/yamusic-rs-plus/releases/tag/nightly).
+каждого коммита ветки `plus` — в пререлизе [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).
 Собрать самому: `sh tools/macapp.sh`, результат — `target/macos/Яндекс Музыка RS.app`.
 
 ## Где работает
@@ -222,8 +224,8 @@ RS — обычная программа: интерфейс на [Slint](https:
 ## Разработка
 
 ```bash
-git clone https://github.com/degepie/yamusic-rs-plus
-cd yamusic-rs-plus
+git clone https://github.com/degepie/yamusic-rs-macos
+cd yamusic-rs-macos
 cargo run-fast
 ```
 

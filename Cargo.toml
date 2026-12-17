@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-only"
 description = "Яндекс Музыка RS — неофициальный клиент Яндекс Музыки на Rust"
-repository = "https://github.com/degepie/yamusic-rs-plus"
+repository = "https://github.com/degepie/yamusic-rs-macos"
 
 [workspace]
 members = [".", "crates/core"]
