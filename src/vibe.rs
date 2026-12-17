@@ -809,9 +809,29 @@ pub enum Msg {
     Crop([usize; 4]),
 }
 
+/// Параметры кадра для шейдера на видеокарте (`gui::vibe_gpu`): время, прозрачность, число
+/// кругов, шесть цветов, звук и вспышки — `struct Wave` в `vibe.wgsl`, по 16 байт на строку.
+#[derive(Clone, Copy)]
+pub struct GpuFrame(pub [[f32; 4]; 9]);
+
+impl Uniforms {
+    fn gpu(&self, circles: usize, opacity: f32) -> GpuFrame {
+        let mut rows = [[0.0; 4]; 9];
+        rows[0] = [self.time, opacity, circles.min(3) as f32, 0.0];
+        for (row, c) in rows[1..7].iter_mut().zip(self.colors) {
+            row[..3].copy_from_slice(&c);
+        }
+        rows[7][..3].copy_from_slice(&self.audio);
+        rows[8][..3].copy_from_slice(&self.react);
+        GpuFrame(rows)
+    }
+}
+
 /// Что поток анимации сообщает интерфейсу.
 pub enum Event {
     Frame(Frame),
+    /// Кадр рисует видеокарта: потоку остаётся состояние, пиксели считает шейдер.
+    Gpu(GpuFrame),
     /// Кадры не успевают даже с двумя кругами: дальше показывать неподвижную картинку.
     Fallback,
 }
@@ -821,15 +841,23 @@ pub struct Vibe {
     tx: Sender<Msg>,
     /// Интерфейс ещё не забрал прошлый кадр: новый рисовать незачем.
     busy: Arc<AtomicBool>,
+    /// Пиксели считает видеокарта (`gui::vibe_gpu`): поток шлёт только параметры кадра.
+    gpu: Arc<AtomicBool>,
 }
 
 impl Vibe {
     pub fn spawn(emit: impl Fn(Event) + Send + 'static) -> Vibe {
         let (tx, rx) = channel();
         let busy = Arc::new(AtomicBool::new(false));
-        let flag = busy.clone();
-        std::thread::Builder::new().name("vibe".into()).spawn(move || run(rx, flag, emit)).expect("vibe thread");
-        Vibe { tx, busy }
+        let gpu = Arc::new(AtomicBool::new(false));
+        let (flag, on_gpu) = (busy.clone(), gpu.clone());
+        std::thread::Builder::new().name("vibe".into()).spawn(move || run(rx, flag, on_gpu, emit)).expect("vibe thread");
+        Vibe { tx, busy, gpu }
+    }
+
+    /// Видеокарта готова рисовать пятно (или перестала): со следующего кадра.
+    pub fn set_gpu(&self, on: bool) {
+        self.gpu.store(on, Ordering::Release);
     }
 
     pub fn send(&self, msg: Msg) {
@@ -842,7 +870,7 @@ impl Vibe {
     }
 }
 
-fn run(rx: Receiver<Msg>, busy: Arc<AtomicBool>, emit: impl Fn(Event)) {
+fn run(rx: Receiver<Msg>, busy: Arc<AtomicBool>, gpu: Arc<AtomicBool>, emit: impl Fn(Event)) {
     let mut rng = Rng::new();
     let mut state = State::new(&mut rng);
     let mut renderer: Option<Renderer> = None;
@@ -948,6 +976,13 @@ fn run(rx: Receiver<Msg>, busy: Arc<AtomicBool>, emit: impl Fn(Event)) {
         }
         let fade = (now.duration_since(shown_at).as_secs_f32() * 1000.0 / FADE_MS).min(1.0);
         let opacity = OPACITY * cubic_bezier(0.42, 0.0, 0.58, 1.0, fade);
+        if gpu.load(Ordering::Acquire) {
+            // Таблицы и холст процессору больше не нужны, замер скорости — тоже.
+            renderer = None;
+            emit(Event::Gpu(state.uniforms().gpu(3, opacity)));
+            rested = !playing && fade >= 1.0 && state.resting();
+            continue;
+        }
         let frame = renderer.get_or_insert_with(|| Renderer::new(RES)).frame(&state.uniforms(), circles, opacity, crop);
         emit(Event::Frame(frame));
         // На паузе пятно доходит до покоя и замирает: у оригинала оно и дальше медленно

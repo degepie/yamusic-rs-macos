@@ -497,6 +497,8 @@ impl Ctx {
             let handle = crate::vibe::Vibe::spawn(move |event| {
                 let _ = weak.upgrade_in_event_loop(move |ui| with_ctx(|c| c.on_vibe_event(&ui, event)));
             });
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            crate::gui::vibe_gpu::bind(&handle);
             let crop = self.st.borrow().wave.vibe.crop;
             if crop[2] > crop[0] {
                 handle.send(Msg::Crop(crop));
@@ -526,6 +528,8 @@ impl Ctx {
             handle.send(Msg::Mount(mounted));
             if !mounted {
                 app.set_vibe_frame(Image::default());
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                crate::gui::vibe_gpu::hidden();
             }
         }
     }
@@ -537,7 +541,16 @@ impl Ctx {
         let v = &mut st.wave.vibe;
         match event {
             // Кадр, пришедший после ухода со страницы, не нужен.
-            Event::Frame(_) if !v.mounted => {}
+            Event::Frame(_) | Event::Gpu(_) if !v.mounted => {}
+            // Кадр нарисует видеокарта перед перерисовкой окна и сама скажет потоку, что показала.
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Event::Gpu(frame) => {
+                drop(st);
+                crate::gui::vibe_gpu::submit(ui, frame);
+                return;
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Event::Gpu(_) => {}
             Event::Frame(frame) => {
                 // Место кадра на холсте — долями его стороны.
                 let side = crate::vibe::RES as f32;
