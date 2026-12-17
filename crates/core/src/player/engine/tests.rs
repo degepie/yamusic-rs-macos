@@ -345,3 +345,24 @@ fn stream_and_decode() {
     let samples = dec.take(44100).count();
     assert!(samples > 1000);
 }
+
+#[test]
+fn output_is_released_only_after_a_long_pause() {
+    let t0 = Instant::now();
+    assert!(!super::output::should_release(None, t0));
+    assert!(!super::output::should_release(Some(t0), t0 + RELEASE_AFTER_PAUSE - Duration::from_millis(1)));
+    assert!(super::output::should_release(Some(t0), t0 + RELEASE_AFTER_PAUSE));
+}
+
+#[test]
+fn release_keeps_position_for_seek_and_resume() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    e.loaded = true;
+    e.held_pos = Some(12.0);
+    e.release_output();
+    assert!(e.audio.is_none());
+    assert_eq!(e.held_pos, Some(12.0));
+    e.handle(Msg::Cmd(Cmd::Seek(30.0)));
+    assert!(e.audio.is_none());
+    assert_eq!(e.held_pos, Some(30.0));
+}

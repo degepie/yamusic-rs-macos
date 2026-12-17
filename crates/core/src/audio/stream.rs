@@ -277,6 +277,13 @@ pub struct Reader {
     pos: u64,
 }
 
+impl Reader {
+    /// Полная длина файла, если сервер её назвал.
+    pub fn len(&self) -> Option<u64> {
+        self.buf.state.lock().unwrap().len
+    }
+}
+
 impl Read for Reader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let st = self.buf.wait_past(self.pos).inspect_err(|e| {

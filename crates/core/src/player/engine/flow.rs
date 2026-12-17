@@ -187,11 +187,19 @@ impl Engine {
         }
     }
 
-    pub(super) fn prev(&mut self) {
-        if self.loaded && self.pos() > 4.0 {
-            if let Some(s) = self.sink() {
+    /// В начало трека; если выход отпущен на паузе — в начало откроется при Play.
+    fn rewind(&mut self) {
+        match self.sink() {
+            Some(s) => {
                 let _ = s.try_seek(Duration::ZERO);
             }
+            None => self.held_pos = Some(0.0),
+        }
+    }
+
+    pub(super) fn prev(&mut self) {
+        if self.loaded && self.pos() > 4.0 {
+            self.rewind();
             return;
         }
         if let Some(p) = self.q.pop_prev() {
@@ -200,9 +208,7 @@ impl Engine {
             self.q.current = Some(p);
             self.start_current();
         } else if self.loaded {
-            if let Some(s) = self.sink() {
-                let _ = s.try_seek(Duration::ZERO);
-            }
+            self.rewind();
         }
     }
 
