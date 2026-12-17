@@ -117,6 +117,38 @@ pub fn hide(w: &slint::Window) {
 
 thread_local! {
     static REOPEN: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+    static TERMINATE: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Выход через AppKit: ⌘Q и «Завершить» из меню, «Завершить» в Dock, выход из системы. Так
+/// процесс кончается в terminate: и до кода после цикла событий не доходит, поэтому `f`
+/// (сохранить окно и настройки) зовём из applicationShouldTerminate: и сразу разрешаем выход.
+pub fn on_terminate(f: impl Fn() + 'static) {
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{sel, MainThreadMarker};
+    use objc2_app_kit::NSApplication;
+
+    unsafe extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        TERMINATE.with(|t| {
+            if let Some(f) = t.borrow().as_ref() {
+                f();
+            }
+        });
+        1 // NSTerminateNow
+    }
+
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    TERMINATE.with(|t| *t.borrow_mut() = Some(Box::new(f)));
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(delegate) = app.delegate() else { return };
+    let obj: &AnyObject = (*delegate).as_ref();
+    let cls = obj.class() as *const _ as *mut objc2::runtime::AnyClass;
+    let imp: Imp = unsafe {
+        std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize, Imp>(should_terminate)
+    };
+    unsafe { objc2::ffi::class_addMethod(cls, sel!(applicationShouldTerminate:), imp, c"Q@:@".as_ptr()) };
+    app.setDelegate(None);
+    app.setDelegate(Some(&delegate));
 }
 
 /// Клик по значку в Dock, когда окно спрятано (applicationShouldHandleReopen:hasVisibleWindows:).

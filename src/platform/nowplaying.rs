@@ -9,7 +9,8 @@ use objc2::runtime::AnyObject;
 use objc2::AllocAnyThread;
 use objc2_app_kit::NSImage;
 use objc2_core_foundation::CGSize;
-use objc2_foundation::{NSData, NSMutableDictionary, NSNumber, NSString};
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2_foundation::{NSActivityOptions, NSData, NSMutableDictionary, NSNumber, NSProcessInfo, NSString};
 use objc2_media_player::{
     MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
     MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork, MPMediaItemPropertyPlaybackDuration,
@@ -87,6 +88,7 @@ fn run(player: Player) {
     let mut meta: Option<Meta> = None;
     let mut last_playing: Option<bool> = None;
     let mut last_pos: Option<(Instant, f32)> = None;
+    let mut awake: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>> = None;
 
     loop {
         let s = player.state();
@@ -153,7 +155,25 @@ fn run(player: Player) {
             }
         }
 
+        keep_awake(&mut awake, meta.is_some() && s.playing);
         std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// App Nap: пока звук играет, система не притормаживает процесс со скрытым окном (иначе
+/// звук может заикаться). На паузе отпускаем, и приложение снова может уснуть. Mac при
+/// этом засыпает как обычно: режим UserInitiatedAllowingIdleSystemSleep.
+fn keep_awake(awake: &mut Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>, playing: bool) {
+    if playing == awake.is_some() {
+        return;
+    }
+    let info = NSProcessInfo::processInfo();
+    match awake.take() {
+        Some(activity) => unsafe { info.endActivity(&activity) },
+        None => {
+            let reason = NSString::from_str("Воспроизведение музыки");
+            *awake = Some(info.beginActivityWithOptions_reason(NSActivityOptions::UserInitiatedAllowingIdleSystemSleep, &reason));
+        }
     }
 }
 
