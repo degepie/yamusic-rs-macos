@@ -72,7 +72,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/plus' }}
       # Сертификата в CI нет — macapp.sh оставляет ad-hoc-подпись компоновщика.
-      - run: sh tools/macapp.sh
+      - run: PROFILE=release sh tools/macapp.sh
       # ditto сохраняет права и симлинки бандла; zip из upload-artifact их теряет.
       - name: Архив .app
         run: ditto -c -k --keepParent "target/macos/Яндекс Музыка RS.app" target/macos/yamusic-rs-macos-arm64.zip
