@@ -430,6 +430,14 @@ fn command(code: KeyCode) -> bool {
         done = match code {
             KeyCode::KeyF if !app.get_logged_out() => {
                 app.invoke_navigate(Page::Search);
+                // Страница поиска появляется к следующему кадру: фокус в поле после него.
+                let weak = ui.as_weak();
+                Timer::single_shot(Duration::from_millis(80), move || {
+                    if let Some(ui) = weak.upgrade() {
+                        let app = ui.global::<App>();
+                        app.set_search_focus(app.get_search_focus() + 1);
+                    }
+                });
                 true
             }
             KeyCode::Comma if !app.get_logged_out() => {

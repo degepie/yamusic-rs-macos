@@ -14,6 +14,9 @@ export component SearchPage inherits Rectangle {
     property <length> header-h: typing ? 92px : 172px;
     property <length> col-w: (self.width - 2 * pad - 24px) / 2;
     property <bool> tracks-only: App.search-tracks-only;
+    // ⌘F: поле поиска получает фокус.
+    property <int> focus-tick: App.search-focus;
+    changed focus-tick => { field.focus(); }
     changed tracks-only => {
         if !App.scroll-hold {
             flick.content-y = 0px;
