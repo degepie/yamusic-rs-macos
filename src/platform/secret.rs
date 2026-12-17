@@ -142,79 +142,83 @@ mod keyring {
     }
 }
 
-/// Keychain macOS: generic password, служба `yamusic-rs.token`, учётная запись — имя секрета.
+/// Keychain macOS: оба токена в одной записи (служба `yamusic-rs.token`, учётная запись
+/// `tokens`, значение — JSON `{имя: секрет}`).
 ///
-/// Сборка подписана ad-hoc, и подпись меняется с каждой сборкой. Запись, созданная самим
-/// приложением, доверяет только той подписи, поэтому после обновления macOS спрашивала бы
-/// пароль связки на каждое чтение. Поэтому запись создаёт `security` с `-A` (читать может любое
-/// приложение пользователя — как Secret Service на Linux), а секрет уходит ему через stdin,
-/// не в аргументах процесса.
+/// Сборка подписана ad-hoc, подпись меняется с каждой сборкой, и после обновления macOS один
+/// раз спрашивает пароль связки («Всегда разрешать» — до следующего обновления). Одна запись
+/// вместо двух — один запрос, а не два. Прочитанное держим в памяти и в связку больше не ходим.
 #[cfg(target_os = "macos")]
 mod keychain {
-    use security_framework::passwords::{delete_generic_password, get_generic_password};
-    use std::collections::HashMap;
-    use std::io::Write;
-    use std::process::{Command, Stdio};
+    use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     const SERVICE: &str = "yamusic-rs.token";
-    /// Что уже прочитано или записано: конфиг сохраняется часто, а запись — это запуск `security`.
-    static STORED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    const ACCOUNT: &str = "tokens";
+    /// Содержимое записи; None — ещё не читали.
+    static CACHE: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
 
-    fn quote(s: &str) -> String {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    fn read() -> BTreeMap<String, String> {
+        if let Ok(raw) = get_generic_password(SERVICE, ACCOUNT) {
+            return serde_json::from_slice(&raw).unwrap_or_default();
+        }
+        // Сборки до 17.12 хранили каждый токен отдельной записью: переносим и удаляем их.
+        let mut map = BTreeMap::new();
+        for name in ["token", "refresh"] {
+            if let Some(v) = get_generic_password(SERVICE, name).ok().and_then(|v| String::from_utf8(v).ok()) {
+                map.insert(name.to_string(), v);
+            }
+        }
+        if !map.is_empty() && write(&map) {
+            for name in ["token", "refresh"] {
+                let _ = delete_generic_password(SERVICE, name);
+            }
+        }
+        map
     }
 
-    fn label(name: &str) -> String {
-        let what = if name == "refresh" { "токен обновления" } else { "токен входа" };
-        format!("{}: {what}", env!("APP_NAME"))
+    fn write(map: &BTreeMap<String, String>) -> bool {
+        if map.is_empty() {
+            let _ = delete_generic_password(SERVICE, ACCOUNT);
+            return true;
+        }
+        let Ok(raw) = serde_json::to_vec(map) else { return false };
+        set_generic_password(SERVICE, ACCOUNT, &raw).is_ok()
+    }
+
+    fn with<R>(f: impl FnOnce(&mut BTreeMap<String, String>) -> R) -> R {
+        let mut cache = CACHE.lock().unwrap();
+        f(cache.get_or_insert_with(read))
     }
 
     pub fn store(name: &str, plain: &str) -> bool {
-        let mut cache = STORED.lock().unwrap();
-        let cache = cache.get_or_insert_with(HashMap::new);
-        if cache.get(name).is_some_and(|v| v == plain) {
-            return true;
-        }
-        let line = format!(
-            "add-generic-password -U -A -s {} -a {} -l {} -w {}\n",
-            quote(SERVICE),
-            quote(name),
-            quote(&label(name)),
-            quote(plain)
-        );
-        let ok = Command::new("/usr/bin/security")
-            .arg("-i")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .and_then(|mut child| {
-                child.stdin.take().unwrap().write_all(line.as_bytes())?;
-                child.wait()
-            })
-            .is_ok_and(|st| st.success());
-        let ok = ok && get_generic_password(SERVICE, name).is_ok_and(|v| v == plain.as_bytes());
-        if ok {
-            cache.insert(name.to_string(), plain.to_string());
-        }
-        ok
+        with(|map| {
+            if map.get(name).is_some_and(|v| v == plain) {
+                return true;
+            }
+            let old = map.insert(name.to_string(), plain.to_string());
+            let ok = write(map);
+            if !ok {
+                match old {
+                    Some(v) => map.insert(name.to_string(), v),
+                    None => map.remove(name),
+                };
+            }
+            ok
+        })
     }
 
     pub fn load(name: &str) -> Option<String> {
-        if let Some(v) = STORED.lock().unwrap().as_ref().and_then(|c| c.get(name)) {
-            return Some(v.clone());
-        }
-        let value = String::from_utf8(get_generic_password(SERVICE, name).ok()?).ok()?;
-        STORED.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_string(), value.clone());
-        Some(value)
+        with(|map| map.get(name).cloned())
     }
 
     pub fn remove(name: &str) {
-        let _ = delete_generic_password(SERVICE, name);
-        if let Some(c) = STORED.lock().unwrap().as_mut() {
-            c.remove(name);
-        }
+        with(|map| {
+            if map.remove(name).is_some() {
+                write(map);
+            }
+        });
     }
 }
 
