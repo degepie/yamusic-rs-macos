@@ -242,6 +242,8 @@ export global App {
     // Страница волны показана; видимая часть холста долями его стороны.
     callback vibe-mount();
     callback vibe-crop(float, float, float, float);
+    // Сторона холста пятна на экране (логические px): видеокарта считает пиксель в пиксель.
+    callback vibe-canvas(float);
 
     // Текущий трек: подробности для плеера.
     in property <string> track-version;

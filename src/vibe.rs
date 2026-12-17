@@ -26,7 +26,7 @@ const SIZE: usize = 650;
 /// Сторона холста, которую считает процессор: вчетверо меньше пикселей.
 pub const RES: usize = SIZE / 2;
 /// `desktopScale`: во сколько раз сцена меньше холста.
-const SCALE: f32 = 0.35;
+pub(crate) const SCALE: f32 = 0.35;
 /// Частота тикера воркера.
 const FPS: u64 = 25;
 /// `.VibeWidgetAnimation_root_visible { opacity: .8 }`.
@@ -54,7 +54,7 @@ const CIRCLE_OFFSET_STEP: f32 = 1.57;
 #[allow(clippy::approx_constant)]
 const PI_GL: f32 = 3.1415;
 /// `rotation` из состояния воркера: смещение шума каждого круга и скорость его вращения.
-const ROTATION: [[f32; 3]; 3] = [[-0.3, 0.3, 0.2], [-0.3, -0.3, -0.2], [-0.3, -0.3, 0.2]];
+pub(crate) const ROTATION: [[f32; 3]; 3] = [[-0.3, 0.3, 0.2], [-0.3, -0.3, -0.2], [-0.3, -0.3, 0.2]];
 
 // ---------- звук ----------
 
