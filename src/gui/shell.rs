@@ -682,6 +682,39 @@ fn install_tray(ui: &AppWindow, player: &Player) {
 }
 
 
+#[cfg(target_os = "macos")]
+fn install_statusbar(ui: &AppWindow, player: &Player) {
+    use platform::statusbar::{Event, MenuState};
+    let weak = ui.as_weak();
+    let p = player.clone();
+    let state_player = player.clone();
+    platform::statusbar::install(
+        move |e| {
+            let Some(ui) = weak.upgrade() else { return };
+            match e {
+                Event::Show => reveal(&ui),
+                Event::PlayPause => ui.global::<App>().invoke_play_pause(),
+                Event::Prev => p.send(Cmd::Prev),
+                Event::Next => p.send(Cmd::Next),
+                Event::Quit => quit(),
+            }
+        },
+        move || {
+            let s = state_player.state();
+            let track = s.track.as_ref().map(|t| {
+                let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
+                (title, t.artists.clone())
+            });
+            let id = s.track.as_ref().map(|t| t.id.clone());
+            let cover = platform::nowplaying::COVER
+                .lock()
+                .ok()
+                .and_then(|c| c.as_ref().filter(|(cid, _)| Some(cid) == id.as_ref()).map(|(_, b)| b.clone()));
+            MenuState { track, cover, playing: s.playing }
+        },
+    );
+}
+
 /// Привязать события окна, трей, системный медиаплеер и периодические таймеры.
 pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) -> Vec<Timer> {
     let app = ui.global::<App>();
@@ -851,6 +884,8 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
     #[cfg(not(windows))]
     {
         app.on_close(quit);
+        #[cfg(target_os = "macos")]
+        install_statusbar(ui, player);
         let weak = ui.as_weak();
         sys::on_wake(move || {
             let _ = weak.upgrade_in_event_loop(|ui| reveal(&ui));

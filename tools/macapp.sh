@@ -1,16 +1,18 @@
 #!/bin/sh
 # Сборка «Яндекс Музыка RS.app» для macOS: cargo build --release, значок icons/macos/AppIcon.icns. Результат — target/macos/Яндекс Музыка RS.app.
+# PROFILE=fast sh tools/macapp.sh — пробная сборка без LTO, пересобирается за секунды.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --release
+PROFILE=${PROFILE:-release}
+cargo build --profile "$PROFILE"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 NAME="Яндекс Музыка RS"
 OUT=target/macos
 APP="$OUT/$NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-# CARGO_BUILD_TARGET (например aarch64-apple-darwin в CI на Intel-раннере) — бинарник в target/<цель>/release.
-cp "target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release/yamusic-rs" "$APP/Contents/MacOS/yamusic-rs"
+# CARGO_BUILD_TARGET (например aarch64-apple-darwin в CI на Intel-раннере) — бинарник в target/<цель>/<профиль>.
+cp "target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$PROFILE/yamusic-rs" "$APP/Contents/MacOS/yamusic-rs"
 
 # Значок: готовый icons/macos/AppIcon.icns (исходники и слои для Icon Composer — рядом).
 cp icons/macos/AppIcon.icns "$APP/Contents/Resources/app.icns"
