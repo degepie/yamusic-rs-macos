@@ -142,49 +142,130 @@ mod keyring {
     }
 }
 
-/// Keychain macOS: оба токена в одной записи (служба `yamusic-rs.token`, учётная запись
-/// `tokens`, значение — JSON `{имя: секрет}`).
+/// Keychain macOS: оба токена одной записью (generic password, служба — bundle id
+/// `io.github.yamusic-rs`, учётная запись `tokens`, значение — JSON `{имя: секрет}`).
 ///
-/// Сборка подписана ad-hoc, подпись меняется с каждой сборкой, и после обновления macOS один
-/// раз спрашивает пароль связки («Всегда разрешать» — до следующего обновления). Одна запись
-/// вместо двух — один запрос, а не два. Прочитанное держим в памяти и в связку больше не ходим.
+/// Как советует Apple (TN3137), сначала data protection keychain: доступ к нему по группе
+/// из entitlements подписи, без запросов пароля. Но entitlement `application-identifier`
+/// требует provisioning profile, а у бесплатной команды он живёт 7 дней, после чего macOS
+/// не запускает приложение. Поэтому без entitlement (ответ `errSecMissingEntitlement`) —
+/// связка «вход». Запись там создаёт само приложение, и доступ к ней привязан к его подписи:
+/// с сертификатом разработчика — к сертификату и команде, так что пересборки пароль не
+/// спрашивают. С ad-hoc-подписью — к хешу бинарника, и каждая сборка спросит заново.
 #[cfg(target_os = "macos")]
 mod keychain {
-    use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
+    use core_foundation::base::{CFType, CFTypeRef, TCFType};
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::data::CFData;
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::string::{CFString, CFStringRef};
+    use security_framework_sys::access_control::kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+    use security_framework_sys::base::{errSecItemNotFound, errSecSuccess};
+    use security_framework_sys::item::{
+        kSecAttrAccount, kSecAttrLabel, kSecAttrService, kSecClass, kSecClassGenericPassword, kSecReturnData,
+        kSecUseDataProtectionKeychain, kSecValueData,
+    };
+    use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate};
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, OnceLock};
+    use yamusic_core::config::log;
 
-    const SERVICE: &str = "yamusic-rs.token";
-    const ACCOUNT: &str = "tokens";
-    /// Содержимое записи; None — ещё не читали.
-    static CACHE: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
-
-    fn read() -> BTreeMap<String, String> {
-        if let Ok(raw) = get_generic_password(SERVICE, ACCOUNT) {
-            return serde_json::from_slice(&raw).unwrap_or_default();
-        }
-        // Сборки до 17.12 хранили каждый токен отдельной записью: переносим и удаляем их.
-        let mut map = BTreeMap::new();
-        for name in ["token", "refresh"] {
-            if let Some(v) = get_generic_password(SERVICE, name).ok().and_then(|v| String::from_utf8(v).ok()) {
-                map.insert(name.to_string(), v);
-            }
-        }
-        if !map.is_empty() && write(&map) {
-            for name in ["token", "refresh"] {
-                let _ = delete_generic_password(SERVICE, name);
-            }
-        }
-        map
+    extern "C" {
+        static kSecAttrAccessible: CFStringRef;
     }
 
+    const SERVICE: &str = "io.github.yamusic-rs";
+    const ACCOUNT: &str = "tokens";
+    /// Нет entitlement для data protection keychain.
+    const ERR_MISSING_ENTITLEMENT: i32 = -34018;
+
+    /// Содержимое записи; None — ещё не читали.
+    static CACHE: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
+    /// true — data protection keychain, false — связка «вход». Выясняется один раз.
+    static PROTECTED: OnceLock<bool> = OnceLock::new();
+
+    fn key(k: CFStringRef) -> CFString {
+        unsafe { CFString::wrap_under_get_rule(k) }
+    }
+
+    fn query(protected: bool) -> Vec<(CFString, CFType)> {
+        let mut q = vec![
+            (key(unsafe { kSecClass }), key(unsafe { kSecClassGenericPassword }).as_CFType()),
+            (key(unsafe { kSecAttrService }), CFString::new(SERVICE).as_CFType()),
+            (key(unsafe { kSecAttrAccount }), CFString::new(ACCOUNT).as_CFType()),
+        ];
+        if protected {
+            q.push((key(unsafe { kSecUseDataProtectionKeychain }), CFBoolean::true_value().as_CFType()));
+        }
+        q
+    }
+
+    /// Прочитать запись: Ok(None) — записи нет, Err — ошибка Keychain.
+    fn copy(protected: bool) -> Result<Option<Vec<u8>>, i32> {
+        let mut q = query(protected);
+        q.push((key(unsafe { kSecReturnData }), CFBoolean::true_value().as_CFType()));
+        let dict = CFDictionary::from_CFType_pairs(&q);
+        let mut ret: CFTypeRef = std::ptr::null();
+        match unsafe { SecItemCopyMatching(dict.as_concrete_TypeRef(), &mut ret) } {
+            s if s == errSecSuccess && !ret.is_null() => {
+                let data = unsafe { CFType::wrap_under_create_rule(ret) };
+                Ok(data.downcast::<CFData>().map(|d| d.bytes().to_vec()))
+            }
+            s if s == errSecItemNotFound => Ok(None),
+            s => Err(s),
+        }
+    }
+
+    fn protected() -> bool {
+        *PROTECTED.get_or_init(|| {
+            let on = copy(true) != Err(ERR_MISSING_ENTITLEMENT);
+            log(if on { "токены: Keychain (data protection)" } else { "токены: Keychain (связка «вход»)" });
+            on
+        })
+    }
+
+    fn read() -> BTreeMap<String, String> {
+        match copy(protected()) {
+            Ok(Some(raw)) => serde_json::from_slice(&raw).unwrap_or_default(),
+            Ok(None) => BTreeMap::new(),
+            Err(s) => {
+                log(format!("Keychain: не прочитать токены (OSStatus {s})"));
+                BTreeMap::new()
+            }
+        }
+    }
+
+    /// Обновить запись, а если её нет — создать. Пустая карта — удалить запись.
     fn write(map: &BTreeMap<String, String>) -> bool {
+        let protected = protected();
+        let q = CFDictionary::from_CFType_pairs(&query(protected));
         if map.is_empty() {
-            let _ = delete_generic_password(SERVICE, ACCOUNT);
-            return true;
+            let s = unsafe { SecItemDelete(q.as_concrete_TypeRef()) };
+            return s == errSecSuccess || s == errSecItemNotFound;
         }
         let Ok(raw) = serde_json::to_vec(map) else { return false };
-        set_generic_password(SERVICE, ACCOUNT, &raw).is_ok()
+        let value = (key(unsafe { kSecValueData }), CFData::from_buffer(&raw).as_CFType());
+        let update = CFDictionary::from_CFType_pairs(&[value.clone()]);
+        let mut s = unsafe { SecItemUpdate(q.as_concrete_TypeRef(), update.as_concrete_TypeRef()) };
+        if s == errSecItemNotFound {
+            let mut add = query(protected);
+            add.push(value);
+            add.push((key(unsafe { kSecAttrLabel }), CFString::new(env!("APP_NAME")).as_CFType()));
+            if protected {
+                // Токен нужен и при заблокированном экране (музыка играет, токен обновляется),
+                // и не должен переезжать на другой Mac из резервной копии.
+                add.push((
+                    key(unsafe { kSecAttrAccessible }),
+                    key(unsafe { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }).as_CFType(),
+                ));
+            }
+            let add = CFDictionary::from_CFType_pairs(&add);
+            s = unsafe { SecItemAdd(add.as_concrete_TypeRef(), std::ptr::null_mut()) };
+        }
+        if s != errSecSuccess {
+            log(format!("Keychain: не сохранить токены (OSStatus {s})"));
+        }
+        s == errSecSuccess
     }
 
     fn with<R>(f: impl FnOnce(&mut BTreeMap<String, String>) -> R) -> R {
