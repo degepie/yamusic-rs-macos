@@ -72,6 +72,9 @@ pub struct Config {
     pub add_to_end: bool,
     /// Пятно «Моей волны» движется. Выключено: анимация всё время тратит процессор.
     pub wave_motion: bool,
+    /// Рисовать на видеокарте (Linux — Vulkan, macOS — Metal). Плавнее и почти без процессора
+    /// на анимациях, но +15–20 МБ памяти на драйвер. Применяется при запуске.
+    pub gpu_render: bool,
     /// Сколько секунд треки перетекают друг в друга; ноль — без кроссфейда.
     pub crossfade_secs: u32,
     /// Длина кроссфейда с ползунка, запоминается и при выключенном.
@@ -132,6 +135,7 @@ impl Default for Config {
             allow_explicit: true,
             add_to_end: false,
             wave_motion: false,
+            gpu_render: true,
             crossfade_secs: 0,
             crossfade_len: CROSSFADE_SECS,
             window_pos: None,
@@ -220,6 +224,15 @@ impl Config {
     /// Длина кроссфейда с ползунка в допустимых пределах.
     pub fn crossfade_len(&self) -> u32 {
         self.crossfade_len.clamp(*CROSSFADE_RANGE.start(), *CROSSFADE_RANGE.end())
+    }
+
+    /// Только `gpu_render`, до создания окна: без расшифровки токенов и прочего `load`.
+    pub fn gpu_render_saved() -> bool {
+        std::fs::read_to_string(dir().join("config.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("gpu_render").and_then(|g| g.as_bool()))
+            .unwrap_or(Config::default().gpu_render)
     }
 
     pub fn load() -> Self {

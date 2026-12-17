@@ -560,6 +560,13 @@ export component SettingsPage inherits Rectangle {
                 on: App.wave-motion;
                 clicked => { App.setting("wave-motion"); }
             }
+            if App.gpu-available: SettingItem {
+                title: T.t("Отрисовка на видеокарте");
+                desc: T.t("Анимации плавнее и почти не нагружают процессор, но памяти уходит больше. Применится после перезапуска");
+                toggle: true;
+                on: App.gpu-render;
+                clicked => { App.setting("gpu-render"); }
+            }
             SettingItem {
                 title: T.t("Логарифмическая громкость");
                 desc: T.t("Громкость меняется ровнее на слух, тихие уровни настраиваются точнее");

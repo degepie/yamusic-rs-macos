@@ -15,7 +15,8 @@ exclude = ["android"]
 [dependencies]
 yamusic-core = { path = "crates/core", features = ["socks"] }
 skia-safe = { version = "0.157.0", default-features = false }
-# renderer-skia-software: рендерер всегда skia-software (src/main.rs); "renderer-skia" тянул wgpu/naga/ash. Для опыта с GPU/Metal вернуть "renderer-skia" (на Linux тогда и "vulkan" у skia-safe в vendor/i-slint-renderer-skia).
+# renderer-skia-software — при выключенной «Отрисовке на видеокарте» и всегда на Windows. Видеокарта (src/main.rs,
+# renderer()): Linux — Vulkan через wgpu (renderer-skia-vulkan), macOS — Metal (renderer-skia), ниже.
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia-software", "unstable-fontique-012", "unstable-winit-030"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots", "gzip", "socks"] }
 serde_json = "1"
@@ -65,6 +66,7 @@ features = [
 ]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["renderer-skia-vulkan"] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
 # MPRIS на zbus 5, как у slint: второй копии zbus в сборке нет. async-io и futures-lite
 # приходят вместе с zbus и нужны для таймера и ожидания двух задач без tokio.
@@ -75,6 +77,7 @@ futures-lite = "2"
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["renderer-skia"] }
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }
 # Токены в Keychain: вызовы SecItem* напрямую (secret.rs, mod keychain).
 core-foundation = "0.10"

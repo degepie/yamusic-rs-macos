@@ -289,6 +289,14 @@ impl Ctx {
                 self.player.send(Cmd::Crossfade(st.cfg.crossfade()));
                 st.cfg.save();
             }
+            "gpu-render" => {
+                // Рендерер выбирается при запуске (main::renderer), здесь только запоминаем.
+                let on = !app.get_gpu_render();
+                app.set_gpu_render(on);
+                let mut st = self.st.borrow_mut();
+                st.cfg.gpu_render = on;
+                st.cfg.save();
+            }
             "wave-motion" => {
                 let on = !app.get_wave_motion();
                 app.set_wave_motion(on);

@@ -132,9 +132,10 @@ impl WGPUSurface {
 
         let backend = Backend::new(adapter, device)?;
 
-        let gr_context = backend
+        let mut gr_context = backend
             .make_context(adapter, device, queue)
             .ok_or_else(|| PlatformError::from("Failed to create Skia context from WGPU"))?;
+        crate::limit_gpu_cache(&mut gr_context);
 
         Ok(Self {
             gr_context: gr_context.into(),
@@ -489,6 +490,7 @@ impl crate::Surface for WGPUSurface {
         self.backend.release_swapchain_surface(gr_context, &mut skia_surface)?;
 
         self.flush_and_submit(gr_context)?;
+        crate::trim_gpu_cache(gr_context);
 
         // Skia drew via the raw queue behind wgpu's back, and `Queue::present` skips its own
         // transition when the tracker already says PRESENT, so nothing would order the

@@ -40,10 +40,9 @@ fn main() -> Result<(), slint::PlatformError> {
         platform::sys::wake_existing();
         return Ok(());
     }
-    // Skia без видеокарты: память не зависит от драйвера (с OpenGL или D3D окно занимает
-    // в 2–3 раза больше). Режим работы («Плавный» или «Лёгкий») меняет только анимации
-    // и кэши и переключается на лету (gui::apply_mode).
-    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("skia-software".into()).select()?;
+    // Режим работы («Плавный» или «Лёгкий») меняет только анимации и кэши и переключается
+    // на лету (gui::apply_mode); рендерер — только при запуске.
+    slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer()).select()?;
     // По app_id (Wayland) и WM_CLASS (X11) окружение находит .desktop и значок.
     #[cfg(target_os = "linux")]
     slint::set_xdg_app_id("yamusic-rs")?;
@@ -52,4 +51,37 @@ fn main() -> Result<(), slint::PlatformError> {
     // Без трея на Linux спрятанное окно было бы не вернуть.
     let start_hidden = cfg!(windows) && std::env::args().any(|a| a == "--tray");
     gui::run(start_hidden)
+}
+
+/// Запуск рисует на видеокарте: метка `gpu-start` снимается после первого кадра (gui::run).
+pub(crate) static GPU_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Прошлый запуск с видеокартой не нарисовал ни кадра: gui::run выключит настройку.
+pub(crate) static GPU_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Рендерер Skia. «skia» — видеокарта (Linux — Vulkan, macOS — Metal, замер в
+/// plan/optimization-queue.md): полный кадр 1440p — доля миллисекунды процессора против ~14 мс,
+/// но драйвер добавляет 15–20 МБ. Вендоренный рендерер сам перебирает поверхности
+/// (Vulkan/Metal → OpenGL → программная), так что без драйвера окно всё равно откроется.
+/// Падение самого драйвера ловит метка `gpu-start`: осталась от прошлого запуска — этот без
+/// видеокарты. `YAMUSIC_RENDERER` — ручная подмена (skia-software, skia-opengl, skia).
+fn renderer() -> String {
+    use std::sync::atomic::Ordering;
+    if let Ok(r) = std::env::var("YAMUSIC_RENDERER") {
+        return r;
+    }
+    if !cfg!(any(target_os = "linux", target_os = "macos")) || !yamusic_core::config::Config::gpu_render_saved() {
+        return "skia-software".into();
+    }
+    let dir = yamusic_core::config::dir();
+    let mark = dir.join("gpu-start");
+    if mark.exists() {
+        let _ = std::fs::remove_file(&mark);
+        GPU_FAILED.store(true, Ordering::Relaxed);
+        yamusic_core::config::log("прошлый запуск с видеокартой не нарисовал ни кадра — отрисовка на видеокарте выключена");
+        return "skia-software".into();
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&mark, b"");
+    GPU_STARTED.store(true, Ordering::Relaxed);
+    "skia".into()
 }

@@ -136,3 +136,12 @@ Slint-кода), thin LTO для nightly. Меньше размер и быст�
 с откатом на software; гигиена GPU (бюджет кэша Skia, free_gpu_resources у скрытого окна); прямой Skia→Vulkan
 без wgpu с VK_KHR_incremental_present и частичной перерисовкой (vendor); пятно как SkSL на GPU.
 Свой Vulkan-рендерер вместо Skia — нет: постоянная цена сидит в драйвере, а не в Skia.
+
+### Сделано 18.12: «Отрисовка на видеокарте», по умолчанию включена
+- Linux: Vulkan через wgpu (`renderer-skia-vulkan`); macOS: Metal (`renderer-skia`); Windows: как было, программная.
+- Имя рендерера «skia»: вендоренный рендерер сам откатывается Vulkan/Metal → OpenGL → software.
+  Падение драйвера: метка `gpu-start` в папке конфига, снимается через 5 с работы; осталась → запуск на software
+  и `gpu_render = false`. `YAMUSIC_RENDERER` — ручная подмена.
+- Кэш Skia на GPU: лимит 64 МБ (было 256) и `perform_deferred_cleanup(10 с)` после кадра (GL и wgpu).
+- b550, пауза, 2560×1440: RSS 100 МБ (software 87), своя 23 МБ; полная перерисовка — 11 % ядра против 94 %.
+- Бинарник +3,3 МБ (wgpu вернулся).

@@ -1018,3 +1018,68 @@ diff -ruN a/i-slint-renderer-skia/Cargo.toml b/i-slint-renderer-skia/Cargo.toml
  
  [target.'cfg(not(any(target_vendor = "apple", target_family = "windows")))'.dependencies.wgpu-29]
  version = "29.0.4"
+diff -ruN a/i-slint-renderer-skia/lib.rs b/i-slint-renderer-skia/lib.rs
+--- i-slint-renderer-skia/lib.rs
++++ i-slint-renderer-skia/lib.rs
+@@ -400,6 +400,19 @@
+     }
+ }
+ 
++/// Кэш текстур Skia на видеокарте: по умолчанию до 256 МБ. На macOS память общая с видеокартой
++/// и идёт в footprint процесса, обложек и слоёв окна плееру хватает и 64 МБ.
++#[allow(dead_code)]
++pub(crate) fn limit_gpu_cache(gr_context: &mut skia_safe::gpu::DirectContext) {
++    gr_context.set_resource_cache_limit(64 << 20);
++}
++
++/// После кадра: отдать ресурсы, к которым не обращались 10 с (ушедшие обложки, слои закрытых окон).
++#[allow(dead_code)]
++pub(crate) fn trim_gpu_cache(gr_context: &mut skia_safe::gpu::DirectContext) {
++    gr_context.perform_deferred_cleanup(core::time::Duration::from_secs(10), None);
++}
++
+ fn create_partial_renderer_state(
+     maybe_surface: Option<&dyn Surface>,
+ ) -> Option<PartialRenderingState> {
+diff -ruN a/i-slint-renderer-skia/wgpu_30_surface.rs b/i-slint-renderer-skia/wgpu_30_surface.rs
+--- i-slint-renderer-skia/wgpu_30_surface.rs
++++ i-slint-renderer-skia/wgpu_30_surface.rs
+@@ -132,9 +132,10 @@
+ 
+         let backend = Backend::new(adapter, device)?;
+ 
+-        let gr_context = backend
++        let mut gr_context = backend
+             .make_context(adapter, device, queue)
+             .ok_or_else(|| PlatformError::from("Failed to create Skia context from WGPU"))?;
++        crate::limit_gpu_cache(&mut gr_context);
+ 
+         Ok(Self {
+             gr_context: gr_context.into(),
+@@ -489,6 +490,7 @@
+         self.backend.release_swapchain_surface(gr_context, &mut skia_surface)?;
+ 
+         self.flush_and_submit(gr_context)?;
++        crate::trim_gpu_cache(gr_context);
+ 
+         // Skia drew via the raw queue behind wgpu's back, and `Queue::present` skips its own
+         // transition when the tracker already says PRESENT, so nothing would order the
+diff -ruN a/i-slint-renderer-skia/opengl_surface.rs b/i-slint-renderer-skia/opengl_surface.rs
+--- i-slint-renderer-skia/opengl_surface.rs
++++ i-slint-renderer-skia/opengl_surface.rs
+@@ -140,6 +140,7 @@
+         );
+         skia_canvas.restore();
+         result?;
++        crate::trim_gpu_cache(gr_context);
+ 
+         if let Some(pre_present_callback) = pre_present_callback.borrow_mut().as_mut() {
+             pre_present_callback();
+@@ -294,6 +295,7 @@
+             skia_safe::gpu::direct_contexts::make_gl(gl_interface, Some(&options)).ok_or_else(|| {
+                 "Skia Renderer: Internal Error: Could not create Skia Direct Context from GL interface".to_string()
+             })?;
++        crate::limit_gpu_cache(&mut gr_context);
+ 
+         let width: i32 = size.width.try_into().map_err(|e| {
+                 format!("Attempting to create window surface with width that doesn't fit into non-zero i32: {e}")
