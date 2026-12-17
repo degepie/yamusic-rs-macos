@@ -142,8 +142,46 @@ mod keyring {
     }
 }
 
+/// Keychain macOS: generic password, служба "yamusic-rs", учётная запись — имя секрета.
+#[cfg(target_os = "macos")]
+mod keychain {
+    use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    const SERVICE: &str = "yamusic-rs";
+    /// Что уже записано: конфиг сохраняется часто, а каждая запись в Keychain — системный вызов.
+    static STORED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+    pub fn store(name: &str, plain: &str) -> bool {
+        let mut cache = STORED.lock().unwrap();
+        let cache = cache.get_or_insert_with(HashMap::new);
+        if cache.get(name).is_some_and(|v| v == plain) {
+            return true;
+        }
+        let ok = set_generic_password(SERVICE, name, plain.as_bytes()).is_ok();
+        if ok {
+            cache.insert(name.to_string(), plain.to_string());
+        }
+        ok
+    }
+
+    pub fn load(name: &str) -> Option<String> {
+        let value = String::from_utf8(get_generic_password(SERVICE, name).ok()?).ok()?;
+        STORED.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_string(), value.clone());
+        Some(value)
+    }
+
+    pub fn remove(name: &str) {
+        let _ = delete_generic_password(SERVICE, name);
+        if let Some(c) = STORED.lock().unwrap().as_mut() {
+            c.remove(name);
+        }
+    }
+}
+
 /// Префикс в config.json: секрет лежит в связке ключей, а не рядом.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const IN_KEYRING: &str = "keyring:";
 
 /// Спрятать секрет для хранения в конфиге. `name` различает секреты в связке ключей Linux,
@@ -158,8 +196,12 @@ pub fn seal(name: &str, plain: &str) -> Option<String> {
     {
         keyring::store(name, plain).then(|| format!("{IN_KEYRING}{name}"))
     }
+    #[cfg(target_os = "macos")]
+    {
+        keychain::store(name, plain).then(|| format!("{IN_KEYRING}{name}"))
+    }
     // Android: config.json и так лежит в личной папке приложения, другим приложениям её не прочесть.
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (name, plain);
         None
@@ -177,7 +219,11 @@ pub fn open(sealed: &str) -> Option<String> {
     {
         keyring::load(sealed.trim().strip_prefix(IN_KEYRING)?)
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        keychain::load(sealed.trim().strip_prefix(IN_KEYRING)?)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = sealed;
         None
@@ -188,7 +234,9 @@ pub fn open(sealed: &str) -> Option<String> {
 pub fn forget(name: &str) {
     #[cfg(target_os = "linux")]
     keyring::remove(name);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    keychain::remove(name);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = name;
 }
 

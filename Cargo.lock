@@ -6901,6 +6901,7 @@ dependencies = [
  "mpris-server",
  "reqwest",
  "secret-service",
+ "security-framework",
  "serde_json",
  "sha2 0.10.9",
  "skia-safe",
