@@ -787,7 +787,10 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 None => (300.0, 300.0),
             };
             #[cfg(target_os = "macos")]
-            sys::mini_corners(w, true);
+            {
+                sys::mini_corners(w, true);
+                sys::mini_blur(w, true);
+            }
             w.set_size(slint::LogicalSize::new(mini_w, mini_h));
             // Композитор на Linux возвращает размер развёрнутого окна уже после нашего запроса.
             #[cfg(target_os = "linux")]
@@ -826,6 +829,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             #[cfg(target_os = "macos")]
             {
                 sys::mini_corners(w, false);
+                sys::mini_blur(w, false);
                 sys::native_titlebar(w);
             }
             sync_titlebar(&ui);
