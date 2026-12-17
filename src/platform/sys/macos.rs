@@ -20,6 +20,59 @@ pub fn created(w: &slint::Window) -> bool {
 /// Значок в Dock берётся из .app, у окна на macOS своего значка нет.
 pub fn prepare(w: &slint::Window) {
     native_titlebar(w);
+    titlebar_double_click();
+}
+
+/// Двойной клик по прозрачной полосе заголовка. Контент лежит под заголовком
+/// (FullSizeContentView), и AppKit такой клик не обрабатывает, хотя окно за полосу тащит.
+/// Действие — как в «Настройках → Рабочий стол и Dock»: увеличить (по умолчанию), свернуть
+/// или ничего. Кнопки «светофора» и полноэкранный режим не трогаем.
+fn titlebar_double_click() {
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSWindowButton, NSWindowStyleMask};
+    use std::ptr::NonNull;
+
+    thread_local! {
+        static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if INSTALLED.replace(true) {
+        return;
+    }
+    let handler = RcBlock::new(|ev: NonNull<NSEvent>| -> *mut NSEvent {
+        let e = unsafe { ev.as_ref() };
+        let Some(mtm) = MainThreadMarker::new() else { return ev.as_ptr() };
+        if e.clickCount() != 2 {
+            return ev.as_ptr();
+        }
+        let Some(win) = e.window(mtm) else { return ev.as_ptr() };
+        let mask = win.styleMask();
+        if !mask.contains(NSWindowStyleMask::FullSizeContentView) || mask.contains(NSWindowStyleMask::FullScreen) {
+            return ev.as_ptr();
+        }
+        // Координаты окна: начало внизу слева. Полоса заголовка — всё выше contentLayoutRect.
+        let at = e.locationInWindow();
+        let top = win.contentLayoutRect();
+        if at.y < top.origin.y + top.size.height {
+            return ev.as_ptr();
+        }
+        if let Some(b) = win.standardWindowButton(NSWindowButton::ZoomButton) {
+            let r = b.convertRect_toView(b.bounds(), None);
+            if at.x <= r.origin.x + r.size.width {
+                return ev.as_ptr();
+            }
+        }
+        let action = Command::new("defaults").args(["read", "-g", "AppleActionOnDoubleClick"]).stderr(Stdio::null()).output();
+        match action.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default().as_str() {
+            "None" => {}
+            "Minimize" => win.miniaturize(None),
+            _ => win.zoom(None),
+        }
+        std::ptr::null_mut()
+    });
+    // Монитор живёт, пока живёт приложение.
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown, &handler) };
+    std::mem::forget(monitor);
 }
 
 /// Родная рамка: прозрачный заголовок, контент под ним, «светофор» поверх. winit при каждом

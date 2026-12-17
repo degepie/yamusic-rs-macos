@@ -122,7 +122,14 @@ pub(super) fn sync_titlebar(ui: &AppWindow) {
     if ui.global::<App>().get_system_frame() && !ui.global::<App>().get_mini() {
         sys::set_dark_titlebar(ui.window(), ui.global::<Theme>().get_dark());
     }
-    #[cfg(not(windows))]
+    // macOS: оформление окна (полоса заголовка, выезжающая в полноэкранном режиме) в тон теме.
+    #[cfg(target_os = "macos")]
+    {
+        use winit::window::Theme as WinitTheme;
+        let dark = ui.global::<super::Theme>().get_dark();
+        ui.window().with_winit_window(|w| w.set_theme(Some(if dark { WinitTheme::Dark } else { WinitTheme::Light })));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = ui;
 }
 
