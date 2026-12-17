@@ -16,6 +16,11 @@ cp "target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$PROFILE/yamusic-rs" "$APP
 
 # Значок: готовый icons/macos/AppIcon.icns (исходники и слои для Icon Composer — рядом).
 cp icons/macos/AppIcon.icns "$APP/Contents/Resources/app.icns"
+# Значок строки меню (шаблон: система сама перекрашивает): контур — пауза, сплошной — играет.
+cp icons/macos/tray/outline/trayTemplate.png "$APP/Contents/Resources/trayTemplate.png"
+cp icons/macos/tray/outline/trayTemplate@2x.png "$APP/Contents/Resources/trayTemplate@2x.png"
+cp icons/macos/tray/filled/trayTemplate.png "$APP/Contents/Resources/trayPlayingTemplate.png"
+cp icons/macos/tray/filled/trayTemplate@2x.png "$APP/Contents/Resources/trayPlayingTemplate@2x.png"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

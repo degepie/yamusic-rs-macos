@@ -712,6 +712,10 @@ fn install_statusbar(ui: &AppWindow, player: &Player) {
                 .and_then(|c| c.as_ref().filter(|(cid, _)| Some(cid) == id.as_ref()).map(|(_, b)| b.clone()));
             MenuState { track, cover, playing: s.playing }
         },
+        {
+            let p = player.clone();
+            move || p.state().playing
+        },
     );
 }
 
