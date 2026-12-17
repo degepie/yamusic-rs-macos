@@ -97,6 +97,37 @@ pub fn native_titlebar(w: &slint::Window) {
     });
 }
 
+/// Мини-плеер как плавающая панель macOS: скруглённые углы слоя отрисовки, прозрачный фон
+/// окна за углами и тень по скруглению. `false` возвращает обычное прямоугольное окно.
+pub fn mini_corners(w: &slint::Window, on: bool) {
+    use objc2::msg_send;
+    use objc2_app_kit::{NSColor, NSView};
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    w.with_winit_window(|ww| {
+        let Ok(handle) = ww.window_handle() else { return };
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+        let Some(win) = view.window() else { return };
+        view.setWantsLayer(true);
+        let radius: f64 = if on { 12.0 } else { 0.0 };
+        unsafe {
+            let layer: *mut objc2::runtime::AnyObject = msg_send![view, layer];
+            if !layer.is_null() {
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMasksToBounds: on];
+            }
+        }
+        win.setOpaque(!on);
+        if on {
+            win.setBackgroundColor(Some(&NSColor::clearColor()));
+        } else {
+            win.setBackgroundColor(Some(&NSColor::windowBackgroundColor()));
+        }
+        win.setHasShadow(true);
+        win.invalidateShadow();
+    });
+}
+
 pub fn minimize(w: &slint::Window) {
     w.set_minimized(false);
     w.set_minimized(true);
