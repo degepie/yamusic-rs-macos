@@ -89,8 +89,11 @@ export component AppWindow inherits Window {
     title: App.app-name;
     // Своя рамка по умолчанию. «Системная рамка» — оформление KDE (и другого окружения)
     // или стандартное окно Windows. В мини-плеере рамка всегда своя.
-    property <bool> own-frame: (!App.system-frame && !App.native-frame) || App.mini;
-    no-frame: own-frame;
+    // На macOS у мини-плеера своих кнопок рамки нет: он плавающая панель со светофором (MiniPlayer).
+    property <bool> own-frame: (!App.system-frame && !App.native-frame) || (App.mini && !App.native-frame);
+    no-frame: own-frame || App.mini;
+    // Мини-плеер macOS на размытой подложке: остальное окно под ним не рисуется, иначе просвечивает.
+    property <bool> glass: App.mini && App.native-frame && !App.classic;
     always-on-top: App.mini;
     preferred-width: 1120px;
     preferred-height: 720px;
@@ -101,7 +104,8 @@ export component AppWindow inherits Window {
     max-height: App.mini && App.classic ? 500px : 32000px;
     default-font-family: "YS Text";
     default-font-size: 16px;
-    background: Theme.background-color-primary-enabled-basic;
+    // Мини-плеер на macOS полупрозрачный: под ним размытая подложка окна (sys::mini_blur).
+    background: glass ? transparent : Theme.background-color-primary-enabled-basic;
 
     property <bool> new-vibe: App.page == Page.wave && !App.classic;
     changed width => { App.window-resized(); }
@@ -132,7 +136,7 @@ export component AppWindow inherits Window {
 
     // Фон «Моей волны»: 16 ступеней палитры трека справа налево, как у оригинала.
     // На паузе все ступени чёрные: сплошная заливка вместо градиента на всё окно.
-    if new-vibe: Rectangle {
+    if new-vibe && !glass: Rectangle {
         property <bool> flat: App.vibe-stops[0] == App.vibe-stops[15] && App.vibe-stops[0] == App.vibe-stops[7];
         background: flat ? App.vibe-stops[0] : @linear-gradient(270deg,
             App.vibe-stops[0] 0%, App.vibe-stops[1] 10%, App.vibe-stops[2] 19%, App.vibe-stops[3] 25%,
@@ -148,7 +152,7 @@ export component AppWindow inherits Window {
         height: parent.height;
     }
 
-    if !App.classic: Navbar {
+    if !App.classic && !glass: Navbar {
         x: pad;
         // На macOS слева сверху «светофор»: меню начинается под ним.
         y: App.native-frame && !App.mini ? 36px : top - 16px;
@@ -157,6 +161,7 @@ export component AppWindow inherits Window {
     }
 
     content := Rectangle {
+        visible: !glass;
         x: App.classic ? classic-pane : pad + navbar-w + gap;
         y: App.classic ? classic-top : new-vibe ? 20px : top;
         width: parent.width - self.x - (App.classic ? 0 : pad-r);
@@ -322,7 +327,7 @@ export component AppWindow inherits Window {
         height: Classic.player-h;
     }
 
-    if bar-h > 0 && !App.classic: PlayerBar {
+    if bar-h > 0 && !App.classic && !glass: PlayerBar {
         x: content.x;
         y: bar-y;
         width: content.width;
@@ -501,7 +506,7 @@ export component AppWindow inherits Window {
         CaptionButton { kind: 1; over: classic-over; maximized: App.maximized; clicked => { App.toggle-maximize(); } }
         CaptionButton { kind: 2; over: classic-over; clicked => { App.close(); } }
     }
-    if !own-frame && !App.classic: CaptionButton {
+    if !own-frame && !App.classic && !glass: CaptionButton {
         x: parent.width - 46px;
         y: 0;
         kind: 3;
@@ -639,7 +644,7 @@ export component AppWindow inherits Window {
 
     // «Доступна версия …» — как NotificationUpdate оригинала: та же плашка уведомления,
     // справа кнопка «Обновить». Висит, пока не обновятся.
-    if App.update-version != "": Rectangle {
+    if App.update-version != "" && !glass: Rectangle {
         property <float> k: App.motion ? 0 : 1;
         init => { k = 1; }
         animate k { duration: App.motion ? 250ms : 0ms; easing: ease-out; }
@@ -706,7 +711,7 @@ export component AppWindow inherits Window {
     }
 
     // Пояснение к «!»: над значком, как всплывающая подсказка оригинала.
-    if App.hint-open: Rectangle {
+    if App.hint-open && !glass: Rectangle {
         x: max(8px, min(parent.width - self.width - 8px, App.hint-x - self.width / 2));
         y: App.hint-y - self.height - 8px;
         width: hint-label.preferred-width + 24px;

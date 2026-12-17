@@ -268,7 +268,10 @@ export component MiniPlayer inherits Rectangle {
     property <float> shown: seeking ? seek-fraction : App.duration > 0 ? App.position / App.duration : 0;
     meta-fade := FadeOnKey { width: 0px; height: 0px; key: App.title + "\n" + App.artists; }
     cover-fade := FadeOnKey { width: 0px; height: 0px; key: meta-fade.key; duration: 1s; }
-    background: on ? App.tint : Theme.background-color-primary-enabled-player;
+    // macOS: полупрозрачный тон поверх размытой подложки окна.
+    property <bool> mac: App.native-frame;
+    property <color> base: on ? App.tint : Theme.background-color-primary-enabled-player;
+    background: mac ? base.with-alpha(0.55) : base;
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
 
     ta := TouchArea {
@@ -370,8 +373,38 @@ export component MiniPlayer inherits Rectangle {
                 }
             }
         }
-        if ta.has-hover: BarButton { x: parent.width - 52px; y: 2px; width: 24px; height: 24px; icon: Icons.fullscreen; icon-size: 16px; clicked => { App.toggle-mini(); } }
-        if ta.has-hover: BarButton { x: parent.width - 28px; y: 2px; width: 24px; height: 24px; icon: Icons.close-xs; icon-size: 16px; clicked => { App.close(); } }
+        if ta.has-hover && !mac: BarButton { x: parent.width - 52px; y: 2px; width: 24px; height: 24px; icon: Icons.fullscreen; icon-size: 16px; clicked => { App.toggle-mini(); } }
+        if ta.has-hover && !mac: BarButton { x: parent.width - 28px; y: 2px; width: 24px; height: 24px; icon: Icons.close-xs; icon-size: 16px; clicked => { App.close(); } }
+        // macOS: светофор при наведении, как у мини-плеера «Музыки» — закрыть и развернуть.
+        if ta.has-hover && mac: HorizontalLayout {
+            x: 8px;
+            y: 8px;
+            spacing: 8px;
+            lights := TouchArea {
+                width: 12px;
+                height: 12px;
+                clicked => { App.close(); }
+                Rectangle {
+                    border-radius: 6px;
+                    background: #ff5f57;
+                    border-width: 0.5px;
+                    border-color: #00000033;
+                    if lights.has-hover || zoom.has-hover: Text { text: "×"; font-size: 11px; color: #4d0000; horizontal-alignment: center; vertical-alignment: center; }
+                }
+            }
+            zoom := TouchArea {
+                width: 12px;
+                height: 12px;
+                clicked => { App.toggle-mini(); }
+                Rectangle {
+                    border-radius: 6px;
+                    background: #28c840;
+                    border-width: 0.5px;
+                    border-color: #00000033;
+                    if lights.has-hover || zoom.has-hover: Icon { source: Icons.fullscreen; size: 8px; colorize: #0a4d0a; }
+                }
+            }
+        }
 
         seek := TouchArea {
             x: 0;

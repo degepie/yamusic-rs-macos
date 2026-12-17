@@ -128,6 +128,52 @@ pub fn mini_corners(w: &slint::Window, on: bool) {
     });
 }
 
+thread_local! {
+    /// Размытая подложка мини-плеера, пока он открыт.
+    static MINI_BLUR: std::cell::RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSVisualEffectView>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Размытый фон мини-плеера, как у «Пункта управления»: NSVisualEffectView под слоем
+/// отрисовки окна (рядом с ним в рамке окна, а не внутри: подвиды рисуются поверх слоя).
+pub fn mini_blur(w: &slint::Window, on: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+        NSVisualEffectView, NSWindowOrderingMode,
+    };
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Some(old) = MINI_BLUR.take() {
+        old.removeFromSuperview();
+    }
+    if !on {
+        return;
+    }
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    w.with_winit_window(|ww| {
+        let Ok(handle) = ww.window_handle() else { return };
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+        let Some(frame_view) = (unsafe { view.superview() }) else { return };
+        let blur = NSVisualEffectView::initWithFrame(mtm.alloc(), view.frame());
+        blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
+        blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+        blur.setState(NSVisualEffectState::Active);
+        blur.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        blur.setWantsLayer(true);
+        unsafe {
+            use objc2::msg_send;
+            let layer: *mut objc2::runtime::AnyObject = msg_send![&*blur, layer];
+            if !layer.is_null() {
+                let _: () = msg_send![layer, setCornerRadius: 12.0f64];
+                let _: () = msg_send![layer, setMasksToBounds: true];
+            }
+        }
+        frame_view.addSubview_positioned_relativeTo(&blur, NSWindowOrderingMode::Below, Some(view));
+        MINI_BLUR.set(Some(blur));
+    });
+}
+
 pub fn minimize(w: &slint::Window) {
     w.set_minimized(false);
     w.set_minimized(true);
