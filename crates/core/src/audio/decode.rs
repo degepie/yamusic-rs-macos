@@ -30,6 +30,7 @@ const MAX_DECODE_RETRIES: usize = 3;
 struct Input<R> {
     inner: R,
     seekable: Arc<AtomicBool>,
+    len: Option<u64>,
 }
 
 impl<R: Read> Read for Input<R> {
@@ -49,8 +50,9 @@ impl<R: Read + Seek + Send + Sync> MediaSource for Input<R> {
         self.seekable.load(Ordering::Relaxed)
     }
 
+    // Без длины демультиплексор FLAC считает поток неперематываемым.
     fn byte_len(&self) -> Option<u64> {
-        None
+        self.len
     }
 }
 
@@ -70,9 +72,19 @@ impl Decoded {
         Self::open_stream(inner, false)
     }
 
+    /// Трек из скачиваемого буфера: с его длиной перематывается и FLAC.
+    pub(crate) fn open_buf(r: crate::audio::stream::Reader, expect_flac: bool) -> Result<Decoded, String> {
+        let len = r.len();
+        Self::open_sized(r, expect_flac, len)
+    }
+
     pub(crate) fn open_stream<R: Read + Seek + Send + Sync + 'static>(inner: R, expect_flac: bool) -> Result<Decoded, String> {
+        Self::open_sized(inner, expect_flac, None)
+    }
+
+    fn open_sized<R: Read + Seek + Send + Sync + 'static>(inner: R, expect_flac: bool, len: Option<u64>) -> Result<Decoded, String> {
         let seekable = Arc::new(AtomicBool::new(false));
-        let input = Input { inner, seekable: seekable.clone() };
+        let input = Input { inner, seekable: seekable.clone(), len };
         let mss = MediaSourceStream::new(Box::new(input), Default::default());
         let opts = FormatOptions { enable_gapless: true, ..Default::default() };
         let probed = symphonia::default::get_probe()
@@ -193,4 +205,16 @@ fn declared_flac_requires_a_flac_audio_track() {
     assert!(Decoded::open_stream(Cursor::new(&mp3[..]), false).is_ok());
     assert!(Decoded::open_stream(Cursor::new(&flac[..]), true).is_ok());
     assert!(Decoded::open_stream(Cursor::new(&mp3[..]), true).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn native_flac_seeks_only_with_known_length() {
+    use rodio::Source;
+    use std::io::Cursor;
+    let flac = include_bytes!("../../tests/fixtures/native.flac");
+    let mut without = Decoded::open_stream(Cursor::new(&flac[..]), true).unwrap();
+    assert!(without.try_seek(Duration::from_millis(10)).is_err());
+    let mut with = Decoded::open_sized(Cursor::new(&flac[..]), true, Some(flac.len() as u64)).unwrap();
+    assert!(with.try_seek(Duration::from_millis(10)).is_ok());
 }

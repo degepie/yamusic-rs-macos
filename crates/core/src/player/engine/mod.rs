@@ -33,6 +33,9 @@ use reactions::ReactionWrite;
 /// Как часто записывать позицию играющего трека в Ynison.
 const YNISON_EVERY: Duration = Duration::from_secs(60);
 
+/// Сколько на паузе держать звуковое устройство открытым, потом отпустить (иначе оно не засыпает).
+const RELEASE_AFTER_PAUSE: Duration = Duration::from_secs(30);
+
 /// Пауза перед повтором входа после сетевой ошибки: 2, 5, 10, 20, 30 с, дальше раз в минуту.
 fn account_retry_delay(attempt: u32) -> Duration {
     const STEPS: [u64; 5] = [2, 5, 10, 20, 30];
@@ -69,6 +72,8 @@ pub(super) struct Engine {
     out_checked: Instant,
     broke_at: Option<Instant>,
     held_pos: Option<f32>,
+    /// С какого момента на паузе при открытом выходе; считает `tick`.
+    paused_at: Option<Instant>,
     stall: (f32, Instant),
     api: Option<Api>,
     uid: String,
@@ -124,6 +129,7 @@ impl Engine {
             out_checked: Instant::now(),
             broke_at: None,
             held_pos: None,
+            paused_at: None,
             stall: (0.0, Instant::now()),
             api: None,
             uid: String::new(),
@@ -246,6 +252,7 @@ impl Engine {
         self.check_output();
         self.check_broken();
         self.check_stall();
+        self.release_idle_output();
         let playing = self.loaded && !self.paused;
         if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
             self.publish();
@@ -323,7 +330,7 @@ impl Engine {
 
     fn replay(&mut self) -> bool {
         let Some(buf) = self.current_buf.clone() else { return false };
-        let Ok(src) = Decoded::open(buf.reader()) else { return false };
+        let Ok(src) = Decoded::open_buf(buf.reader(), false) else { return false };
         let src = self.source(src, Duration::ZERO);
         if let Some(sink) = self.sink() {
             sink.append(src);
@@ -513,12 +520,7 @@ impl Engine {
                 }
                 self.fading = None;
                 #[cfg(target_os = "android")]
-                {
-                    if self.loaded {
-                        self.held_pos = Some(self.pos());
-                    }
-                    self.audio = None;
-                }
+                self.release_output();
                 #[cfg(not(target_os = "android"))]
                 if let Some(sink) = self.sink() {
                     sink.pause();
