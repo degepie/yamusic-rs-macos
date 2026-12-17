@@ -25,6 +25,9 @@ const ICONS: [(&str, &str); 10] = [
     ("logo", "M17.2116 8.40037"),
 ];
 
+/// Иконки, которых на сайте может уже не быть: без них меню работает, кэш считается полным.
+const OPTIONAL: [&str; 2] = ["appearance", "dark"];
+
 /// Готовые SVG по именам: значки (одноцветные, цвет задаёт `colorize` в Slint),
 /// `logo` и `logo-dark` — логотип «Я ID» для светлой и тёмной темы.
 pub type Svgs = HashMap<String, String>;
@@ -34,12 +37,15 @@ fn dir() -> PathBuf {
 }
 
 fn names() -> impl Iterator<Item = String> {
-    ICONS.iter().filter(|(n, _)| *n != "logo").map(|(n, _)| n.to_string()).chain(["logo".into(), "logo-dark".into()])
+    ICONS.iter().filter(|(n, _)| *n != "logo" && !OPTIONAL.contains(n)).map(|(n, _)| n.to_string()).chain(["logo".into(), "logo-dark".into()])
 }
 
-/// Иконки из кэша. `None`, если хотя бы одной нет — тогда нужен `download`.
+/// Иконки из кэша (обязательные; необязательные подхватываются, если есть). `None`, если обязательной нет — тогда нужен `download`.
 pub fn cached() -> Option<Svgs> {
-    names().map(|n| std::fs::read_to_string(dir().join(format!("{n}.svg"))).ok().map(|s| (n, s))).collect()
+    let read = |n: String| std::fs::read_to_string(dir().join(format!("{n}.svg"))).ok().map(|s| (n, s));
+    let mut svgs: Svgs = names().map(read).collect::<Option<_>>()?;
+    svgs.extend(OPTIONAL.iter().filter_map(|n| read(n.to_string())));
+    Some(svgs)
 }
 
 /// Скачать код Яндекс ID и собрать иконки. Долго: звать из фонового потока.
@@ -86,6 +92,7 @@ pub fn download() -> Result<Svgs, String> {
         }
     }
     for chunk in chunks {
+        // Ищем и необязательные: проход по всем чанкам будет один раз, дальше `cached()` их не ждёт.
         if found.len() == ICONS.len() {
             break;
         }
@@ -284,6 +291,6 @@ mod tests {
     #[ignore]
     fn live() {
         let svgs = download().unwrap();
-        assert_eq!(svgs.len(), 11, "{:?}", svgs.keys());
+        assert!(svgs.len() >= 9, "{:?}", svgs.keys());
     }
 }
