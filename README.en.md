@@ -164,7 +164,7 @@ What is Mac-specific:
 Measured on a MacBook Air M1 (macOS 27.2):
 28 MB on disk, 76 MB of memory after 7 minutes on the home page (phys_footprint, as Activity Monitor shows it). A fresh build of every commit on `plus`
 is in the [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly) pre-release. To build it yourself:
-`sh tools/macapp.sh`, output goes to `target/macos/Яндекс Музыка RS.app`.
+`PROFILE=release sh tools/macapp.sh` (without `PROFILE` it is a quick test build), output goes to `target/macos/Яндекс Музыка RS.app`.
 
 ## Platforms
 
