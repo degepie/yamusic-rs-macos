@@ -562,7 +562,7 @@ export component SettingsPage inherits Rectangle {
             }
             if App.gpu-available: SettingItem {
                 title: T.t("Отрисовка на видеокарте");
-                desc: T.t("Анимации плавнее и почти не нагружают процессор, но памяти уходит больше. Применится после перезапуска");
+                desc: T.t("Плавнее и легче для процессора, памяти больше. После перезапуска");
                 toggle: true;
                 on: App.gpu-render;
                 clicked => { App.setting("gpu-render"); }
