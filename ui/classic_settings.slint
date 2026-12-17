@@ -276,8 +276,8 @@ export component ClassicSettings inherits Rectangle {
                     RadioOption { text: T.t("Современный"); selected: !App.classic; clicked => { App.setting("skin:modern"); } }
                     Rectangle { height: 20px; }
                     RadioOption { text: T.t("Классический"); selected: App.classic; clicked => { App.setting("skin:classic"); } }
-                    Rectangle { height: 20px; }
-                    CheckOption { text: T.t("Системная рамка окна"); checked: App.system-frame; clicked => { App.setting("system-frame"); } }
+                    if !App.native-frame: Rectangle { height: 20px; }
+                    if !App.native-frame: CheckOption { text: T.t("Системная рамка окна"); checked: App.system-frame; clicked => { App.setting("system-frame"); } }
                     Rectangle { height: 50px; }
                     SwitchItem { title: T.t("Запускать при входе в систему"); on: App.autostart; clicked => { App.setting("autostart"); } }
                     SwitchItem { title: T.t("Высокое качество звука"); on: App.quality >= 2; clicked => { App.set-quality(App.quality >= 2 ? 1 : 2); } }
