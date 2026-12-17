@@ -10,7 +10,7 @@
 **Русский** · [English](README.en.md)
 
 Форк [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) с приложением для macOS на Apple Silicon:
-медиаклавиши, «Сейчас играет» в пункте управления, токены в Keychain. Заодно — фикс зависания окна на Linux/Wayland.
+родные кнопки окна и Dock, меню в строке меню, медиаклавиши, «Сейчас играет», токены в Keychain. Заодно — фикс зависания окна на Linux/Wayland.
 Всё остальное — как в оригинале, форк сверяется с ним каждую ночь.
 
 [![сборка](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/plus.yml?branch=plus&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/plus.yml)
@@ -154,7 +154,15 @@ Windows 11, Core i3-13100, 2560×1440 с масштабом 125%, окно 1280�
 xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 ```
 
-Токены лежат в Keychain, медиаклавиши и «Сейчас играет» в пункте управления работают. Замер на MacBook Air M1
+Что есть именно на Mac:
+
+- окно с родными кнопками («светофор») и прозрачным заголовком; закрытие прячет окно, клик по значку
+  в Dock возвращает его, ⌘Q — выход;
+- меню в строке меню: трек, обложка и управление, значок меняется на паузе и во время игры;
+- медиаклавиши и «Сейчас играет» в пункте управления;
+- токены в Keychain.
+
+Замер на MacBook Air M1
 (macOS 27.2): приложение занимает 28 МБ на диске, через 7 минут на главной — 76 МБ памяти (phys_footprint,
 как в Мониторинге системы). Свежая сборка
 каждого коммита ветки `plus` — в пререлизе [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).

@@ -10,7 +10,7 @@ in one 28 MB Rust .app instead of Electron, about 76 MB of memory in Activity Mo
 [Русский](README.md) · **English**
 
 A fork of [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) with a macOS app for Apple Silicon:
-media keys, Now Playing in Control Center, tokens in Keychain. Plus a fix for the window freezing on Linux/Wayland.
+native window buttons and Dock, a menu bar extra, media keys, Now Playing, tokens in Keychain. Plus a fix for the window freezing on Linux/Wayland.
 Everything else is upstream, checked against it nightly.
 
 [![build](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/plus.yml?branch=plus&label=build&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/plus.yml)
@@ -153,7 +153,15 @@ the quarantine flag before the first launch:
 xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 ```
 
-Tokens live in Keychain; media keys and Now Playing work. Measured on a MacBook Air M1 (macOS 27.2):
+What is Mac-specific:
+
+- native window buttons (traffic lights) with a transparent title bar; closing hides the window, clicking
+  the Dock icon brings it back, ⌘Q quits;
+- a menu bar extra: track, cover art and controls, with an icon that changes between paused and playing;
+- media keys and Now Playing in Control Center;
+- tokens in Keychain.
+
+Measured on a MacBook Air M1 (macOS 27.2):
 28 MB on disk, 76 MB of memory after 7 minutes on the home page (phys_footprint, as Activity Monitor shows it). A fresh build of every commit on `plus`
 is in the [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly) pre-release. To build it yourself:
 `sh tools/macapp.sh`, output goes to `target/macos/Яндекс Музыка RS.app`.
