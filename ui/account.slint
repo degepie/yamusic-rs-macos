@@ -544,7 +544,8 @@ export component SettingsPage inherits Rectangle {
                     selected: App.classic;
                     clicked => { App.setting("skin:classic"); }
                 }
-                SettingItem {
+                // На macOS рамка всегда родная («светофор»), переключать нечего.
+                if !App.native-frame: SettingItem {
                     title: T.t("Системная рамка окна");
                     desc: T.t("Оформление окна как в системе");
                     toggle: true;
