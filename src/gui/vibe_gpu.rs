@@ -6,9 +6,8 @@
 //! дальше перед каждым кадром окна в неё рисуется свежее пятно. Приём подсмотрен у
 //! rnqg/yandex-music-rust (`src/gui/wave_visual.rs`); шейдер свой — перенос `Renderer::render`.
 //!
-//! Сам шейдер — родной, из воркера оригинала: как шрифты и иконки (`yamusic_core::data::assets`),
-//! он не лежит в репозитории, а берётся из установленного приложения или один раз скачивается
-//! с веб-версии в кэш (`mod original`). Пока его нет или он не собрался, рисует наш перенос.
+//! Основной шейдер — `vibe.glsl` в диалекте WebGL, встроен в программу; `mod glsl` приводит
+//! его к GLSL 450 для naga. Если он не собрался, рисует запасной перенос `vibe.wgsl`.
 //!
 //! Работает, когда окно рисует wgpu (Metal на macOS, Vulkan на Linux). Если устройства нет
 //! или ни один шейдер не собрался, пятно, как и раньше, считает процессор.
@@ -28,8 +27,8 @@ struct Gpu {
     painter: Option<Painter>,
     /// Наш шейдер не собрался: до перезапуска пятно считает процессор.
     failed: bool,
-    /// Родной шейдер уже пробовали собрать (удачно или нет).
-    original_tried: bool,
+    /// Основной шейдер уже пробовали собрать (удачно или нет).
+    glsl_tried: bool,
     /// Кадр от потока, ещё не нарисованный.
     pending: Option<GpuFrame>,
     vibe: Option<Vibe>,
@@ -118,19 +117,17 @@ pub(super) fn attach(ui: &AppWindow) {
 }
 
 fn draw(g: &mut Gpu, ui: &AppWindow, device: &wgpu::Device, queue: &wgpu::Queue) {
-    if !g.original_tried {
-        if let Some(glsl) = original::READY.get() {
-            g.original_tried = true;
-            match original::fragment(glsl).ok_or_else(|| "незнакомый шаблон".to_string()).and_then(|f| Painter::new(device, Kind::Original(f))) {
-                Ok(p) => {
-                    g.painter = Some(p);
-                    g.shown = false;
-                    if let Some(v) = &g.vibe {
-                        v.set_gpu(true);
-                    }
+    if !g.glsl_tried {
+        g.glsl_tried = true;
+        match glsl::fragment(glsl::SOURCE).ok_or_else(|| "нет gl_FragColor".to_string()).and_then(|f| Painter::new(device, Kind::Glsl(f))) {
+            Ok(p) => {
+                g.painter = Some(p);
+                g.shown = false;
+                if let Some(v) = &g.vibe {
+                    v.set_gpu(true);
                 }
-                Err(e) => yamusic_core::config::log(format!("пятно на видеокарте: родной шейдер не собрался, рисует свой: {e}")),
             }
+            Err(e) => yamusic_core::config::log(format!("пятно на видеокарте: vibe.glsl не собрался, рисует запасной: {e}")),
         }
     }
     if g.painter.is_none() && !g.failed {
@@ -178,7 +175,6 @@ fn draw(g: &mut Gpu, ui: &AppWindow, device: &wgpu::Device, queue: &wgpu::Queue)
 
 /// Поток пятна запущен: если видеокарта уже готова, пусть шлёт параметры, а не пиксели.
 pub(super) fn bind(vibe: &Vibe) {
-    original::fetch();
     GPU.with_borrow_mut(|g| {
         if g.painter.is_some() {
             vibe.set_gpu(true);
@@ -219,12 +215,13 @@ pub(super) fn hidden() {
 enum Kind {
     /// `vibe.wgsl`.
     Ours,
-    /// Шаблон оригинала, приведённый к GLSL 450 (`original::fragment`).
-    Original(String),
+    /// `vibe.glsl`, приведённый к GLSL 450 (`glsl::fragment`).
+    Glsl(String),
 }
 
 struct Painter {
-    original: bool,
+    /// Блок `Wave` основного шейдера (`glsl::uniforms`), а не запасного.
+    glsl: bool,
     layout: Option<Layout>,
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
@@ -240,10 +237,10 @@ impl Painter {
             label: Some("vibe"),
             source: wgpu::ShaderSource::Wgsl(include_str!("vibe.wgsl").into()),
         });
-        let original = match &kind {
+        let glsl = match &kind {
             Kind::Ours => None,
-            Kind::Original(glsl) => Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("vibe original"),
+            Kind::Glsl(glsl) => Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("vibe glsl"),
                 source: wgpu::ShaderSource::Glsl {
                     shader: glsl.as_str().into(),
                     stage: wgpu::naga::ShaderStage::Fragment,
@@ -251,7 +248,7 @@ impl Painter {
                 },
             })),
         };
-        let (fragment, entry) = match &original {
+        let (fragment, entry) = match &glsl {
             Some(m) => (m, "main"),
             None => (&module, "fs"),
         };
@@ -274,7 +271,7 @@ impl Painter {
         });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vibe"),
-            size: 16 * if original.is_some() { ORIGINAL_ROWS } else { OUR_ROWS } as u64,
+            size: 16 * if glsl.is_some() { GLSL_ROWS } else { OUR_ROWS } as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -289,7 +286,7 @@ impl Painter {
         if let std::task::Poll::Ready(Some(e)) = pop.as_mut().poll(&mut cx) {
             return Err(e.to_string());
         }
-        Ok(Painter { original: original.is_some(), layout: None, texture: None, view: None, pipeline, buffer, group })
+        Ok(Painter { glsl: glsl.is_some(), layout: None, texture: None, view: None, pipeline, buffer, group })
     }
 
     fn resize(&mut self, device: &wgpu::Device, layout: Layout) {
@@ -310,8 +307,8 @@ impl Painter {
 
     fn draw(&self, queue: &wgpu::Queue, device: &wgpu::Device, frame: &GpuFrame) {
         let (Some(view), Some(layout)) = (&self.view, self.layout) else { return };
-        let rows = if self.original {
-            original::uniforms(frame, &layout).to_vec()
+        let rows = if self.glsl {
+            glsl::uniforms(frame, &layout).to_vec()
         } else {
             let mut rows = frame.0.to_vec();
             rows.push(layout.row());
@@ -341,167 +338,18 @@ impl Painter {
 
 /// Строк по 16 байт в блоке `Wave` нашего шейдера: кадр потока и `Layout::row`.
 const OUR_ROWS: usize = 10;
-/// Строк по 16 байт в блоке `Wave` родного шейдера (`original::fragment`).
-const ORIGINAL_ROWS: usize = 15;
+/// Строк по 16 байт в блоке `Wave` основного шейдера (`glsl::fragment`).
+const GLSL_ROWS: usize = 15;
 
-/// Родной шейдер «Моей волны»: шаблон фрагментного шейдера из воркера оригинала
-/// (`vibe-animation-worker`, строкой base64 в чанке). Как шрифты и иконки — в репозитории его
-/// нет: берётся из установленного приложения, иначе с веб-версии, и лежит в кэше.
-mod original {
-    use base64::Engine as _;
-    use std::sync::OnceLock;
-    use std::time::Duration;
-    use yamusic_core::config::{cache_dir, log};
+/// Основной шейдер «Моей волны» (`vibe.glsl`, диалект WebGL): приведение к GLSL 450 для naga
+/// и юниформы под его блок `Wave`.
+mod glsl {
+    /// Текст шейдера, как он лежит в репозитории.
+    pub const SOURCE: &str = include_str!("vibe.glsl");
 
-    /// Шаблон, когда фоновый поток его достал.
-    pub static READY: OnceLock<String> = OnceLock::new();
-
-    /// Начало строки base64 воркера: `/* rollup-plugin-web-worker-loader */`.
-    const WORKER: &str = "Lyogcm9sbHVwLXBsdWdpbi13ZWI";
-    /// Шаблон фрагментного шейдера с одним проходом внутри воркера.
-    const TEMPLATE: &str = r"`\nprecision highp float;\n\nuniform vec2 vScreenSize;";
-    /// Кэш старше недели перепроверяется: на сайте мог выйти новый воркер.
-    const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-    const WEB: &str = "https://music.yandex.ru/";
-
-    /// Достать шаблон в фоне (один раз за запуск).
-    pub fn fetch() {
-        static STARTED: OnceLock<()> = OnceLock::new();
-        if STARTED.set(()).is_err() {
-            return;
-        }
-        let _ = std::thread::Builder::new().name("vibe-shader".into()).spawn(|| {
-            if let Some(t) = load() {
-                let _ = READY.set(t);
-            }
-        });
-    }
-
-    fn load() -> Option<String> {
-        let file = cache_dir().join("assets").join("vibe.glsl");
-        let cached = std::fs::read_to_string(&file).ok().filter(|s| s.contains("vScreenSize"));
-        let fresh = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < MAX_AGE);
-        if cached.is_some() && fresh {
-            return cached;
-        }
-        let Some(found) = from_asar().or_else(from_web) else {
-            log("родной шейдер «Моей волны» не найден — пятно рисует свой");
-            return cached;
-        };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = file.with_extension("part");
-        if std::fs::write(&tmp, &found).is_ok() {
-            let _ = std::fs::rename(&tmp, &file);
-        }
-        Some(found)
-    }
-
-    /// Шаблон из текста чанка, где воркер лежит строкой base64.
-    fn from_chunk(chunk: &str) -> Option<String> {
-        // Воркеров в чанке может быть несколько: нужен тот, где есть шаблон.
-        chunk.match_indices(WORKER).find_map(|(at, _)| {
-            let encoded = &chunk[at..];
-            let encoded = &encoded[..encoded.find('"')?];
-            let worker = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(encoded).ok()?).ok()?;
-            let (_, rest) = worker.split_once(TEMPLATE)?;
-            let template = rest.split_once('`')?.0;
-            Some(format!("uniform vec2 vScreenSize;{template}").replace(r"\n", "\n"))
-        })
-    }
-
-    /// Установленное приложение (сейчас только Windows, см. `assets::Asar`).
-    fn from_asar() -> Option<String> {
-        const CHUNKS: &str = "app/_next/static/chunks";
-        let mut asar = yamusic_core::data::assets::Asar::open()?;
-        for name in asar.list(CHUNKS).into_iter().filter(|n| n.ends_with(".js")) {
-            let path = format!("{CHUNKS}/{name}");
-            let Some(head) = asar.read_prefix(&path, 16 * 1024) else { continue };
-            if !head.windows(WORKER.len()).any(|w| w == WORKER.as_bytes()) {
-                continue;
-            }
-            if let Some(t) = asar.read(&path).and_then(|b| String::from_utf8(b).ok()).and_then(|c| from_chunk(&c)) {
-                return Some(t);
-            }
-        }
-        None
-    }
-
-    /// Веб-версия: страница → рантайм webpack → его подгружаемые чанки; воркер в одном из них.
-    fn from_web() -> Option<String> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .ok()?;
-        let get = |url: &str| -> Option<String> {
-            let r = http.get(url).send().ok()?;
-            r.status().is_success().then(|| r.text().ok()).flatten()
-        };
-        let page = get(WEB)?;
-        // `…/_next/static/chunks/webpack-<hash>.js`: база статики — всё до `static/`.
-        let runtime_url = script_urls(&page).into_iter().find(|u| u.contains("/static/chunks/webpack-"))?;
-        let base = &runtime_url[..runtime_url.find("static/chunks/")?];
-        let runtime = get(&runtime_url)?;
-        for chunk in lazy_chunks(&runtime) {
-            let Some(text) = get(&format!("{base}{chunk}")) else { continue };
-            if text.contains("vibe-animation-worker-init") {
-                if let Some(t) = from_chunk(&text) {
-                    return Some(t);
-                }
-            }
-        }
-        None
-    }
-
-    /// Адреса `<script src=…>` страницы, абсолютные.
-    fn script_urls(page: &str) -> Vec<String> {
-        page.split("src=\"")
-            .skip(1)
-            .filter_map(|s| s.split('"').next())
-            .filter(|u| u.contains("/_next/static/") && u.ends_with(".js"))
-            .map(|u| if u.starts_with("http") { u.to_string() } else { format!("{}{}", WEB.trim_end_matches('/'), u) })
-            .collect()
-    }
-
-    /// Пути подгружаемых чанков из `a.u` рантайма webpack: отдельные
-    /// `123===e?"static/chunks/…"` и общая таблица `{id:"hash",…}`.
-    fn lazy_chunks(runtime: &str) -> Vec<String> {
-        let Some(start) = runtime.find("static/chunks/") else { return Vec::new() };
-        let body = &runtime[start.saturating_sub(64)..];
-        let body = &body[..body.find(".css").unwrap_or(body.len()).min(64 * 1024)];
-        let mut out = Vec::new();
-        // `ID===e?"static/chunks/"+e+"-HASH.js"` и `ID===e?"static/chunks/NAME.js"`.
-        const ARM: &str = "===e?\"";
-        for (at, _) in body.match_indices(ARM) {
-            let part = &body[at + ARM.len()..];
-            let id: String = body[..at].chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
-            let Some(lit) = part.split('"').next() else { continue };
-            if !lit.starts_with("static/chunks/") {
-                continue;
-            }
-            if lit.ends_with(".js") {
-                out.push(lit.to_string());
-            } else if let Some(tail) = part.strip_prefix(&format!("{lit}\"+e+\"")).and_then(|t| t.split('"').next()) {
-                out.push(format!("{lit}{id}{tail}"));
-            }
-        }
-        // `({7:"0123456789abcdef",…})[e]+".js"` — таблица хешей остальных чанков.
-        for (i, _) in body.match_indices(":\"") {
-            let id: String = body[..i].chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
-            let hash: String = body[i + 2..].chars().take_while(char::is_ascii_hexdigit).collect();
-            if !id.is_empty() && hash.len() == 16 && body[i + 2 + 16..].starts_with('"') {
-                out.push(format!("static/chunks/{id}-{hash}.js"));
-            }
-        }
-        out.dedup();
-        out
-    }
-
-    /// Шаблон WebGL → GLSL 450 для naga: юниформы одним блоком (`super::ORIGINAL_ROWS` строк),
-    /// подстановки JS-шаблона для прозрачного холста с тремя кругами, ось y как у WebGL и
-    /// прозрачность проявления (`vOpacity`, у оригинала это CSS).
+    /// WebGL → GLSL 450 для naga: юниформы одним блоком (`super::GLSL_ROWS` строк), вывод цвета
+    /// (`gl_FragColor = …;`) — без умноженной альфы и с прозрачностью проявления (`vOpacity`),
+    /// ось y как у WebGL и сдвиг под видимую часть холста (`vView`).
     pub fn fragment(glsl: &str) -> Option<String> {
         let mut shader = String::from(
             "#version 450\nlayout(location=0) out vec4 waveColor;\n\
@@ -510,30 +358,30 @@ mod original {
              vec3 vColor[6]; vec3 vRotation[3]; vec4 vAudio; vec4 vReact;\n\
              vec2 vInteractionPoint; float vInteraction; float vOpacity; vec4 vView; };\n",
         );
+        let mut output = false;
         for line in glsl.lines().filter(|l| !(l.trim_start().starts_with("uniform ") || l.trim_start().starts_with("precision "))) {
-            if line.contains("${(t=>t?\"color.rgb") {
-                shader.push_str("color.rgb = mix(color.rgb, blobColor.rgb, blobColor.a); color.a = max(blobColor.a, color.a);");
-            } else if line.contains("${(t=>t?\"gl_FragColor") {
-                // Холст оригинала без premultipliedAlpha; текстура у нас тоже без умноженной альфы.
-                shader.push_str("waveColor = vec4(color.a > 0.0 ? min(color.rgb / color.a, vec3(1.0)) : vec3(0.0), color.a * vOpacity);");
+            let t = line.trim_start();
+            if let Some(expr) = t.strip_prefix("gl_FragColor").and_then(|r| r.trim_start().strip_prefix('=')).and_then(|r| r.trim_end().strip_suffix(';')) {
+                // WebGL-холст без premultipliedAlpha; текстура у нас тоже без умноженной альфы.
+                shader.push_str(&format!(
+                    "{{ vec4 c = {expr}; waveColor = vec4(c.a > 0.0 ? min(c.rgb / c.a, vec3(1.0)) : vec3(0.0), c.a * vOpacity); }}"
+                ));
+                output = true;
             } else {
                 shader.push_str(line);
             }
             shader.push('\n');
         }
-        let shader = shader
-            .replace("${lt(e)}", "vec4")
-            .replace("${t}", "3")
-            .replace("gl_FragCoord.xy", "vec2(gl_FragCoord.x + vView.y, vScreenSize.y - gl_FragCoord.y - vView.z)");
-        (!shader.contains("${")).then_some(shader)
+        let shader = shader.replace("gl_FragCoord.xy", "vec2(gl_FragCoord.x + vView.y, vScreenSize.y - gl_FragCoord.y - vView.z)");
+        (output && !shader.contains("gl_FragColor")).then_some(shader)
     }
 
     /// Строки блока `Wave` из кадра потока: размер и масштаб сцены, прозрачный фон, цвета,
     /// повороты кругов (`vibe::ROTATION`), звук, вспышки и прозрачность.
-    pub fn uniforms(frame: &crate::vibe::GpuFrame, layout: &super::Layout) -> [[f32; 4]; super::ORIGINAL_ROWS] {
+    pub fn uniforms(frame: &crate::vibe::GpuFrame, layout: &super::Layout) -> [[f32; 4]; super::GLSL_ROWS] {
         let f = &frame.0;
         let side = layout.side;
-        let mut rows = [[0.0; 4]; super::ORIGINAL_ROWS];
+        let mut rows = [[0.0; 4]; super::GLSL_ROWS];
         rows[0] = [side, side, f[0][0], crate::vibe::SCALE];
         rows[14] = layout.row();
         rows[2..8].copy_from_slice(&f[1..7]);
@@ -548,14 +396,17 @@ mod original {
 
     #[cfg(test)]
     mod tests {
+        /// Встроенный шейдер приводится к GLSL 450 и проходит проверку naga — как у wgpu.
         #[test]
-        fn lazy_chunks_from_runtime() {
-            let rt = r#"a.u=e=>73075===e?"static/chunks/4301d3d9-9da5d1d30782a331.js":79306===e?"static/chunks/"+e+"-7ed019c6b16eebaf.js":54683===e?"static/chunks/"+e+"-30a5d38b99e9c4c3.js":"static/chunks/"+(({2179:"f78cc817ad5b4f60",4246:"d5a7896b9cd3804f"})[e]||e)+".js",a.miniCssF=e=>"static/css/x.css""#;
-            let c = super::lazy_chunks(rt);
-            assert!(c.contains(&"static/chunks/4301d3d9-9da5d1d30782a331.js".to_string()));
-            assert!(c.contains(&"static/chunks/79306-7ed019c6b16eebaf.js".to_string()));
-            assert!(c.contains(&"static/chunks/54683-30a5d38b99e9c4c3.js".to_string()));
-            assert!(c.contains(&"static/chunks/4246-d5a7896b9cd3804f.js".to_string()));
+        fn shader_builds() {
+            use wgpu::naga;
+            let src = super::fragment(super::SOURCE).expect("нет gl_FragColor = …;");
+            let module = naga::front::glsl::Frontend::default()
+                .parse(&naga::front::glsl::Options::from(naga::ShaderStage::Fragment), &src)
+                .unwrap_or_else(|e| panic!("naga: {}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                .validate(&module)
+                .expect("проверка naga");
         }
     }
 }
