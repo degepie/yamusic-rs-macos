@@ -8,13 +8,17 @@
 
 **Русский** · [English](README.en.md)
 
-[![Релиз](https://img.shields.io/github/v/release/SpolzerMod/yamusic-rs?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=ffd60a&labelColor=1c1c1f)](https://github.com/SpolzerMod/yamusic-rs/releases/latest)
-[![Скачиваний](https://img.shields.io/github/downloads/SpolzerMod/yamusic-rs/total?label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9&color=2b2b30&labelColor=1c1c1f)](https://github.com/SpolzerMod/yamusic-rs/releases)
-[![Звёзды](https://img.shields.io/github/stars/SpolzerMod/yamusic-rs?label=%D0%B7%D0%B2%D1%91%D0%B7%D0%B4&color=2b2b30&labelColor=1c1c1f)](https://github.com/SpolzerMod/yamusic-rs/stargazers)
+Форк [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs): своя сборка под macOS (медиаклавиши, «Сейчас играет», токены в Keychain)
+и фикс зависания окна на Wayland. Всё остальное — как в оригинале, он сверяется с ним каждую ночь.
 
-<a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest/download/yamusic-rs.exe"><img height="40" alt="Скачать для Windows" src="https://img.shields.io/badge/Windows-%D1%81%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20.exe-ffd60a?style=for-the-badge&logo=windows&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
-<a href="#linux"><img height="40" alt="Linux: deb, rpm, AppImage" src="https://img.shields.io/badge/Linux-deb%20%C2%B7%20rpm%20%C2%B7%20AppImage-ffd60a?style=for-the-badge&logo=linux&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
-<a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest/download/yamusic-rs-arm64-v8a.apk"><img height="40" alt="Скачать для Android" src="https://img.shields.io/badge/Android-%D1%81%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20.apk-ffd60a?style=for-the-badge&logo=android&logoColor=white&labelColor=1c1c1f"></a>
+[![сборка](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-plus/plus.yml?branch=plus&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/actions/workflows/plus.yml)
+[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-plus%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/compare/plus...SpolzerMod:yamusic-rs:main)
+[![fresh](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-plus%2Fbadges%2Fbuild.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/releases/tag/nightly)
+[![оригинал](https://img.shields.io/badge/%D0%BE%D1%80%D0%B8%D0%B3%D0%B8%D0%BD%D0%B0%D0%BB-SpolzerMod%2Fyamusic--rs-2b2b30?labelColor=1c1c1f&logo=github)](https://github.com/SpolzerMod/yamusic-rs)
+
+<a href="https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-macos-arm64.zip"><img height="40" alt="macOS" src="https://img.shields.io/badge/macOS-%D1%81%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20.app-ffd60a?style=for-the-badge&logo=apple&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
+<a href="https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-x86_64.AppImage"><img height="40" alt="Linux AppImage" src="https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20Wayland--%D1%84%D0%B8%D0%BA%D1%81-ffd60a?style=for-the-badge&logo=linux&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
+<a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest"><img height="40" alt="Windows, Android" src="https://img.shields.io/badge/Windows%20%C2%B7%20Android-%D1%83%20%D0%BE%D1%80%D0%B8%D0%B3%D0%B8%D0%BD%D0%B0%D0%BB%D0%B0-ffd60a?style=for-the-badge&logo=github&logoColor=white&labelColor=1c1c1f"></a>
 
 <br><br>
 
@@ -138,6 +142,20 @@ Windows 11, Core i3-13100, 2560×1440 с масштабом 125%, окно 1280�
 [ya.ru/device](https://ya.ru/device). Музыка играет в фоне и управляется из шторки. Новую версию
 приложение предложит в профиле, APK ставится поверх с сохранением входа и настроек.
 
+### macOS
+
+Скачайте [`yamusic-rs-macos-arm64.zip`](https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-macos-arm64.zip) (Apple Silicon, macOS 11+),
+распакуйте и перенесите «Яндекс Музыка RS» в «Программы». Сборка подписана ad-hoc, без нотаризации, поэтому
+перед первым запуском снимите карантин:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
+```
+
+Токены лежат в Keychain, медиаклавиши и «Сейчас играет» в пункте управления работают. Свежая сборка
+каждого коммита ветки `plus` — в пререлизе [nightly](https://github.com/degepie/yamusic-rs-plus/releases/tag/nightly).
+Собрать самому: `sh tools/macapp.sh`, результат — `target/macos/Яндекс Музыка RS.app`.
+
 ## Где работает
 
 | Система | |
@@ -149,7 +167,7 @@ Windows 11, Core i3-13100, 2560×1440 с масштабом 125%, окно 1280�
 | Аврора ОС | Неофициальная сборка от [danilvoe](https://github.com/danilvoe/yamusic-rs/releases), мы её не проверяем. |
 | Windows на ARM | Должна работать через эмуляцию x64, не проверялась. |
 | Windows 7 и 8.1 | Не поддерживается: текущий Rust под них не собирает. |
-| macOS | Не планируется. |
+| macOS | 11+ на Apple Silicon — сборка этого форка, см. [macOS](#macos). |
 
 Шрифты и иконки RS берёт из установленного официального приложения, а если его нет — один раз
 скачивает с music.yandex.ru.
@@ -196,28 +214,16 @@ RS — обычная программа: интерфейс на [Slint](https:
 
 ## Как помочь
 
-Нашли ошибку или расхождение с оригиналом — откройте [issue](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
-Если дело в безопасности токена или обновлений, пишите не в issue, а через
-[Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new).
+Ошибки, которые есть и в оригинале, лучше нести туда: [issues оригинала](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
+Здесь — только то, что касается macOS-сборки и фикса Wayland; правки для них присылайте pull request в ветку `plus`.
 
-Хотите прислать код — всё про сборку и pull request в [CONTRIBUTING.md](CONTRIBUTING.md), задачи
-попроще помечены [good first issue](https://github.com/SpolzerMod/yamusic-rs/labels/good%20first%20issue).
-
-RS бесплатный и без рекламы. Если пригодился, можно поддержать через
-[CloudTips](https://pay.cloudtips.ru/p/befb620d) или просто поставить звезду.
-
-<a href="https://star-history.com/#SpolzerMod/yamusic-rs&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=SpolzerMod/yamusic-rs&type=Date&theme=dark">
-    <img alt="График звёзд проекта по датам" src="https://api.star-history.com/svg?repos=SpolzerMod/yamusic-rs&type=Date" width="100%">
-  </picture>
-</a>
+Оригинал бесплатный и без рекламы, автора можно поддержать по ссылке в [его README](https://github.com/SpolzerMod/yamusic-rs#как-помочь).
 
 ## Разработка
 
 ```bash
-git clone https://github.com/SpolzerMod/yamusic-rs
-cd yamusic-rs
+git clone https://github.com/degepie/yamusic-rs-plus
+cd yamusic-rs-plus
 cargo run-fast
 ```
 
@@ -233,9 +239,7 @@ cargo run-fast
 
 ### Участники
 
-<a href="https://github.com/SpolzerMod/yamusic-rs/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=SpolzerMod/yamusic-rs" alt="Участники проекта">
-</a>
+Участники оригинала — на [странице проекта](https://github.com/SpolzerMod/yamusic-rs/graphs/contributors).
 
 ## Лицензия
 

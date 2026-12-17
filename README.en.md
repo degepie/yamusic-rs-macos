@@ -8,13 +8,17 @@ Yandex Music in a single 26 MB exe: the same interface, 13 times less memory.
 
 [Русский](README.md) · **English**
 
-[![Release](https://img.shields.io/github/v/release/SpolzerMod/yamusic-rs?color=ffd60a&labelColor=1c1c1f)](https://github.com/SpolzerMod/yamusic-rs/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/SpolzerMod/yamusic-rs/total?color=2b2b30&labelColor=1c1c1f)](https://github.com/SpolzerMod/yamusic-rs/releases)
-[![Stars](https://img.shields.io/github/stars/SpolzerMod/yamusic-rs?color=2b2b30&labelColor=1c1c1f)](https://github.com/SpolzerMod/yamusic-rs/stargazers)
+A fork of [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs): a macOS build (media keys, Now Playing, tokens in Keychain)
+and a fix for the window freezing on Wayland. Everything else is upstream, checked against it nightly.
 
-<a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest/download/yamusic-rs.exe"><img height="40" alt="Download for Windows" src="https://img.shields.io/badge/Windows-download%20.exe-ffd60a?style=for-the-badge&logo=windows&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
-<a href="#linux"><img height="40" alt="Linux: deb, rpm, AppImage" src="https://img.shields.io/badge/Linux-deb%20%C2%B7%20rpm%20%C2%B7%20AppImage-ffd60a?style=for-the-badge&logo=linux&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
-<a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest/download/yamusic-rs-arm64-v8a.apk"><img height="40" alt="Download for Android" src="https://img.shields.io/badge/Android-download%20.apk-ffd60a?style=for-the-badge&logo=android&logoColor=white&labelColor=1c1c1f"></a>
+[![build](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-plus/plus.yml?branch=plus&label=build&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/actions/workflows/plus.yml)
+[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-plus%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/compare/plus...SpolzerMod:yamusic-rs:main)
+[![fresh](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-plus%2Fbadges%2Fbuild.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-plus/releases/tag/nightly)
+[![upstream](https://img.shields.io/badge/upstream-SpolzerMod%2Fyamusic--rs-2b2b30?labelColor=1c1c1f&logo=github)](https://github.com/SpolzerMod/yamusic-rs)
+
+<a href="https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-macos-arm64.zip"><img height="40" alt="macOS" src="https://img.shields.io/badge/macOS-download%20.app-ffd60a?style=for-the-badge&logo=apple&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
+<a href="https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-x86_64.AppImage"><img height="40" alt="Linux AppImage" src="https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20Wayland%20fix-ffd60a?style=for-the-badge&logo=linux&logoColor=white&labelColor=1c1c1f"></a>&nbsp;
+<a href="https://github.com/SpolzerMod/yamusic-rs/releases/latest"><img height="40" alt="Windows, Android" src="https://img.shields.io/badge/Windows%20%C2%B7%20Android-from%20upstream-ffd60a?style=for-the-badge&logo=github&logoColor=white&labelColor=1c1c1f"></a>
 
 <br><br>
 
@@ -137,6 +141,20 @@ on your phone, allow installs from your browser or file manager and sign in with
 [ya.ru/device](https://ya.ru/device). Music keeps playing in the background and is controlled from
 the notification. New versions show up in the profile, the APK installs over the old one.
 
+### macOS
+
+Download [`yamusic-rs-macos-arm64.zip`](https://github.com/degepie/yamusic-rs-plus/releases/download/nightly/yamusic-rs-macos-arm64.zip) (Apple Silicon, macOS 11+),
+unzip and move «Яндекс Музыка RS» to Applications. The build is ad-hoc signed and not notarized, so clear
+the quarantine flag before the first launch:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
+```
+
+Tokens live in Keychain; media keys and Now Playing work. A fresh build of every commit on `plus`
+is in the [nightly](https://github.com/degepie/yamusic-rs-plus/releases/tag/nightly) pre-release. To build it yourself:
+`sh tools/macapp.sh`, output goes to `target/macos/Яндекс Музыка RS.app`.
+
 ## Platforms
 
 | System | |
@@ -148,7 +166,7 @@ the notification. New versions show up in the profile, the APK installs over the
 | Aurora OS | Unofficial build by [danilvoe](https://github.com/danilvoe/yamusic-rs/releases), not tested by us. |
 | Windows on ARM | Should work through x64 emulation, not tested. |
 | Windows 7 and 8.1 | Not supported: current Rust doesn't build for them. |
-| macOS | Not planned. |
+| macOS | 11+ on Apple Silicon — built by this fork, see [macOS](#macos). |
 
 RS takes fonts and icons from the installed official app, or downloads them once from
 music.yandex.ru.
@@ -196,28 +214,16 @@ the form tells you what to attach. Questions go to [discussions](https://github.
 
 ## Contributing
 
-Found a bug or a mismatch with the original? Open an [issue](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
-If it's about token or update security, don't use issues, use
-[Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new).
+Bugs that also happen upstream belong there: [upstream issues](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
+This fork only covers the macOS build and the Wayland fix; send pull requests for those to the `plus` branch.
 
-Want to send code? Building and pull requests are covered in [CONTRIBUTING.md](CONTRIBUTING.md),
-easier tasks are labelled [good first issue](https://github.com/SpolzerMod/yamusic-rs/labels/good%20first%20issue).
-
-RS is free and has no ads. If it's useful to you, you can chip in via
-[CloudTips](https://pay.cloudtips.ru/p/befb620d) or just star the repo.
-
-<a href="https://star-history.com/#SpolzerMod/yamusic-rs&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=SpolzerMod/yamusic-rs&type=Date&theme=dark">
-    <img alt="Star history" src="https://api.star-history.com/svg?repos=SpolzerMod/yamusic-rs&type=Date" width="100%">
-  </picture>
-</a>
+Upstream is free and ad-free; you can support its author via the link in [its README](https://github.com/SpolzerMod/yamusic-rs#contributing).
 
 ## Development
 
 ```bash
-git clone https://github.com/SpolzerMod/yamusic-rs
-cd yamusic-rs
+git clone https://github.com/degepie/yamusic-rs-plus
+cd yamusic-rs-plus
 cargo run-fast
 ```
 
@@ -234,9 +240,7 @@ The UI isn't drawn by eye: colours and sizes are taken from the original's CSS b
 
 ### Contributors
 
-<a href="https://github.com/SpolzerMod/yamusic-rs/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=SpolzerMod/yamusic-rs" alt="Project contributors">
-</a>
+Upstream contributors are on the [project page](https://github.com/SpolzerMod/yamusic-rs/graphs/contributors).
 
 ## License
 
