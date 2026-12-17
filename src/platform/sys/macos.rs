@@ -1,0 +1,296 @@
+//! macOS: окно через winit, папки ~/Library, один экземпляр через unix-сокет, диалоги
+//! через osascript. Трея нет, поэтому закрытие окна закрывает приложение.
+
+use slint::winit_030::WinitWindowAccessor;
+use std::io::Read;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+const APP_ID: &str = "yamusic-rs";
+/// Метка LaunchAgent для автозапуска.
+const AGENT_LABEL: &str = "io.github.yamusic-rs";
+
+pub fn created(w: &slint::Window) -> bool {
+    w.with_winit_window(|_| ()).is_some()
+}
+
+/// Значок в Dock берётся из .app, у окна на macOS своего значка нет.
+pub fn prepare(_: &slint::Window) {}
+
+pub fn minimize(w: &slint::Window) {
+    w.set_minimized(false);
+    w.set_minimized(true);
+}
+
+pub fn raise(w: &slint::Window) {
+    w.set_minimized(false);
+    w.with_winit_window(|w| w.focus_window());
+}
+
+pub fn scale(w: &slint::Window) -> f32 {
+    w.with_winit_window(|w| w.scale_factor() as f32).unwrap_or(1.0)
+}
+
+pub fn wheel_px(_horizontal: bool) -> Option<f32> {
+    None
+}
+
+pub fn work_area(w: &slint::Window) -> (i32, i32, i32, i32) {
+    w.with_winit_window(|w| {
+        let m = w.current_monitor()?;
+        let (p, s) = (m.position(), m.size());
+        Some((p.x, p.y, p.x + s.width as i32, p.y + s.height as i32))
+    })
+    .flatten()
+    .unwrap_or_else(|| {
+        let s = w.size();
+        (0, 0, s.width as i32, s.height as i32)
+    })
+}
+
+/// Строка AppleScript в кавычках.
+fn as_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Выполнить AppleScript и вернуть строки вывода; отмена диалога — пустой список.
+fn osascript(script: &str) -> Vec<String> {
+    let Ok(out) = Command::new("osascript").args(["-e", script]).stderr(Stdio::null()).output() else { return Vec::new() };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+}
+
+pub fn pick_image(_: &slint::Window, title: &str) -> Option<String> {
+    let script = format!(
+        "POSIX path of (choose file with prompt {} of type {{\"public.jpeg\", \"public.png\"}})",
+        as_str(title)
+    );
+    osascript(&script).into_iter().next()
+}
+
+pub fn pick_audio(_: &slint::Window, title: &str) -> Vec<String> {
+    let script = format!(
+        "set fs to choose file with prompt {} of type {{\"public.audio\"}} with multiple selections allowed\n\
+         set out to \"\"\n\
+         repeat with f in fs\n set out to out & POSIX path of f & linefeed\n end repeat\n\
+         return out",
+        as_str(title)
+    );
+    osascript(&script)
+}
+
+pub fn pick_folder(_: &slint::Window, title: &str, start: &str) -> Option<String> {
+    let mut script = format!("POSIX path of (choose folder with prompt {}", as_str(title));
+    if std::path::Path::new(start).is_dir() {
+        script.push_str(&format!(" default location (POSIX file {})", as_str(start)));
+    }
+    script.push(')');
+    osascript(&script).into_iter().next().map(|p| {
+        let t = p.trim_end_matches('/');
+        if t.is_empty() { p } else { t.to_string() }
+    })
+}
+
+pub fn open_url(url: &str) {
+    if let Ok(mut child) = Command::new("open").arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+/// Показать файл в Finder.
+pub fn reveal_file(path: &str) {
+    if let Ok(mut child) = Command::new("open").args(["-R", path]).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+pub fn trim_memory() {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+pub fn release_memory() {
+    trim_memory();
+}
+
+/// `AppleInterfaceStyle` есть только в тёмной теме.
+pub fn system_light_theme() -> bool {
+    let out = Command::new("defaults").args(["read", "-g", "AppleInterfaceStyle"]).stderr(Stdio::null()).output();
+    !matches!(out, Ok(o) if String::from_utf8_lossy(&o.stdout).trim().eq_ignore_ascii_case("dark"))
+}
+
+/// Языки из настроек системы (`AppleLanguages`), затем LANG и т. п., если заданы.
+pub fn preferred_languages() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(o) = Command::new("defaults").args(["read", "-g", "AppleLanguages"]).stderr(Stdio::null()).output() {
+        let text = String::from_utf8_lossy(&o.stdout);
+        out.extend(
+            text.lines()
+                .map(|l| l.trim().trim_end_matches(',').trim_matches('"').replace('-', "_"))
+                .filter(|l| !l.is_empty() && l != "(" && l != ")"),
+        );
+    }
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|v| std::env::var(v).ok()).find(|v| !v.is_empty());
+    if let Some(v) = locale.filter(|v| v != "C" && v != "POSIX") {
+        out.push(v);
+    }
+    out
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+}
+
+pub fn config_base() -> PathBuf {
+    home().join("Library").join("Application Support")
+}
+
+pub fn cache_base() -> PathBuf {
+    home().join("Library").join("Caches")
+}
+
+pub fn music_dir() -> PathBuf {
+    home().join("Music")
+}
+
+pub fn hostname() -> Option<String> {
+    let out = Command::new("scutil").args(["--get", "ComputerName"]).stderr(Stdio::null()).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|n| !n.is_empty())
+}
+
+thread_local! {
+    static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
+}
+
+fn with_clipboard(f: impl FnOnce(&mut arboard::Clipboard)) {
+    CLIPBOARD.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            *c = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = c.as_mut() {
+            f(c);
+        }
+    });
+}
+
+pub fn copy_text(text: &str) {
+    with_clipboard(|c| {
+        let _ = c.set_text(text);
+    });
+}
+
+pub fn copy_image(width: u32, height: u32, rgba: &[u8]) {
+    with_clipboard(|c| {
+        let image = arboard::ImageData { width: width as usize, height: height as usize, bytes: rgba.into() };
+        let _ = c.set_image(image);
+    });
+}
+
+fn agent_file() -> PathBuf {
+    home().join("Library").join("LaunchAgents").join(format!("{AGENT_LABEL}.plist"))
+}
+
+pub fn autostart_enabled() -> bool {
+    agent_file().exists()
+}
+
+/// Исполняемый файл для автозапуска: внутри .app — сам .app, чтобы macOS открыла его как приложение.
+fn launch_target() -> Option<(String, bool)> {
+    let exe = std::env::current_exe().ok()?;
+    let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
+    Some(match bundle {
+        Some(app) => (app.to_string_lossy().into_owned(), true),
+        None => (exe.to_string_lossy().into_owned(), false),
+    })
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+pub fn set_autostart(on: bool) -> bool {
+    let file = agent_file();
+    if !on {
+        return std::fs::remove_file(&file).is_ok() || !file.exists();
+    }
+    let Some((target, is_app)) = launch_target() else { return false };
+    let args = if is_app {
+        format!("<string>/usr/bin/open</string><string>{}</string>", xml_escape(&target))
+    } else {
+        format!("<string>{}</string>", xml_escape(&target))
+    };
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\"><dict>\n\
+         <key>Label</key><string>{AGENT_LABEL}</string>\n\
+         <key>ProgramArguments</key><array>{args}</array>\n\
+         <key>RunAtLoad</key><true/>\n\
+         </dict></plist>\n"
+    );
+    file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&file, plist).is_ok()
+}
+
+pub fn refresh_autostart() {
+    if autostart_enabled() {
+        set_autostart(true);
+    }
+}
+
+fn socket_path() -> PathBuf {
+    std::env::temp_dir().join(format!("{APP_ID}-{}.sock", std::env::var("USER").unwrap_or_default()))
+}
+
+static LISTENER: Mutex<Option<UnixListener>> = Mutex::new(None);
+
+pub fn claim_instance() -> bool {
+    let path = socket_path();
+    let listener = match UnixListener::bind(&path) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            if UnixStream::connect(&path).is_ok() {
+                return false;
+            }
+            let _ = std::fs::remove_file(&path);
+            match UnixListener::bind(&path) {
+                Ok(l) => l,
+                Err(_) => return true,
+            }
+        }
+        Err(_) => return true,
+    };
+    *LISTENER.lock().unwrap() = Some(listener);
+    true
+}
+
+pub fn wake_existing() {
+    use std::io::Write;
+    if let Ok(mut s) = UnixStream::connect(socket_path()) {
+        let _ = s.write_all(b"show");
+    }
+}
+
+pub fn on_wake(f: impl Fn() + Send + 'static) {
+    let Some(listener) = LISTENER.lock().unwrap().take() else { return };
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 4];
+            if s.read(&mut buf).is_ok_and(|n| n > 0) {
+                f();
+            }
+        }
+    });
+}
+
+pub fn cleanup() {
+    let _ = std::fs::remove_file(socket_path());
+}

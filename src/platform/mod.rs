@@ -8,6 +8,7 @@ pub mod secret;
 pub mod smtc;
 #[cfg_attr(windows, path = "sys/windows.rs")]
 #[cfg_attr(target_os = "linux", path = "sys/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "sys/macos.rs")]
 pub mod sys;
 #[cfg(windows)]
 pub mod thumbbar;
@@ -128,4 +129,6 @@ pub fn install_media(player: &Player, on_event: impl Fn(MediaEvent) + Send + Syn
         };
         on_event(ev);
     });
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = (player, on_event);
 }
