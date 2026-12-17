@@ -62,8 +62,10 @@ fn titlebar_double_click() {
                 return ev.as_ptr();
             }
         }
-        let action = Command::new("defaults").args(["read", "-g", "AppleActionOnDoubleClick"]).stderr(Stdio::null()).output();
-        match action.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default().as_str() {
+        // Глобальный домен входит в standardUserDefaults, значение всегда свежее.
+        let key = objc2_foundation::NSString::from_str("AppleActionOnDoubleClick");
+        let action = objc2_foundation::NSUserDefaults::standardUserDefaults().stringForKey(&key).map(|v| v.to_string());
+        match action.as_deref().unwrap_or_default() {
             "None" => {}
             "Minimize" => win.miniaturize(None),
             _ => win.zoom(None),
