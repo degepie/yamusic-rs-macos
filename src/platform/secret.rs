@@ -148,8 +148,7 @@ mod keyring {
 /// Как советует Apple (TN3137), сначала data protection keychain: доступ к нему по группе
 /// из entitlements подписи, без запросов пароля. Но entitlement `application-identifier`
 /// требует provisioning profile, а у бесплатной команды он живёт 7 дней, после чего macOS
-/// не запускает приложение. Поэтому без entitlement (ответ `errSecMissingEntitlement`) —
-/// связка «вход». Запись там создаёт само приложение, и доступ к ней привязан к его подписи:
+/// не запускает приложение. Поэтому без entitlement — связка «вход». Запись там создаёт само приложение, и доступ к ней привязан к его подписи:
 /// с сертификатом разработчика — к сертификату и команде, так что пересборки пароль не
 /// спрашивают. С ad-hoc-подписью — к хешу бинарника, и каждая сборка спросит заново.
 #[cfg(target_os = "macos")]
@@ -170,14 +169,15 @@ mod keychain {
     use std::sync::{Mutex, OnceLock};
     use yamusic_core::config::log;
 
+    type SecTaskRef = *const std::ffi::c_void;
     extern "C" {
         static kSecAttrAccessible: CFStringRef;
+        fn SecTaskCreateFromSelf(allocator: *const std::ffi::c_void) -> SecTaskRef;
+        fn SecTaskCopyValueForEntitlement(task: SecTaskRef, entitlement: CFStringRef, error: *mut *const std::ffi::c_void) -> CFTypeRef;
     }
 
     const SERVICE: &str = "io.github.yamusic-rs";
     const ACCOUNT: &str = "tokens";
-    /// Нет entitlement для data protection keychain.
-    const ERR_MISSING_ENTITLEMENT: i32 = -34018;
 
     /// Содержимое записи; None — ещё не читали.
     static CACHE: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
@@ -216,9 +216,28 @@ mod keychain {
         }
     }
 
+    /// Есть ли у процесса entitlement с идентификатором приложения: без него data protection
+    /// keychain отвечает на запись `errSecMissingEntitlement`, а на чтение — «записи нет».
+    fn has_app_identifier() -> bool {
+        unsafe {
+            let task = SecTaskCreateFromSelf(std::ptr::null());
+            if task.is_null() {
+                return false;
+            }
+            let _task = CFType::wrap_under_create_rule(task as CFTypeRef);
+            let name = CFString::new("com.apple.application-identifier");
+            let value = SecTaskCopyValueForEntitlement(task, name.as_concrete_TypeRef(), std::ptr::null_mut());
+            if value.is_null() {
+                return false;
+            }
+            drop(CFType::wrap_under_create_rule(value));
+            true
+        }
+    }
+
     fn protected() -> bool {
         *PROTECTED.get_or_init(|| {
-            let on = copy(true) != Err(ERR_MISSING_ENTITLEMENT);
+            let on = has_app_identifier();
             log(if on { "токены: Keychain (data protection)" } else { "токены: Keychain (связка «вход»)" });
             on
         })
