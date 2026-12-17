@@ -11,16 +11,14 @@ name: plus
 on:
   push:
     branches: [plus]
+    # Правки только документации и мобильных каталогов сборку не запускают.
+    paths-ignore: ['**.md', 'docs/**', 'plan/**', 'fastlane/**', 'android/**', 'LICENSE']
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * *'
 
 permissions:
   contents: write
-
-concurrency:
-  group: plus
-  cancel-in-progress: false
 
 env:
   UPSTREAM: https://github.com/SpolzerMod/yamusic-rs.git
@@ -55,6 +53,11 @@ jobs:
 
   macos:
     if: github.event_name != 'schedule'
+    # Новый push отменяет сборку прошлого; отменяем только сборки, не выпуск и не значки:
+    # отмена всего прогона убила бы nightly между delete и create.
+    concurrency:
+      group: plus-build-macos-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     # arm64-раннеры macOS у GitHub в дефиците (17.12.2026 задания дважды сняты из очереди),
     # поэтому собираем на Intel-раннере кросс-компиляцией под Apple Silicon.
     runs-on: macos-15-intel
@@ -66,6 +69,8 @@ jobs:
         with:
           targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/plus' }}
       # Сертификата в CI нет — macapp.sh оставляет ad-hoc-подпись компоновщика.
       - run: sh tools/macapp.sh
       # ditto сохраняет права и симлинки бандла; zip из upload-artifact их теряет.
@@ -91,6 +96,11 @@ jobs:
 
   linux:
     if: github.event_name != 'schedule'
+    # Новый push отменяет сборку прошлого; отменяем только сборки, не выпуск и не значки:
+    # отмена всего прогона убила бы nightly между delete и create.
+    concurrency:
+      group: plus-build-linux-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -102,6 +112,8 @@ jobs:
             libxcursor-dev libxi-dev libxrandr-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/plus' }}
       - run: cargo build --release
       - run: tools/appimage.sh
       - run: sha256sum target/appimage/yamusic-rs-x86_64.AppImage
@@ -114,6 +126,10 @@ jobs:
   nightly:
     needs: [macos, linux]
     runs-on: ubuntu-latest
+    # Отмена между delete и create оставила бы без релиза: эту задачу не отменяем.
+    concurrency:
+      group: plus-release
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -143,6 +159,10 @@ jobs:
   badges:
     needs: [compat, nightly]
     if: always() && needs.compat.result == 'success'
+    # Два прогона сразу толкали бы в ветку badges и мешали друг другу.
+    concurrency:
+      group: plus-badges
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

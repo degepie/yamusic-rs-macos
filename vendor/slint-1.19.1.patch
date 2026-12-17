@@ -1003,3 +1003,18 @@ diff -ruN a/i-slint-renderer-skia/software_surface.rs b/i-slint-renderer-skia/so
          } else {
              target_buffer.present()
          }
+diff -ruN a/i-slint-renderer-skia/Cargo.toml b/i-slint-renderer-skia/Cargo.toml
+--- i-slint-renderer-skia/Cargo.toml
++++ i-slint-renderer-skia/Cargo.toml
+@@ -192,10 +192,7 @@
+ 
+ [target.'cfg(not(any(target_vendor = "apple", target_family = "windows")))'.dependencies.skia-safe]
+ version = "0.157.0"
+-features = [
+-    "gl",
+-    "vulkan",
+-]
++features = ["gl"]
+ 
+ [target.'cfg(not(any(target_vendor = "apple", target_family = "windows")))'.dependencies.wgpu-29]
+ version = "29.0.4"

@@ -192,10 +192,7 @@ default-features = false
 
 [target.'cfg(not(any(target_vendor = "apple", target_family = "windows")))'.dependencies.skia-safe]
 version = "0.157.0"
-features = [
-    "gl",
-    "vulkan",
-]
+features = ["gl"]
 
 [target.'cfg(not(any(target_vendor = "apple", target_family = "windows")))'.dependencies.wgpu-29]
 version = "29.0.4"
