@@ -8,11 +8,12 @@ struct Wave {
     colors: array<vec4f, 6>,
     audio: vec4f,
     react: vec4f,
+    // Сторона холста в пикселях текстуры и сдвиг видимой части: (сторона, x, y, -).
+    view: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> wave: Wave;
 
-const SIDE: f32 = 650.0;
 const SCALE: f32 = 0.35;
 const PI_GL: f32 = 3.1415;
 
@@ -124,8 +125,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let opacity = wave.head.y;
     let circles = i32(wave.head.z);
     // Координата сцены: x слева направо, y снизу вверх.
-    let ux = (pos.x / SIDE * 2.0 - 1.0) / SCALE;
-    let uy = -(pos.y / SIDE * 2.0 - 1.0) / SCALE;
+    let ux = ((pos.x + wave.view.y) / wave.view.x * 2.0 - 1.0) / SCALE;
+    let uy = -((pos.y + wave.view.z) / wave.view.x * 2.0 - 1.0) / SCALE;
     let len = length(vec2f(ux, uy));
     let sp = spark(atan2(uy, ux), time);
     var rotation = array<vec3f, 3>(vec3f(-0.3, 0.3, 0.2), vec3f(-0.3, -0.3, -0.2), vec3f(-0.3, -0.3, 0.2));

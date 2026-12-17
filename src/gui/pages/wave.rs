@@ -604,7 +604,14 @@ pub(super) fn bind(app: &App) {
     app.on_vibe_mount(|| {
         Timer::single_shot(Duration::ZERO, || with_ctx(|c| c.sync_player()));
     });
+    app.on_vibe_canvas(|side| {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        crate::gui::vibe_gpu::canvas(side);
+        let _ = side;
+    });
     app.on_vibe_crop(|x0, y0, x1, y1| {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        crate::gui::vibe_gpu::crop([x0, y0, x1, y1]);
         with_ctx(|c| {
             let side = crate::vibe::RES as f32;
             let lo = |v: f32| (v * side - 2.0).clamp(0.0, side) as usize;

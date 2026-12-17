@@ -561,8 +561,10 @@ export component WavePage inherits Rectangle {
         y1: min(1, (root.height + spill-bottom - canvas-y) / canvas),
     };
     changed crop => { App.vibe-crop(crop.x0, crop.y0, crop.x1, crop.y1); }
+    changed canvas => { App.vibe-canvas(canvas / 1px); }
     init => {
         App.vibe-crop(crop.x0, crop.y0, crop.x1, crop.y1);
+        App.vibe-canvas(canvas / 1px);
         App.vibe-mount();
     }
 
