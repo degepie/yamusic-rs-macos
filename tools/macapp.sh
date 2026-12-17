@@ -1,6 +1,5 @@
 #!/bin/sh
-# Сборка «Яндекс Музыка RS.app» для macOS: cargo build --release, значок из icons/app.svg,
-# подпись ad-hoc. Результат — target/macos/Яндекс Музыка RS.app.
+# Сборка «Яндекс Музыка RS.app» для macOS: cargo build --release, значок icons/macos.png. Результат — target/macos/Яндекс Музыка RS.app.
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --release
@@ -53,5 +52,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
-codesign --force --deep --sign - "$APP"
+# Бандл не переподписываем: бинарник уже подписан компоновщиком (ad-hoc), и его подпись
+# зависит только от кода. Подпись бандла включала бы значок и Info.plist, и после любой
+# пересборки Keychain снова спрашивал бы пароль.
 echo "$APP"
