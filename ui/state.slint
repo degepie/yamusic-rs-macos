@@ -460,6 +460,8 @@ export global App {
     in property <bool> classic;
     // Рамка окружения вместо своей. Выключено — кнопки окна рисует приложение.
     in property <bool> system-frame;
+    // Родная рамка macOS: прозрачный заголовок, «светофор» слева сверху, контент под ним.
+    in property <bool> native-frame;
     pure callback blurred(image) -> image;
     // Верх каждого ряда сетки и последним числом низ: `kind`, колонки, ширина карточки, число карточек.
     pure callback grid-rows(string, int, float, int) -> [length];

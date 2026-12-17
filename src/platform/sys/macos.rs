@@ -1,5 +1,6 @@
-//! macOS: окно через winit, папки ~/Library, один экземпляр через unix-сокет, диалоги
-//! через osascript. Трея нет, поэтому закрытие окна закрывает приложение.
+//! macOS: окно через winit с родными кнопками окна, папки ~/Library, один экземпляр через
+//! unix-сокет, диалоги через osascript. Закрытие окна его прячет, как у «Музыки»: приложение
+//! остаётся в Dock и строке меню, клик по значку в Dock возвращает окно.
 
 use slint::winit_030::WinitWindowAccessor;
 use std::io::Read;
@@ -17,7 +18,29 @@ pub fn created(w: &slint::Window) -> bool {
 }
 
 /// Значок в Dock берётся из .app, у окна на macOS своего значка нет.
-pub fn prepare(_: &slint::Window) {}
+pub fn prepare(w: &slint::Window) {
+    native_titlebar(w);
+}
+
+/// Родная рамка: прозрачный заголовок, контент под ним, «светофор» поверх. winit при каждом
+/// включении рамки собирает маску стиля заново, поэтому вызывать и после set_decorations(true).
+pub fn native_titlebar(w: &slint::Window) {
+    use objc2_app_kit::{NSView, NSWindowStyleMask, NSWindowTitleVisibility};
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    w.with_winit_window(|ww| {
+        let Ok(handle) = ww.window_handle() else { return };
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+        let Some(win) = view.window() else { return };
+        let mask = win.styleMask();
+        if !mask.contains(NSWindowStyleMask::Titled) {
+            return;
+        }
+        win.setStyleMask(mask | NSWindowStyleMask::FullSizeContentView);
+        win.setTitlebarAppearsTransparent(true);
+        win.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    });
+}
 
 pub fn minimize(w: &slint::Window) {
     w.set_minimized(false);
@@ -25,8 +48,53 @@ pub fn minimize(w: &slint::Window) {
 }
 
 pub fn raise(w: &slint::Window) {
-    w.set_minimized(false);
-    w.with_winit_window(|w| w.focus_window());
+    w.with_winit_window(|w| {
+        w.set_visible(true);
+        w.set_minimized(false);
+        w.focus_window();
+    });
+}
+
+/// Спрятать окно (закрытие): Slint считает его показанным, цикл событий живёт дальше.
+pub fn hide(w: &slint::Window) {
+    w.with_winit_window(|w| w.set_visible(false));
+}
+
+thread_local! {
+    static REOPEN: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Клик по значку в Dock, когда окно спрятано (applicationShouldHandleReopen:hasVisibleWindows:).
+/// У делегата приложения winit такого метода нет: добавляем его классу делегата и переставляем
+/// делегат, чтобы AppKit заново узнал, что он умеет. Вызывать из главного потока после старта цикла.
+pub fn on_reopen(f: impl Fn() + 'static) {
+    use objc2::runtime::{AnyObject, Bool, Imp, Sel};
+    use objc2::{sel, MainThreadMarker};
+    use objc2_app_kit::NSApplication;
+
+    unsafe extern "C-unwind" fn reopen(_: *mut AnyObject, _: Sel, _: *mut AnyObject, _: Bool) -> Bool {
+        REOPEN.with(|r| {
+            if let Some(f) = r.borrow().as_ref() {
+                f();
+            }
+        });
+        Bool::YES
+    }
+
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    REOPEN.with(|r| *r.borrow_mut() = Some(Box::new(f)));
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(delegate) = app.delegate() else { return };
+    let obj: &AnyObject = (*delegate).as_ref();
+    let cls = obj.class() as *const _ as *mut objc2::runtime::AnyClass;
+    // BOOL на arm64 — bool ('B'), на x86_64 — signed char ('c').
+    let types: &std::ffi::CStr = if cfg!(target_arch = "aarch64") { c"B@:@B" } else { c"c@:@c" };
+    let imp: Imp = unsafe {
+        std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, Bool) -> Bool, Imp>(reopen)
+    };
+    unsafe { objc2::ffi::class_addMethod(cls, sel!(applicationShouldHandleReopen:hasVisibleWindows:), imp, types.as_ptr()) };
+    app.setDelegate(None);
+    app.setDelegate(Some(&delegate));
 }
 
 pub fn scale(w: &slint::Window) -> f32 {

@@ -89,7 +89,7 @@ export component AppWindow inherits Window {
     title: App.app-name;
     // Своя рамка по умолчанию. «Системная рамка» — оформление KDE (и другого окружения)
     // или стандартное окно Windows. В мини-плеере рамка всегда своя.
-    property <bool> own-frame: !App.system-frame || App.mini;
+    property <bool> own-frame: (!App.system-frame && !App.native-frame) || App.mini;
     no-frame: own-frame;
     always-on-top: App.mini;
     preferred-width: 1280px;
@@ -150,7 +150,8 @@ export component AppWindow inherits Window {
 
     if !App.classic: Navbar {
         x: pad;
-        y: top - 16px;
+        // На macOS слева сверху «светофор»: меню начинается под ним.
+        y: App.native-frame && !App.mini ? 36px : top - 16px;
         width: navbar-w;
         height: parent.height - self.y - pad-r;
     }
