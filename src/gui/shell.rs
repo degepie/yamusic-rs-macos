@@ -1032,6 +1032,8 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
     // Строки текста переключаются точнее, чем раз в 250 мс, но только в караоке на воспроизведении:
     // 50-мс таймер включается и гасится из 250-мс тика (задержка старта ≤250 мс).
     let lyric_tick = Timer::default();
+    // Запуск (шрифты, иконки, первая страница, обложки) оставляет в куче много освобождённого.
+    Timer::single_shot(Duration::from_secs(15), sys::compact_heap);
     let tick = Timer::default();
     tick.start(TimerMode::Repeated, Duration::from_millis(250), move || {
         with_ctx(|c| {
