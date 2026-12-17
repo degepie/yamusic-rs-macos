@@ -344,7 +344,8 @@ fn create_default_surface(
         ("opengl", surface_factory::<opengl_surface::OpenGLSurface>),
         #[cfg(skia_backend_wgpu)]
         ("wgpu", default_wgpu_surface_factory),
-        #[cfg(all(not(feature = "opengl"), skia_backend_opengl))]
+        // С Vulkan откат идёт сразу на software: OpenGL (radeonsi + libLLVM) дороже его по памяти вдвое.
+        #[cfg(all(not(feature = "opengl"), not(feature = "vulkan"), skia_backend_opengl))]
         ("opengl", surface_factory::<opengl_surface::OpenGLSurface>),
         #[cfg(skia_backend_softbuffer)]
         ("software", surface_factory::<software_surface::SoftwareSurface>),
@@ -407,10 +408,18 @@ pub(crate) fn limit_gpu_cache(gr_context: &mut skia_safe::gpu::DirectContext) {
     gr_context.set_resource_cache_limit(64 << 20);
 }
 
-/// После кадра: отдать ресурсы, к которым не обращались 10 с (ушедшие обложки, слои закрытых окон).
+/// После кадра, не чаще раза в секунду: отдать ресурсы, к которым не обращались 10 с
+/// (ушедшие обложки, слои закрытых окон).
 #[allow(dead_code)]
 pub(crate) fn trim_gpu_cache(gr_context: &mut skia_safe::gpu::DirectContext) {
-    gr_context.perform_deferred_cleanup(core::time::Duration::from_secs(10), None);
+    use std::time::{Duration, Instant};
+    thread_local! { static LAST: core::cell::Cell<Option<Instant>> = const { core::cell::Cell::new(None) }; }
+    let now = Instant::now();
+    if LAST.get().is_some_and(|t| now.duration_since(t) < Duration::from_secs(1)) {
+        return;
+    }
+    LAST.set(Some(now));
+    gr_context.perform_deferred_cleanup(Duration::from_secs(10), None);
 }
 
 fn create_partial_renderer_state(
