@@ -786,6 +786,8 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 Some(s) => ((s.width as f32 / k).clamp(150.0, 500.0), (s.height as f32 / k).clamp(150.0, 500.0)),
                 None => (300.0, 300.0),
             };
+            #[cfg(target_os = "macos")]
+            sys::mini_corners(w, true);
             w.set_size(slint::LogicalSize::new(mini_w, mini_h));
             // Композитор на Linux возвращает размер развёрнутого окна уже после нашего запроса.
             #[cfg(target_os = "linux")]
@@ -822,7 +824,10 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0)));
             });
             #[cfg(target_os = "macos")]
-            sys::native_titlebar(w);
+            {
+                sys::mini_corners(w, false);
+                sys::native_titlebar(w);
+            }
             sync_titlebar(&ui);
             match pl.normal.take() {
                 Some((pos, size, max)) => {
