@@ -5,7 +5,7 @@
 # Yandex Music RS for macOS
 
 An unofficial Yandex Music client for Mac: the same interface as the official app,
-in one lightweight Rust .app instead of Electron.
+in one 28 MB Rust .app instead of Electron, about 76 MB of memory in Activity Monitor.
 
 [Русский](README.md) · **English**
 
@@ -153,7 +153,8 @@ the quarantine flag before the first launch:
 xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 ```
 
-Tokens live in Keychain; media keys and Now Playing work. A fresh build of every commit on `plus`
+Tokens live in Keychain; media keys and Now Playing work. Measured on a MacBook Air M1 (macOS 27.2):
+28 MB on disk, 76 MB of memory after 7 minutes on the home page (phys_footprint, as Activity Monitor shows it). A fresh build of every commit on `plus`
 is in the [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly) pre-release. To build it yourself:
 `sh tools/macapp.sh`, output goes to `target/macos/Яндекс Музыка RS.app`.
 
