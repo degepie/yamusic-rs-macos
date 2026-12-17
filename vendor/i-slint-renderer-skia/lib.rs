@@ -400,6 +400,19 @@ impl Default for DirtyRegionDebugMode {
     }
 }
 
+/// Кэш текстур Skia на видеокарте: по умолчанию до 256 МБ. На macOS память общая с видеокартой
+/// и идёт в footprint процесса, обложек и слоёв окна плееру хватает и 64 МБ.
+#[allow(dead_code)]
+pub(crate) fn limit_gpu_cache(gr_context: &mut skia_safe::gpu::DirectContext) {
+    gr_context.set_resource_cache_limit(64 << 20);
+}
+
+/// После кадра: отдать ресурсы, к которым не обращались 10 с (ушедшие обложки, слои закрытых окон).
+#[allow(dead_code)]
+pub(crate) fn trim_gpu_cache(gr_context: &mut skia_safe::gpu::DirectContext) {
+    gr_context.perform_deferred_cleanup(core::time::Duration::from_secs(10), None);
+}
+
 fn create_partial_renderer_state(
     maybe_surface: Option<&dyn Surface>,
 ) -> Option<PartialRenderingState> {

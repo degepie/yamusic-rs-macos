@@ -140,6 +140,7 @@ impl super::Surface for OpenGLSurface {
         );
         skia_canvas.restore();
         result?;
+        crate::trim_gpu_cache(gr_context);
 
         if let Some(pre_present_callback) = pre_present_callback.borrow_mut().as_mut() {
             pre_present_callback();
@@ -294,6 +295,7 @@ impl OpenGLSurface {
             skia_safe::gpu::direct_contexts::make_gl(gl_interface, Some(&options)).ok_or_else(|| {
                 "Skia Renderer: Internal Error: Could not create Skia Direct Context from GL interface".to_string()
             })?;
+        crate::limit_gpu_cache(&mut gr_context);
 
         let width: i32 = size.width.try_into().map_err(|e| {
                 format!("Attempting to create window surface with width that doesn't fit into non-zero i32: {e}")

@@ -170,7 +170,19 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         log("шрифты и иконки недоступны — нет ни оригинала, ни сети, пробуем ещё в фоне");
     }
 
+    if crate::GPU_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
+        cfg.gpu_render = false;
+        cfg.save();
+    }
     let ui = AppWindow::new()?;
+    if crate::GPU_STARTED.load(std::sync::atomic::Ordering::Relaxed) {
+        // 5 с живого цикла событий — поверхность создана и первые кадры нарисованы, драйвер
+        // не упал: метку main::renderer() снимаем. Оповещение о кадре не годится: поверхность
+        // wgpu его не вызывает, а у программной оно выключило бы частичную перерисовку.
+        slint::Timer::single_shot(std::time::Duration::from_secs(5), || {
+            let _ = std::fs::remove_file(yamusic_core::config::dir().join("gpu-start"));
+        });
+    }
     ui.global::<Theme>().set_dark(dark || cfg.skin != "classic");
     let lite = cfg.mode == "lite";
     apply_mode(&ui, lite);
@@ -228,6 +240,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);
+    app.set_gpu_available(cfg!(any(target_os = "linux", target_os = "macos")));
+    app.set_gpu_render(cfg.gpu_render);
     app.set_crossfade(cfg.crossfade_secs > 0);
     app.set_crossfade_secs(cfg.crossfade_len() as i32);
     app.set_hidden_blocks(pages::landing::hidden_titles(&cfg).into());
