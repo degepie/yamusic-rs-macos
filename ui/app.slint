@@ -92,8 +92,8 @@ export component AppWindow inherits Window {
     property <bool> own-frame: (!App.system-frame && !App.native-frame) || App.mini;
     no-frame: own-frame;
     always-on-top: App.mini;
-    preferred-width: 1280px;
-    preferred-height: 800px;
+    preferred-width: 1120px;
+    preferred-height: 720px;
     min-width: App.mini ? (App.classic ? 150px : 320px) : 960px;
     min-height: App.mini ? (App.classic ? 150px : 88px) : 640px;
     // Мини-режим классики не больше 500; 32000 — без предела (у X11 он 32767).
