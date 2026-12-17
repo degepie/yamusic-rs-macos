@@ -473,12 +473,13 @@ export component AppWindow inherits Window {
         height: parent.height;
     }
 
-    // Перетаскивание окна за полосу заголовка.
+    // Перетаскивание окна и разворот двойным кликом — по всей верхней полосе, над меню тоже.
+    // Над меню полоса кончается на 28px, где начинается логотип (меню с 16px, логотип в нём с 12px).
     if own-frame: TouchArea {
-        x: App.classic && (App.can-back || App.fullscreen || Classic.page-open) ? Classic.pane-compact : App.fullscreen || App.classic ? 0px : content.x;
+        x: App.classic && (App.can-back || App.fullscreen || Classic.page-open) ? Classic.pane-compact : App.fullscreen || App.classic || !App.mini ? 0px : content.x;
         y: 0;
         width: parent.width - self.x - 4 * 46px;
-        height: new-vibe && !App.fullscreen ? 20px : top;
+        height: new-vibe && !App.fullscreen ? 20px : App.classic || App.mini || App.fullscreen ? top : top - 4px;
         // Системное перетаскивание забирает отпускание кнопки, поэтому начинается только после сдвига.
         property <bool> dragging;
         moved => {

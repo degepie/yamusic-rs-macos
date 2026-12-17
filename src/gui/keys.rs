@@ -379,6 +379,12 @@ pub(super) fn on_key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
             had.is_some()
         });
     }
+    // Ctrl+Q — выход, как у других приложений Linux и Windows; работает и в поле ввода.
+    // На macOS выход — ⌘Q из меню приложения.
+    if cfg!(not(target_os = "macos")) && code == KeyCode::KeyQ && !repeat && MODS.get() == ModifiersState::CONTROL {
+        super::shell::quit();
+        return true;
+    }
     // Удерживают клавишу без повтора (K, W, Esc…), нажатие которой уже забрали. Иначе
     // удержанный Esc, закрыв меню, дошёл бы до полноэкранного плеера и закрыл бы и его.
     if repeat && action(code, MODS.get(), true).is_none() && TAKEN.with(|t| t.borrow().contains(&code)) {
