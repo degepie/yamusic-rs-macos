@@ -1,0 +1,162 @@
+# Сборки форка yamusic-rs-plus (ветка plus) и значки на главной.
+#
+# push в plus и ручной запуск: .app для macOS (Apple Silicon) и AppImage для Linux x86_64,
+# затем пререлиз nightly с этими файлами — ссылки «скачать» в README ведут на него.
+# Каждую ночь и при каждом запуске: сверка с оригиналом (SpolzerMod/yamusic-rs, main) —
+# на сколько коммитов отстали и сливается ли без конфликтов. Значки пишутся JSON-файлами
+# в ветку badges, README показывает их через shields.io/endpoint.
+# Апстримный build.yml не трогаем: он срабатывает только на main и теги.
+name: plus
+
+on:
+  push:
+    branches: [plus]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: plus
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/SpolzerMod/yamusic-rs.git
+
+jobs:
+  compat:
+    runs-on: ubuntu-latest
+    outputs:
+      message: ${{ steps.c.outputs.message }}
+      color: ${{ steps.c.outputs.color }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: plus
+          fetch-depth: 0
+      - name: Сверка с оригиналом
+        id: c
+        run: |
+          git config user.name ci; git config user.email ci@localhost
+          git fetch -q "$UPSTREAM" main:refs/remotes/upstream/main
+          behind=$(git rev-list --count HEAD..upstream/main)
+          ahead=$(git rev-list --count upstream/main..HEAD)
+          if git merge-tree --write-tree HEAD upstream/main >/dev/null; then
+            if [ "$behind" = 0 ]; then msg="в ногу · +$ahead"; color=brightgreen
+            else msg="сливается чисто · −$behind"; color=green; fi
+          else
+            msg="конфликт · −$behind"; color=red
+          fi
+          echo "отстаём на $behind, своих коммитов $ahead: $msg"
+          echo "message=$msg" >> "$GITHUB_OUTPUT"
+          echo "color=$color" >> "$GITHUB_OUTPUT"
+
+  macos:
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Сертификата в CI нет — macapp.sh оставляет ad-hoc-подпись компоновщика.
+      - run: sh tools/macapp.sh
+      # ditto сохраняет права и симлинки бандла; zip из upload-artifact их теряет.
+      - name: Архив .app
+        run: ditto -c -k --keepParent "target/macos/Яндекс Музыка RS.app" target/macos/yamusic-rs-macos-arm64.zip
+      - run: shasum -a 256 target/macos/yamusic-rs-macos-arm64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64
+          path: target/macos/yamusic-rs-macos-arm64.zip
+          archive: false
+
+  linux:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Зависимости сборки
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libfontconfig1-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev \
+            libxcursor-dev libxi-dev libxrandr-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - run: tools/appimage.sh
+      - run: sha256sum target/appimage/yamusic-rs-x86_64.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage-x86_64
+          path: target/appimage/yamusic-rs-x86_64.AppImage
+          archive: false
+
+  nightly:
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Пререлиз nightly
+        run: |
+          ls -l dist
+          sha=$(echo "$GITHUB_SHA" | cut -c1-7)
+          {
+            echo "Сборка ветки plus, коммит $sha, $(date -u '+%Y-%m-%d %H:%M') UTC."
+            echo
+            echo "- \`yamusic-rs-macos-arm64.zip\` — «Яндекс Музыка RS.app» для Mac на Apple Silicon (macOS 11+)."
+            echo "  Подпись ad-hoc: после распаковки один раз \`xattr -dr com.apple.quarantine \"Яндекс Музыка RS.app\"\`."
+            echo "- \`yamusic-rs-x86_64.AppImage\` — Linux x86_64 с фиксом зависания на Wayland."
+            echo
+            (cd dist && sha256sum *)
+          } > notes.md
+          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
+          gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" \
+            --title "nightly (plus, $sha)" --notes-file notes.md
+
+  badges:
+    needs: [compat, nightly]
+    if: always() && needs.compat.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Значки в ветку badges
+        env:
+          COMPAT_MSG: ${{ needs.compat.outputs.message }}
+          COMPAT_COLOR: ${{ needs.compat.outputs.color }}
+          BUILT: ${{ needs.nightly.result == 'success' }}
+        run: |
+          git config user.name ci; git config user.email ci@localhost
+          if git ls-remote --exit-code origin badges >/dev/null; then
+            git fetch -q origin badges && git checkout -q badges
+          else
+            git checkout -q --orphan badges && git rm -rq --cached . && git clean -fdq
+          fi
+          if [ "$BUILT" = true ]; then
+            date -u +%Y-%m-%d > build-date.txt
+            echo "$GITHUB_SHA" | cut -c1-7 > build-sha.txt
+          fi
+          badge() { printf '{"schemaVersion":1,"label":"%s","message":"%s","color":"%s"}\n' "$1" "$2" "$3" > "$4"; }
+          badge "совместимость с оригиналом" "$COMPAT_MSG" "$COMPAT_COLOR" compat.json
+          if [ -f build-date.txt ]; then
+            d=$(cat build-date.txt)
+            age=$(( ( $(date -u +%s) - $(date -u -d "$d" +%s) ) / 86400 ))
+            if [ $age -le 7 ]; then c=brightgreen; elif [ $age -le 30 ]; then c=yellow; else c=orange; fi
+            badge "сборка" "$d · $(cat build-sha.txt)" "$c" build.json
+          else
+            badge "сборка" "ещё не было" lightgrey build.json
+          fi
+          git add -A
+          git diff --cached --quiet && { echo "значки не изменились"; exit 0; }
+          git commit -qm "Значки: $COMPAT_MSG"
+          git push -q origin badges
