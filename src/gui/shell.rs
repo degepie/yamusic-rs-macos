@@ -846,7 +846,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                         app.set_maximized(true);
                     }
                 }
-                None => w.set_size(slint::LogicalSize::new(1280.0, 800.0)),
+                None => w.set_size(slint::LogicalSize::new(1120.0, 720.0)),
             }
         }
         after_window_mode_change(&ui);
