@@ -1,9 +1,10 @@
 #!/bin/sh
-# Сборка «Яндекс Музыка RS.app» для macOS: cargo build --release, значок icons/macos/AppIcon.icns. Результат — target/macos/Яндекс Музыка RS.app.
-# PROFILE=fast sh tools/macapp.sh — пробная сборка без LTO, пересобирается за секунды.
+# Сборка «Яндекс Музыка RS.app» для macOS, значок icons/macos/AppIcon.icns. Результат — target/macos/Яндекс Музыка RS.app.
+# По умолчанию профиль fast (без LTO, пересборка за минуту) — для своих проверок.
+# Релизная сборка (LTO, codegen-units=1, минуты на каждую правку) — PROFILE=release, так собирает CI.
 set -eu
 cd "$(dirname "$0")/.."
-PROFILE=${PROFILE:-release}
+PROFILE=${PROFILE:-fast}
 cargo build --profile "$PROFILE"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 NAME="Яндекс Музыка RS"
