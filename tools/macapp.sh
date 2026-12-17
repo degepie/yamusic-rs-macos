@@ -9,7 +9,8 @@ OUT=target/macos
 APP="$OUT/$NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/yamusic-rs "$APP/Contents/MacOS/yamusic-rs"
+# CARGO_BUILD_TARGET (например aarch64-apple-darwin в CI на Intel-раннере) — бинарник в target/<цель>/release.
+cp "target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release/yamusic-rs" "$APP/Contents/MacOS/yamusic-rs"
 
 # Значок: готовый icons/macos/AppIcon.icns (исходники и слои для Icon Composer — рядом).
 cp icons/macos/AppIcon.icns "$APP/Contents/Resources/app.icns"
