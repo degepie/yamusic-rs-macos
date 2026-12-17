@@ -3,6 +3,8 @@
 pub mod discord;
 #[cfg(target_os = "linux")]
 pub mod mpris;
+#[cfg(target_os = "macos")]
+pub mod nowplaying;
 pub mod secret;
 #[cfg(windows)]
 pub mod smtc;
@@ -98,7 +100,8 @@ pub fn cleanup_tray() {
     tray::remove();
 }
 
-/// Подписаться на команды системного медиаплеера (SMTC на Windows, MPRIS на Linux).
+/// Подписаться на команды системного медиаплеера (SMTC на Windows, MPRIS на Linux,
+/// «Сейчас играет» на macOS).
 pub fn install_media(player: &Player, on_event: impl Fn(MediaEvent) + Send + Sync + 'static) {
     #[cfg(windows)]
     smtc::spawn(player.clone(), move |e| {
@@ -129,6 +132,8 @@ pub fn install_media(player: &Player, on_event: impl Fn(MediaEvent) + Send + Syn
         };
         on_event(ev);
     });
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    nowplaying::spawn(player.clone(), on_event);
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = (player, on_event);
 }
