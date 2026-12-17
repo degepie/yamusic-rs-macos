@@ -18,6 +18,8 @@ mod shell;
 mod state;
 mod track_about;
 mod track_card;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod vibe_gpu;
 mod wheel;
 
 use yamusic_core::api::{Card, Track};
@@ -175,6 +177,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         cfg.save();
     }
     let ui = AppWindow::new()?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    vibe_gpu::attach(&ui);
     if crate::GPU_STARTED.load(std::sync::atomic::Ordering::Relaxed) {
         // 5 с живого цикла событий — поверхность создана и первые кадры нарисованы, драйвер
         // не упал: метку main::renderer() снимаем. Оповещение о кадре не годится: поверхность

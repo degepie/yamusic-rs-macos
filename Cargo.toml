@@ -66,7 +66,9 @@ features = [
 ]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-slint = { version = "1.19", default-features = false, features = ["renderer-skia-vulkan"] }
+slint = { version = "1.19", default-features = false, features = ["renderer-skia-vulkan", "unstable-wgpu-30"] }
+# Пятно «Моей волны» на видеокарте (src/gui/vibe_gpu.rs): тот же wgpu, что у Skia, и WGSL.
+wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
 # MPRIS на zbus 5, как у slint: второй копии zbus в сборке нет. async-io и futures-lite
 # приходят вместе с zbus и нужны для таймера и ожидания двух задач без tokio.
@@ -77,7 +79,9 @@ futures-lite = "2"
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-slint = { version = "1.19", default-features = false, features = ["renderer-skia"] }
+slint = { version = "1.19", default-features = false, features = ["renderer-skia", "unstable-wgpu-30"] }
+# Пятно «Моей волны» на видеокарте (src/gui/vibe_gpu.rs): тот же wgpu, что у Skia, и WGSL.
+wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }
 # Токены в Keychain: вызовы SecItem* напрямую (secret.rs, mod keychain).
 core-foundation = "0.10"
