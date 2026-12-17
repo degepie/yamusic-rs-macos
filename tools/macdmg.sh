@@ -16,5 +16,5 @@ trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/$NAME.app"
 ln -s /Applications "$STAGE/Программы"
 rm -f "$DMG"
-hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"
+hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format ULMO "$DMG"
 echo "$DMG"
