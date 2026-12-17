@@ -79,6 +79,12 @@ fn full_repaint(ui: &AppWindow) {
     });
 }
 
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// Окно перекрыто/свёрнуто/скрыто (winit `Occluded`).
+    pub(in crate::gui) static OCCLUDED: Cell<bool> = const { Cell::new(false) };
+}
+
 thread_local! {
     static LAST_CURSOR: std::cell::Cell<slint::LogicalPosition> = const { std::cell::Cell::new(slint::LogicalPosition::new(0.0, 0.0)) };
 }
@@ -942,6 +948,11 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
     ui.window().on_winit_window_event(|_w, ev| {
         use slint::winit_030::EventResult;
         use winit::event::{ElementState, MouseButton, WindowEvent};
+        // Пятно перечитает флаг в ближайшем 250-мс тике (sync_player → sync_vibe_anim).
+        #[cfg(target_os = "macos")]
+        if let WindowEvent::Occluded(o) = ev {
+            OCCLUDED.set(*o);
+        }
         match ev {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(_w.scale_factor() as f64);
@@ -1018,16 +1029,29 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         }
     });
 
-    let tick = Timer::default();
-    tick.start(TimerMode::Repeated, Duration::from_millis(250), || with_ctx(|c| c.sync_player()));
-    // Строки текста переключаются точнее, чем раз в 250 мс.
+    // Строки текста переключаются точнее, чем раз в 250 мс, но только в караоке на воспроизведении:
+    // 50-мс таймер включается и гасится из 250-мс тика (задержка старта ≤250 мс).
     let lyric_tick = Timer::default();
-    lyric_tick.start(TimerMode::Repeated, Duration::from_millis(50), || {
+    let tick = Timer::default();
+    tick.start(TimerMode::Repeated, Duration::from_millis(250), move || {
         with_ctx(|c| {
+            c.sync_player();
             let ui = c.ui();
             let app = ui.global::<App>();
-            if app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() {
+            let want = app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing();
+            if want && !lyric_tick.running() {
                 c.update_lyric_current(c.player.state().position);
+                lyric_tick.start(TimerMode::Repeated, Duration::from_millis(50), || {
+                    with_ctx(|c| {
+                        let ui = c.ui();
+                        let app = ui.global::<App>();
+                        if app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() {
+                            c.update_lyric_current(c.player.state().position);
+                        }
+                    })
+                });
+            } else if !want && lyric_tick.running() {
+                lyric_tick.stop();
             }
         })
     });
@@ -1072,8 +1096,8 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         });
     });
     #[cfg(windows)]
-    let timers = vec![tick, lyric_tick, theme_tick];
+    let timers = vec![tick, theme_tick];
     #[cfg(not(windows))]
-    let timers = vec![tick, lyric_tick];
+    let timers = vec![tick];
     timers
 }

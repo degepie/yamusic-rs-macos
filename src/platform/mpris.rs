@@ -200,7 +200,9 @@ fn repeat_of(status: LoopStatus) -> Repeat {
 /// https-ссылку он не скачивает. Кладём картинку в кэш приложения, перезаписывая файл.
 fn cover_file(t: &Track) -> Option<PathBuf> {
     let url = t.cover_url(400)?;
-    let bytes = reqwest::blocking::Client::new()
+    // Один клиент на все смены трека.
+    static HTTP: std::sync::LazyLock<reqwest::blocking::Client> = std::sync::LazyLock::new(reqwest::blocking::Client::new);
+    let bytes = HTTP
         .get(url)
         .timeout(Duration::from_secs(10))
         .send()

@@ -17,6 +17,7 @@ use super::shell::notifier;
 
 thread_local! {
     static VOLUME_SAVE: Timer = Timer::default();
+    static EQ_SAVE: Timer = Timer::default();
 }
 
 pub(super) fn rgb(c: [u8; 3]) -> Color {
@@ -399,7 +400,22 @@ impl Ctx {
 
     // ---------- настройки звука ----------
 
+    /// Записать отложенные громкость и эквалайзер при выходе: `save_places` пропускает
+    /// запись, если окно свёрнуто или не создано.
+    pub(super) fn flush_saves(&self) {
+        if VOLUME_SAVE.with(|t| t.running()) || EQ_SAVE.with(|t| t.running()) {
+            self.st.borrow().cfg.save();
+        }
+    }
+
+    /// Применить настройки звука и сохранить их, когда ползунок перестанет двигаться.
     pub(super) fn apply_eq(&self) {
+        self.apply_eq_no_save();
+        EQ_SAVE.with(|t| t.start(TimerMode::SingleShot, Duration::from_millis(500), || with_ctx(|c| c.st.borrow().cfg.save())));
+    }
+
+    /// То же без записи на диск (запуск: ничего не менялось).
+    pub(super) fn apply_eq_no_save(&self) {
         let ui = self.ui();
         let app = ui.global::<App>();
         let st = self.st.borrow();
@@ -421,7 +437,6 @@ impl Ctx {
         }
         app.set_quality(c.quality as i32);
         yamusic_core::api::QUALITY.store(c.quality, std::sync::atomic::Ordering::Relaxed);
-        c.save();
     }
 
 
@@ -730,5 +745,5 @@ pub(super) fn bind(app: &App, player: &Player) {
     app.set_eq_presets(ModelRc::from(Rc::new(VecModel::from(
         yamusic_core::audio::eq::PRESETS.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>(),
     ))));
-    with_ctx(|c| c.apply_eq());
+    with_ctx(|c| c.apply_eq_no_save());
 }

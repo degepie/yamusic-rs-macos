@@ -285,6 +285,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     slint::run_event_loop_until_quit()?;
     player.leave();
     save_places(&ui, &places);
+    with_ctx(|c| c.flush_saves());
     sys::cleanup();
     // Фоновые потоки (аудио, сеть, обложки) не ждём: иначе процесс может остаться
     // без окна и держать мьютекс, и следующий запуск молча закроется.

@@ -474,11 +474,18 @@ impl Ctx {
         let mounted = on && app.get_page() == Page::Wave && !app.get_logged_out();
         // За полноэкранным плеером, в мини-плеере, в трее и в свёрнутом окне пятна не видно.
         // Под Wayland Slint может считать окно свёрнутым и после разворачивания из панели
-        // (см. `sys::minimize`), поэтому вне Windows смотрим только на видимость.
+        // (см. `sys::minimize`), поэтому вне Windows смотрим на видимость и на winit: он там
+        // отдаёт None (не знает) — это «не свёрнуто».
         #[cfg(windows)]
         let shown = sys::is_shown(w) && !sys::is_minimized(w);
         #[cfg(not(windows))]
-        let shown = w.is_visible();
+        let shown = w.is_visible() && !{
+            use slint::winit_030::WinitWindowAccessor;
+            w.with_winit_window(|ww| ww.is_minimized()).flatten().unwrap_or(false)
+        };
+        // macOS: Occluded(true) приходит и при сворачивании, и при скрытии крестиком.
+        #[cfg(target_os = "macos")]
+        let shown = shown && !crate::gui::shell::OCCLUDED.get();
         let visible = sys::created(w) && shown && !app.get_fullscreen() && !app.get_mini();
         app.set_vibe_anim(on);
         if !mounted && self.st.borrow().wave.vibe.handle.is_none() {
