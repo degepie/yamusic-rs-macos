@@ -107,8 +107,12 @@ fn release_after_system_drag(ui: &AppWindow) {
 /// Рамка окружения, когда её включили. Мини-плеер остаётся без неё.
 pub(super) fn sync_decorations(ui: &AppWindow) {
     let app = ui.global::<App>();
-    let on = app.get_system_frame() && !app.get_mini();
+    let on = (app.get_system_frame() || app.get_native_frame()) && !app.get_mini();
     ui.window().with_winit_window(|w| w.set_decorations(on));
+    #[cfg(target_os = "macos")]
+    if on {
+        sys::native_titlebar(ui.window());
+    }
     sync_titlebar(ui);
 }
 
@@ -800,10 +804,12 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             #[cfg(windows)]
             sys::set_frame(w, frame(&ui));
             w.with_winit_window(|ww| {
-                ww.set_decorations(app.get_system_frame());
+                ww.set_decorations(app.get_system_frame() || app.get_native_frame());
                 ww.set_max_inner_size(None::<LogicalSize<f64>>);
                 ww.set_min_inner_size(Some(LogicalSize::new(960.0, 640.0)));
             });
+            #[cfg(target_os = "macos")]
+            sys::native_titlebar(w);
             sync_titlebar(&ui);
             match pl.normal.take() {
                 Some((pos, size, max)) => {
@@ -885,11 +891,32 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         });
         install_tray(ui, player);
     }
+    // macOS: закрытие прячет окно, приложение остаётся в Dock и строке меню.
+    #[cfg(target_os = "macos")]
+    {
+        let weak = ui.as_weak();
+        app.on_close(move || {
+            if let Some(ui) = weak.upgrade() {
+                if sys::created(ui.window()) {
+                    sys::hide(ui.window());
+                    sys::trim_memory();
+                    return;
+                }
+            }
+            quit();
+        });
+        install_statusbar(ui, player);
+        let weak = ui.as_weak();
+        sys::on_reopen(move || {
+            if let Some(ui) = weak.upgrade() {
+                reveal(&ui);
+            }
+        });
+    }
     #[cfg(not(windows))]
     {
+        #[cfg(not(target_os = "macos"))]
         app.on_close(quit);
-        #[cfg(target_os = "macos")]
-        install_statusbar(ui, player);
         let weak = ui.as_weak();
         sys::on_wake(move || {
             let _ = weak.upgrade_in_event_loop(|ui| reveal(&ui));

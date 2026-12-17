@@ -210,6 +210,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_hide_nav_nonmusic(cfg.hide_nav_nonmusic);
     app.set_classic(cfg.skin == "classic");
     app.set_system_frame(cfg.system_frame);
+    // macOS: родная рамка со «светофором» вместо своих кнопок окна.
+    app.set_native_frame(cfg!(target_os = "macos"));
     yamusic_core::api::CLASSIC.store(cfg.skin == "classic", Ordering::Relaxed);
 
     let platform = PlatformHandles::spawn(&player, cfg.discord_enabled, cfg.discord_app_id.clone());
