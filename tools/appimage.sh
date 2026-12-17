@@ -1,5 +1,6 @@
 #!/bin/bash
-# Собирает AppImage из уже собранного target/release/yamusic-rs: бинарник, ярлык и значки.
+# Собирает AppImage из уже собранного target/$PROFILE/yamusic-rs: бинарник, ярлык и значки.
+# PROFILE по умолчанию fast (`cargo build --profile fast`, проверочные сборки), в CI — release.
 # Архитектура берётся из uname -m (x86_64 или aarch64) и подставляется и в ссылку на
 # appimagetool, и в имя готового файла: на aarch64-раннере x86_64-версия appimagetool
 # падает с "unsupported architecture". Библиотеки не вшиваются, их даёт система: сборка на
@@ -8,6 +9,7 @@
 # Результат: target/appimage/yamusic-rs-<arch>.AppImage.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+PROFILE="${PROFILE:-$([ -n "${CI:-}" ] && echo release || echo fast)}"
 
 case "$(uname -m)" in
   x86_64)
@@ -37,7 +39,7 @@ if ! echo "$TOOL_SHA256  $TOOL" | sha256sum -c --status 2>/dev/null; then
 fi
 
 rm -rf "$APPDIR"
-install -Dm755 target/release/yamusic-rs "$APPDIR/usr/bin/yamusic-rs"
+install -Dm755 "target/$PROFILE/yamusic-rs" "$APPDIR/usr/bin/yamusic-rs"
 install -Dm644 packaging/yamusic-rs.desktop "$APPDIR/usr/share/applications/yamusic-rs.desktop"
 for size in 16 32 48 64 128 256; do
   install -Dm644 "packaging/icons/$size.png" "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/yamusic-rs.png"

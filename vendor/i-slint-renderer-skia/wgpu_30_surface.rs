@@ -123,6 +123,10 @@ impl WGPUSurface {
         // and better energy efficiency. `AutoVsync` falls back to FifoRelaxed and then Fifo, so
         // it is supported everywhere.
         surface_config.present_mode = wgpu::PresentMode::AutoVsync;
+        // Два буфера окна вместо трёх (у wgpu по умолчанию задержка 2 → 3 буфера): кадр плеера
+        // рисуется за доли миллисекунды, третий буфер только занимает память — на macOS
+        // общую с видеокартой. С FIFO лишняя очередь кадров не нужна.
+        surface_config.desired_maximum_frame_latency = 1;
 
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(device, &surface_config);

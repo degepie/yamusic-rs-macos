@@ -115,7 +115,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/plus' }}
       - run: cargo build --release
-      - run: tools/appimage.sh
+      - run: PROFILE=release tools/appimage.sh
       - run: sha256sum target/appimage/yamusic-rs-x86_64.AppImage
       - uses: actions/upload-artifact@v7
         with:
