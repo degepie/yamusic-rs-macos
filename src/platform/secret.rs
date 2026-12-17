@@ -142,16 +142,33 @@ mod keyring {
     }
 }
 
-/// Keychain macOS: generic password, служба "yamusic-rs", учётная запись — имя секрета.
+/// Keychain macOS: generic password, служба `yamusic-rs.token`, учётная запись — имя секрета.
+///
+/// Сборка подписана ad-hoc, и подпись меняется с каждой сборкой. Запись, созданная самим
+/// приложением, доверяет только той подписи, поэтому после обновления macOS спрашивала бы
+/// пароль связки на каждое чтение. Поэтому запись создаёт `security` с `-A` (читать может любое
+/// приложение пользователя — как Secret Service на Linux), а секрет уходит ему через stdin,
+/// не в аргументах процесса.
 #[cfg(target_os = "macos")]
 mod keychain {
-    use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
+    use security_framework::passwords::{delete_generic_password, get_generic_password};
     use std::collections::HashMap;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
     use std::sync::Mutex;
 
-    const SERVICE: &str = "yamusic-rs";
-    /// Что уже записано: конфиг сохраняется часто, а каждая запись в Keychain — системный вызов.
+    const SERVICE: &str = "yamusic-rs.token";
+    /// Что уже прочитано или записано: конфиг сохраняется часто, а запись — это запуск `security`.
     static STORED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+    fn quote(s: &str) -> String {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+
+    fn label(name: &str) -> String {
+        let what = if name == "refresh" { "токен обновления" } else { "токен входа" };
+        format!("{}: {what}", env!("APP_NAME"))
+    }
 
     pub fn store(name: &str, plain: &str) -> bool {
         let mut cache = STORED.lock().unwrap();
@@ -159,7 +176,25 @@ mod keychain {
         if cache.get(name).is_some_and(|v| v == plain) {
             return true;
         }
-        let ok = set_generic_password(SERVICE, name, plain.as_bytes()).is_ok();
+        let line = format!(
+            "add-generic-password -U -A -s {} -a {} -l {} -w {}\n",
+            quote(SERVICE),
+            quote(name),
+            quote(&label(name)),
+            quote(plain)
+        );
+        let ok = Command::new("/usr/bin/security")
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .and_then(|mut child| {
+                child.stdin.take().unwrap().write_all(line.as_bytes())?;
+                child.wait()
+            })
+            .is_ok_and(|st| st.success());
+        let ok = ok && get_generic_password(SERVICE, name).is_ok_and(|v| v == plain.as_bytes());
         if ok {
             cache.insert(name.to_string(), plain.to_string());
         }
@@ -167,6 +202,9 @@ mod keychain {
     }
 
     pub fn load(name: &str) -> Option<String> {
+        if let Some(v) = STORED.lock().unwrap().as_ref().and_then(|c| c.get(name)) {
+            return Some(v.clone());
+        }
         let value = String::from_utf8(get_generic_password(SERVICE, name).ok()?).ok()?;
         STORED.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_string(), value.clone());
         Some(value)
