@@ -154,3 +154,4 @@ Slint-кода), thin LTO для nightly. Меньше размер и быст�
 - 18.12: буферы окна wgpu — desired_maximum_frame_latency 1 (2 буфера вместо 3). На b550 (RADV, Wayland) без
   разницы: RSS/VRAM/кадры те же, драйвер держит свой минимум. Цель — macOS (IOSurface 57 МБ на 4 буфера).
 - Проверочные сборки — `--profile fast`; tools/appimage.sh берёт target/$PROFILE (fast, в CI release).
+- macOS (M1, «Моя волна» играет): IOSurface 57 → 20 МБ, footprint 184 → 114 МБ — два буфера оставлены.
