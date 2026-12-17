@@ -32,6 +32,8 @@ pub struct MenuState {
 
 struct Bar {
     _item: Retained<NSStatusItem>,
+    playing: std::cell::Cell<bool>,
+    _timer: slint::Timer,
     _menu: Retained<NSMenu>,
     target: Retained<Target>,
     on_event: Box<dyn Fn(Event)>,
@@ -73,25 +75,55 @@ define_class!(
 );
 
 /// Поставить значок. Вызывать из главного потока.
-pub fn install(on_event: impl Fn(Event) + 'static, state: impl Fn() -> MenuState + 'static) {
+/// `playing` спрашивается дважды в секунду: от него зависит, какой значок показан.
+pub fn install(on_event: impl Fn(Event) + 'static, state: impl Fn() -> MenuState + 'static, playing: impl Fn() -> bool + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let target: Retained<Target> = unsafe { msg_send![Target::alloc(mtm), init] };
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     if let Some(button) = item.button(mtm) {
-        let name = NSString::from_str(env!("APP_NAME"));
-        if let Some(icon) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("music.note"), Some(&name)) {
-            icon.setTemplate(true);
-            button.setImage(Some(&icon));
-        }
-        button.setToolTip(Some(&name));
+        button.setToolTip(Some(&NSString::from_str(env!("APP_NAME"))));
     }
+    set_icon(&item, mtm, false);
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
     menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
     item.setMenu(Some(&menu));
-    BAR.with(|b| {
-        *b.borrow_mut() = Some(Bar { _item: item, _menu: menu, target, on_event: Box::new(on_event), state: Box::new(state) })
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+        let now = playing();
+        BAR.with(|b| {
+            if let Some(bar) = b.borrow().as_ref().filter(|bar| bar.playing.get() != now) {
+                bar.playing.set(now);
+                set_icon(&bar._item, mtm, now);
+            }
+        });
     });
+    BAR.with(|b| {
+        *b.borrow_mut() = Some(Bar {
+            _item: item,
+            playing: std::cell::Cell::new(false),
+            _timer: timer,
+            _menu: menu,
+            target,
+            on_event: Box::new(on_event),
+            state: Box::new(state),
+        })
+    });
+}
+
+/// Значок из Resources бандла (trayTemplate / trayPlayingTemplate, @2x подбирается сам);
+/// вне бандла (cargo run) — системная нота.
+fn set_icon(item: &NSStatusItem, mtm: MainThreadMarker, playing: bool) {
+    let Some(button) = item.button(mtm) else { return };
+    let name = if playing { "trayPlayingTemplate" } else { "trayTemplate" };
+    let icon = NSImage::imageNamed(&NSString::from_str(name)).or_else(|| {
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("music.note"), None)
+    });
+    if let Some(icon) = icon {
+        icon.setTemplate(true);
+        icon.setSize(CGSize::new(22.0, 22.0));
+        button.setImage(Some(&icon));
+    }
 }
 
 /// Убрать значок перед выходом.
