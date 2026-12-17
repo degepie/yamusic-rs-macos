@@ -12,9 +12,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/yamusic-rs "$APP/Contents/MacOS/yamusic-rs"
 
-# Значок: icons/macos.png (1024, уже на плашке по сетке macOS), иначе app.svg через
-# Quick Look; затем набор размеров и iconutil.
+# Значок: icons/macos.png (1024, по сетке macOS; пересобирается из icons/macos.svg
+# через tools/svg2png.swift), иначе app.svg через Quick Look; затем размеры и iconutil.
 TMP=$(mktemp -d)
+if [ -f icons/macos.svg ] && [ icons/macos.svg -nt icons/macos.png ]; then
+  swift tools/svg2png.swift icons/macos.svg icons/macos.png
+fi
 if [ -f icons/macos.png ]; then
   SRC=icons/macos.png
 else
