@@ -1,4 +1,4 @@
-# Сборки форка yamusic-rs-plus (ветка plus) и значки на главной.
+# Сборки форка yamusic-rs-macos (ветка plus) и значки на главной.
 #
 # push в plus и ручной запуск: .app для macOS (Apple Silicon) и AppImage для Linux x86_64,
 # затем пререлиз nightly с этими файлами — ссылки «скачать» в README ведут на него.
