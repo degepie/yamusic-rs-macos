@@ -401,6 +401,16 @@ pub fn trim_memory() {
     }
 }
 
+/// Вернуть системе свободную память кучи. Живое не трогает и рабочий набор не сбрасывает,
+/// поэтому годится и для обычного режима: после запуска и обложек glibc держит десятки
+/// мегабайт уже освобождённого (на b550 — 74 МБ из 91).
+pub fn compact_heap() {
+    use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+    unsafe {
+        HeapCompact(GetProcessHeap(), 0);
+    }
+}
+
 /// Отдать системе свободные блоки кучи (после выброса обложек) и ужать рабочий набор.
 pub fn release_memory() {
     use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};

@@ -347,6 +347,8 @@ impl Ctx {
         self.images.trim();
         if self.lite.get() {
             sys::release_memory();
+        } else {
+            sys::compact_heap();
         }
     }
 }
