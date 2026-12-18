@@ -21,6 +21,22 @@ const BLOB_URL: &str = "https://avatars.mds.yandex.net/get-music-misc/2419084/im
 /// Тост закрепа волны (`NotificationPin` оригинала): с экспериментом `WebNextVibeDescription`
 /// — `notifications-info.entity-(un)pinned-in-menu` с описанием волны, без него —
 /// `notifications-info.my-vibe-(un)pinned-in-menu`.
+/// Видеокарта пятно не нарисует (`vibe_gpu::lose`): как при откате потока — неподвижная картинка.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::gui) fn vibe_gpu_lost() {
+    with_ctx(|c| {
+        let ui = c.ui();
+        c.on_vibe_event(&ui, crate::vibe::Event::Fallback);
+        c.sync_player();
+    });
+}
+
+/// Поиск родного шейдера закончен: пятно можно включать.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::gui) fn vibe_gpu_ready() {
+    with_ctx(|c| c.sync_player());
+}
+
 fn wave_pin_toast(pin: bool, described: bool, title: &str, about: &str) -> String {
     match (described, pin) {
         (true, true) => format!("{about} {title} теперь в боковом меню"),
@@ -470,7 +486,12 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         let w = ui.window();
-        let on = app.get_wave_motion() && !app.get_classic() && !self.lite.get() && !self.st.borrow().wave.vibe.failed;
+        // macOS и Linux: пятно рисует только видеокарта; без неё — неподвижная картинка.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let gpu = crate::gui::vibe_gpu::usable();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let gpu = true;
+        let on = gpu && app.get_wave_motion() && !app.get_classic() && !self.lite.get() && !self.st.borrow().wave.vibe.failed;
         let mounted = on && app.get_page() == Page::Wave && !app.get_logged_out();
         // За полноэкранным плеером, в мини-плеере, в трее и в свёрнутом окне пятна не видно.
         // Под Wayland Slint может считать окно свёрнутым и после разворачивания из панели
