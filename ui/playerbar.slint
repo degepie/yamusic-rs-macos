@@ -275,11 +275,16 @@ export component MiniPlayer inherits Rectangle {
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
 
     ta := TouchArea {
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+        // Системное перетаскивание забирает отпускание кнопки (и двойной щелчок на macOS),
+        // поэтому начинается только после сдвига, как у полосы заголовка окна.
+        property <bool> dragging;
+        moved => {
+            if self.pressed && !dragging && (abs(self.mouse-x - self.pressed-x) >= 4px || abs(self.mouse-y - self.pressed-y) >= 4px) {
+                dragging = true;
                 App.drag-window();
             }
         }
+        changed pressed => { if !self.pressed { dragging = false; } }
         double-clicked => { App.toggle-mini(); }
         // Колёсико над плашкой меняет громкость, как над ползунком в большом плеере.
         scroll-event(e) => {
