@@ -101,7 +101,10 @@ EOF
     elif [ -n "${STAND_TOKEN_FILE:-}" ]; then
         token="$(cat "$STAND_TOKEN_FILE")"
     fi
-    STAND_SEED_TOKEN="$token" python3 - "$D/config/yamusic-rs/config.json" << 'EOF'
+    # stop гасит стенд сигналом, и метка gpu-start остаётся: следующий запуск счёл бы, что
+    # видеокарта не нарисовала ни кадра, и выключил бы её насовсем.
+    rm -f "$D/config/yamusic-rs/gpu-start"
+    STAND_SEED_TOKEN="$token" STAND_GPU="$([ "$mode" = kwin ] && echo 1)" python3 - "$D/config/yamusic-rs/config.json" << 'EOF'
 import json, os, sys
 path = sys.argv[1]
 token = os.environ.get("STAND_SEED_TOKEN", "").strip()
@@ -111,6 +114,9 @@ except (OSError, ValueError):
     cfg = {}
 # Стенд не обновляется сам и не светится в Discord.
 cfg.update({"check_updates": False, "discord_enabled": False})
+# kwin — отрисовка как у пользователя: на видеокарте.
+if os.environ.get("STAND_GPU"):
+    cfg["gpu_render"] = True
 if token:
     cfg["token"] = token
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
