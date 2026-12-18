@@ -225,24 +225,15 @@ impl Ctx {
             // Фото исполнителя над названием в «Моей волне». Место под него раскладка держит
             // сразу (`textContainer_withCover` оригинала), а картинка появляется, когда придёт.
             app.set_cutout(Image::default());
+            let cutout = t.cutout_url();
+            app.set_has_cutout(cutout.is_some());
             {
                 let mut st = self.st.borrow_mut();
                 st.wave.cutout_raw = None;
                 st.wave.cutout_gen += 1;
+                st.wave.cutout_url = cutout;
             }
-            let cutout = t.cutout_url();
-            app.set_has_cutout(cutout.is_some());
-            if let Some(url) = cutout {
-                let id = t.id.clone();
-                self.images.get(&url, 1000, move |img| {
-                    with_ctx(|c| {
-                        if c.st.borrow().track_id.as_deref() == Some(id.as_str()) {
-                            c.st.borrow_mut().wave.cutout_raw = img.to_rgba8();
-                            c.fade_cutout_soon();
-                        }
-                    })
-                });
-            }
+            self.load_cutout();
             self.update_list_current();
         }
     }
