@@ -4,6 +4,7 @@ pub mod auth;
 pub mod catalog;
 pub mod client;
 pub mod collection;
+pub mod drift;
 pub mod history;
 pub mod landing;
 pub mod links;
