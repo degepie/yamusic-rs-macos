@@ -74,7 +74,7 @@ impl Decoded {
 
     /// Трек из скачиваемого буфера: с его длиной перематывается и FLAC.
     pub(crate) fn open_buf(r: crate::audio::stream::Reader, expect_flac: bool) -> Result<Decoded, String> {
-        let len = r.len();
+        let len = r.total_len();
         Self::open_sized(r, expect_flac, len)
     }
 
