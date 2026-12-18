@@ -42,10 +42,14 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     // Режим работы («Плавный» или «Лёгкий») меняет только анимации и кэши и переключается
     // на лету (gui::apply_mode); рендерер — только при запуске.
-    slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer()).select()?;
-    // По app_id (Wayland) и WM_CLASS (X11) окружение находит .desktop и значок.
-    #[cfg(target_os = "linux")]
-    slint::set_xdg_app_id("yamusic-rs")?;
+    // SLINT_BACKEND задан (стенд проверки: headless-skia без экрана, фича ui-test) — бэкенд
+    // выбирает сам Slint.
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer()).select()?;
+        // По app_id (Wayland) и WM_CLASS (X11) окружение находит .desktop и значок.
+        #[cfg(target_os = "linux")]
+        slint::set_xdg_app_id("yamusic-rs")?;
+    }
     platform::update::cleanup();
     platform::sys::refresh_autostart();
     // Без трея на Linux спрятанное окно было бы не вернуть.

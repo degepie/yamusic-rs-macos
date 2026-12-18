@@ -6,7 +6,10 @@ fn main() {
     println!("cargo:rustc-env=APP_NAME={APP_NAME}");
     slint_build::compile_with_config(
         "ui/app.slint",
-        slint_build::CompilerConfiguration::new().with_style("fluent".into()),
+        slint_build::CompilerConfiguration::new()
+            .with_style("fluent".into())
+            // Стенду (фича ui-test) нужны имена элементов в дереве MCP.
+            .with_debug_info(std::env::var_os("CARGO_FEATURE_UI_TEST").is_some()),
     )
     .unwrap();
     #[cfg(windows)]
