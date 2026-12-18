@@ -74,6 +74,24 @@ impl Layout {
 
 thread_local! {
     static GPU: RefCell<Gpu> = RefCell::default();
+    /// Видеокарта пятно не рисует: окно ушло на программную отрисовку или ни один шейдер не
+    /// собрался. Тогда «Движение волны» выключается, процессор пятно не считает.
+    static LOST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Пятно может рисовать видеокарта. Нет — значит, остаётся неподвижная картинка. Пока ищется
+/// родной шейдер, тоже картинка: не показываем ни свой перенос, ни счёт на процессоре.
+pub(super) fn usable() -> bool {
+    wanted() && !LOST.get() && original::DONE.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Видеокарта пятно не нарисует: один раз в журнал, и страница волны выключает движение.
+fn lose(why: &str) {
+    if LOST.replace(true) {
+        return;
+    }
+    yamusic_core::config::log(format!("пятно на видеокарте: {why} — движение волны выключено, чтобы не грузить процессор"));
+    slint::Timer::single_shot(std::time::Duration::ZERO, super::pages::wave::vibe_gpu_lost);
 }
 
 /// Окно рисует видеокарта. На программной поверхности оповещение о кадре не ставим: оно
@@ -89,6 +107,7 @@ pub(super) fn attach(ui: &AppWindow) {
     if !wanted() {
         return;
     }
+    original::fetch();
     let weak = ui.as_weak();
     let result = ui.window().set_rendering_notifier(move |stage, api| match stage {
         RenderingState::RenderingTeardown => {
@@ -106,7 +125,11 @@ pub(super) fn attach(ui: &AppWindow) {
             }
         }
         RenderingState::BeforeRendering => {
-            let GraphicsAPI::WGPU30 { device, queue, .. } = api else { return };
+            let GraphicsAPI::WGPU30 { device, queue, .. } = api else {
+                // Просили видеокарту, а окно рисует программно (тихий откат цепочки рендереров).
+                lose("окно рисуется без видеокарты");
+                return;
+            };
             let Some(ui) = weak.upgrade() else { return };
             GPU.with_borrow_mut(|g| draw(g, &ui, device, queue));
         }
@@ -118,9 +141,12 @@ pub(super) fn attach(ui: &AppWindow) {
 }
 
 fn draw(g: &mut Gpu, ui: &AppWindow, device: &wgpu::Device, queue: &wgpu::Queue) {
+    if !original::DONE.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
     if !g.original_tried {
+        g.original_tried = true;
         if let Some(glsl) = original::READY.get() {
-            g.original_tried = true;
             match original::fragment(glsl).ok_or_else(|| "незнакомый шаблон".to_string()).and_then(|f| Painter::new(device, Kind::Original(f))) {
                 Ok(p) => {
                     yamusic_core::config::log("пятно на видеокарте: родной шейдер Яндекса");
@@ -137,7 +163,7 @@ fn draw(g: &mut Gpu, ui: &AppWindow, device: &wgpu::Device, queue: &wgpu::Queue)
     if g.painter.is_none() && !g.failed {
         match Painter::new(device, Kind::Ours) {
             Ok(p) => {
-                yamusic_core::config::log("пятно на видеокарте: свой перенос vibe.wgsl, пока нет родного шейдера");
+                yamusic_core::config::log("пятно на видеокарте: родного шейдера нет — свой перенос vibe.wgsl");
                 g.painter = Some(p);
                 if let Some(v) = &g.vibe {
                     v.set_gpu(true);
@@ -145,7 +171,7 @@ fn draw(g: &mut Gpu, ui: &AppWindow, device: &wgpu::Device, queue: &wgpu::Queue)
             }
             Err(e) => {
                 g.failed = true;
-                yamusic_core::config::log(format!("пятно на видеокарте: шейдер не собрался: {e}"));
+                lose(&format!("шейдер не собрался: {e}"));
                 return;
             }
         }
@@ -357,6 +383,8 @@ mod original {
 
     /// Шаблон, когда фоновый поток его достал.
     pub static READY: OnceLock<String> = OnceLock::new();
+    /// Поиск родного шейдера закончен.
+    pub static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// Начало строки base64 воркера: `/* rollup-plugin-web-worker-loader */`.
     const WORKER: &str = "Lyogcm9sbHVwLXBsdWdpbi13ZWI";
@@ -376,6 +404,9 @@ mod original {
             if let Some(t) = load() {
                 let _ = READY.set(t);
             }
+            // Поиск закончен (с шейдером или без): теперь пятно можно включать.
+            DONE.store(true, std::sync::atomic::Ordering::Release);
+            let _ = slint::invoke_from_event_loop(crate::gui::pages::wave::vibe_gpu_ready);
         });
     }
 
