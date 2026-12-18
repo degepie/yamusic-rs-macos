@@ -522,6 +522,8 @@ export global App {
     in property <bool> linux;
     // Подпись сборки у логотипа: «RS · macOS» и т. п.
     in property <string> edition;
+    // Система сборки («macOS», «Linux», «Windows») — для заголовка «Классики», где «RS» уже в названии.
+    in property <string> os-name;
     // Есть словари для en/uz/kk (из установленного официального клиента).
     in property <bool> translations: true;
 
