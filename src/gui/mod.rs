@@ -238,6 +238,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_update_notify_only(cfg.update_notify_only);
     app.set_allow_explicit(cfg.allow_explicit);
     app.set_linux(cfg!(target_os = "linux"));
+    app.set_edition(
+        if cfg!(target_os = "macos") { "RS · macOS" } else if cfg!(target_os = "linux") { "RS · Linux" } else { "RS · Windows" }.into(),
+    );
     app.set_translations(crate::i18n::available());
     app.set_download_dir(music_dir(&cfg).display().to_string().into());
     app.set_download_flac(cfg.download_flac);

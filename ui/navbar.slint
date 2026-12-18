@@ -58,6 +58,15 @@ export component Navbar inherits TouchArea {
         height: 48px;
         source: c ? (Theme.dark ? Icons.logo-mark-dark : Icons.logo-mark) : (Theme.dark ? Icons.logo-dark : Icons.logo);
         image-fit: contain;
+        // Мелкая подпись сборки справа от «Яндекс» — по ней видно, что это не официальный клиент.
+        if !c && App.edition != "": Text {
+            x: 108px;
+            y: 3px;
+            text: App.edition;
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.dark ? #ffffff73 : #00000073;
+        }
         TouchArea {
             mouse-cursor: MouseCursor.pointer;
             clicked => { App.navigate(Page.wave); }
