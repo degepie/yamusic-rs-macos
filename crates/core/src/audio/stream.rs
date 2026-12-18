@@ -279,7 +279,7 @@ pub struct Reader {
 
 impl Reader {
     /// Полная длина файла, если сервер её назвал.
-    pub fn len(&self) -> Option<u64> {
+    pub fn total_len(&self) -> Option<u64> {
         self.buf.state.lock().unwrap().len
     }
 }
