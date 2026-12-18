@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use slint::{Image, Model, ModelNotify, ModelTracker, Rgba8Pixel, SharedPixelBuffer};
 use yamusic_core::data::images::{Ask, Loader, RgbaImage};
@@ -10,6 +11,12 @@ use yamusic_core::data::images::{Ask, Loader, RgbaImage};
 /// Бюджет кэша (не меньше полутора экранов обложек) и размер после ухода со страницы.
 const BUDGET: [usize; 2] = [16 << 20, 8 << 20];
 const TRIMMED: [usize; 2] = [10 << 20, 4 << 20];
+
+/// Сколько не пробовать снова обложку, которая не загрузилась: без сети или с битым адресом
+/// каждая прокрутка списка иначе ставила бы в очередь ту же заведомо неудачную пачку запросов.
+const RETRY_FAILED: Duration = Duration::from_secs(60);
+/// Сколько неудач держать, прежде чем выбросить просроченные.
+const FAILED_LIMIT: usize = 256;
 
 type Waiter = Box<dyn FnOnce(&Image)>;
 
@@ -25,6 +32,8 @@ struct Inner {
     bytes: usize,
     tick: u64,
     waiting: HashMap<String, Vec<Waiter>>,
+    /// Ключ обложки, которая не загрузилась, и когда это случилось.
+    failed: HashMap<String, Instant>,
 }
 
 /// Кэш обложек в UI-потоке с бюджетом по байтам поверх `yamusic_core::data::images::Loader`.
@@ -98,6 +107,12 @@ impl Images {
             f(&image);
             return;
         }
+        if let Some(at) = inner.failed.get(&key) {
+            if at.elapsed() < RETRY_FAILED {
+                return;
+            }
+            inner.failed.remove(&key);
+        }
         let first = !inner.waiting.contains_key(&key);
         inner.waiting.entry(key.clone()).or_default().push(Box::new(f));
         drop(inner);
@@ -144,6 +159,7 @@ impl Images {
     pub fn clear(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.cache.clear();
+        inner.failed.clear();
         inner.bytes = 0;
     }
 
@@ -171,7 +187,13 @@ impl Images {
     fn done(&self, key: String, img: Option<RgbaImage>) {
         let mut inner = self.inner.borrow_mut();
         let waiters = inner.waiting.remove(&key).unwrap_or_default();
-        let Some(img) = img else { return };
+        let Some(img) = img else {
+            inner.failed.insert(key, Instant::now());
+            if inner.failed.len() > FAILED_LIMIT {
+                inner.failed.retain(|_, at| at.elapsed() < RETRY_FAILED);
+            }
+            return;
+        };
         let bytes = img.pixels.len();
         let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&img.pixels, img.width, img.height);
         let image = Image::from_rgba8(buf);
