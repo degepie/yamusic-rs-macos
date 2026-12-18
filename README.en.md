@@ -4,14 +4,15 @@
 
 # Yandex Music RS for macOS
 
-An unofficial Yandex Music client for Mac: the same interface as the official app,
-in one 28 MB Rust .app instead of Electron, about 76 MB of memory in Activity Monitor.
+An unofficial Yandex Music app for Mac. The interface is the same as the official app,
+only this is a normal program: one 28 MB .app, about 76 MB in Activity Monitor.
 
 [Русский](README.md) · **English**
 
-A fork of [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) with a macOS app for Apple Silicon:
-native window buttons and Dock, a menu bar extra, media keys, Now Playing, tokens in Keychain. Plus a fix for the window freezing on Linux/Wayland.
-Everything else is upstream, checked against it nightly.
+A fork of [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) for Apple Silicon.
+On the Mac it has its own window with the traffic lights, a menu-bar extra, media keys and Now Playing,
+and the login stays in Keychain. On Linux the window no longer freezes on Wayland.
+Everything else follows upstream, checked against it every night.
 
 [![build](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/plus.yml?branch=plus&label=build&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/plus.yml)
 [![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/compare/plus...SpolzerMod:yamusic-rs:main)
@@ -32,23 +33,22 @@ Everything else is upstream, checked against it nightly.
 
 <br>
 
-The official Yandex Music desktop app is a website inside Electron: seven processes and about 850 MB
-of RAM. RS copies it down to the pixel, with the same fonts, colours and pages, but it is written
-in Rust and draws its own window. One file, one process, 64 MB. Builds for Windows, Linux and Android.
+The official desktop app is a website inside Electron: seven processes and about 850 MB of memory.
+RS draws the same pages itself, with the same fonts and colours. On Windows that is one file, one
+process and 64 MB. The Linux and Android builds live upstream.
 
-This is an unofficial project, not affiliated with Yandex. You need your Yandex account, and Yandex
-Plus for full-length tracks, just like in the official app. The interface is in Russian, English,
-Uzbek or Kazakh, like the official app.
+The project is not affiliated with Yandex. You need your account, and full tracks open with Plus,
+as in the official app. The language is the same set: Russian, English, Uzbek or Kazakh.
 
 ## What it does
 
-Everything you are used to in the official app: My Wave, your collection, search, podcasts and
-audiobooks, lyrics, the equalizer, the mini player. And a few things it doesn't have:
+What you are used to is here too: My Wave, your collection, search, podcasts and audiobooks,
+lyrics, the equalizer, the mini player. And a few things the official app does not have:
 
-- a classic look, like the old Microsoft Store app, with its own Radio;
-- downloads to regular files with cover art and tags, sorted into "Artist/Album" folders;
-- a "Lite" mode without animations;
-- "Listening to …" status in Discord.
+- the look of the old Microsoft Store app, with its own Radio;
+- tracks download as ordinary files, with cover art and tags, into "Artist/Album" folders;
+- a "Lite" mode when the animations get in the way;
+- Discord can show "Listening to …".
 
 <img src="docs/lyrics.gif" width="100%" alt="RS full-screen player: cover on the left, lyrics scrolling along with the track on the right">
 
@@ -145,26 +145,22 @@ the notification. New versions show up in the profile, the APK installs over the
 
 ### macOS
 
-Download [`yamusic-rs-macos-arm64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg) (Apple Silicon, macOS 11+),
-open it and drag «Яндекс Музыка RS» to Applications (a [`.zip`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip) is there too). The build is ad-hoc signed and not notarized, so clear
-the quarantine flag before the first launch:
+Download [`yamusic-rs-macos-arm64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg) — a Mac with Apple Silicon, macOS 11 or newer.
+Open the image and drag «Яндекс Музыка RS» to Applications. A [zip](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip) is next to it if you prefer that.
+Apple has not checked this build, the signature is our own, so clear the quarantine before the first launch:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 ```
 
-What is Mac-specific:
+The window buttons are the native ones, and the title bar is transparent. Closing hides the window, the Dock icon brings it back, ⌘Q quits.
+The menu bar shows the track, the cover and the buttons, and the icon changes when the music is playing and when it is paused.
+Media keys and Now Playing in Control Center work. The login stays in Keychain.
 
-- native window buttons (traffic lights) with a transparent title bar; closing hides the window, clicking
-  the Dock icon brings it back, ⌘Q quits;
-- a menu bar extra: track, cover art and controls, with an icon that changes between paused and playing;
-- media keys and Now Playing in Control Center;
-- tokens in Keychain.
-
-Measured on a MacBook Air M1 (macOS 27.2):
-28 MB on disk, 76 MB of memory after 7 minutes on the home page (phys_footprint, as Activity Monitor shows it). A fresh build of every commit on `plus`
-is in the [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly) pre-release. To build it yourself:
-`PROFILE=release sh tools/macapp.sh` (without `PROFILE` it is a quick test build), output goes to `target/macos/Яндекс Музыка RS.app`.
+On a MacBook Air M1 running macOS 27.2 the app takes 28 MB on disk. After seven minutes on the home page, Activity Monitor shows 76 MB.
+A fresh build of every commit on `plus` is in [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).
+Build it yourself with `PROFILE=release sh tools/macapp.sh`. Without `PROFILE` you get a quick test build.
+The finished app lands in `target/macos/Яндекс Музыка RS.app`.
 
 ## Platforms
 
@@ -179,17 +175,18 @@ is in the [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nig
 | Windows 7 and 8.1 | Not supported: current Rust doesn't build for them. |
 | macOS | 11+ on Apple Silicon — built by this fork, see [macOS](#macos). |
 
-RS takes fonts and icons from the installed official app, or downloads them once from
-music.yandex.ru.
+Fonts and icons come from the official Yandex Music app, if it is installed. If it is not,
+they are downloaded once from music.yandex.ru.
 
 ## FAQ
 
 #### Is it safe? Where does my token go?
 
 The app never sees your password: you sign in with a code at ya.ru/device. The token is stored
-encrypted (DPAPI on Windows, the keyring on Linux, Keychain on macOS) and only goes to `yandex.ru` and `yandex.net`.
-Besides that the app talks to GitHub for updates and to Discord on the same computer if the status
-is on. No telemetry. Details and how to revoke the token are in [SECURITY.md](SECURITY.md).
+encrypted — through DPAPI on Windows, in the keyring on Linux, in Keychain on the Mac — and it
+only goes to `yandex.ru` and `yandex.net`. The app talks to GitHub for updates. If the status is
+on, it talks to Discord on the same computer. No telemetry. How to revoke the token is in
+[SECURITY.md](SECURITY.md).
 
 #### How do I check the exe was built from this source?
 
@@ -204,10 +201,10 @@ Get-FileHash .\yamusic-rs.exe -Algorithm SHA256
 
 #### Why so little memory?
 
-The original is a website in Chromium with separate processes for the window, the page, the GPU and
-audio. RS is a regular program: the UI is written in [Slint](https://slint.dev) and drawn by
-[Skia](https://skia.org) on the CPU. A GPU would make scrolling a bit cheaper, but the driver alone
-takes 100–150 MB.
+The official app is a website in Chromium. The window, the page, the GPU and the audio each sit in
+their own process. RS is an ordinary program: the interface is [Slint](https://slint.dev), drawn by
+[Skia](https://skia.org) on the CPU. A GPU would make scrolling a bit cheaper, only the driver
+itself takes 100–150 MB.
 
 #### How do I switch to the classic look?
 
@@ -225,10 +222,11 @@ the form tells you what to attach. Questions go to [discussions](https://github.
 
 ## Contributing
 
-Bugs that also happen upstream belong there: [upstream issues](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
-This fork only covers the macOS build and the Wayland fix; send pull requests for those to the `plus` branch.
+If a bug is also upstream, take it [there](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
+Here, report what breaks in the Mac build or in the Wayland window fix. Send those changes as a
+pull request to the `plus` branch.
 
-Upstream is free and ad-free; you can support its author via the link in [its README](https://github.com/SpolzerMod/yamusic-rs#contributing).
+Upstream is free and has no ads. You can support its author via the link in [its README](https://github.com/SpolzerMod/yamusic-rs#contributing).
 
 ## Development
 
