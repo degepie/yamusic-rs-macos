@@ -400,6 +400,7 @@ fn audio_param(prev: f64, new: f64) -> f64 {
 
 // ---------- шейдер ----------
 
+#[cfg(test)]
 #[inline]
 fn fract(x: f32) -> f32 {
     x - x.floor()
