@@ -187,7 +187,7 @@ music.yandex.ru.
 #### Is it safe? Where does my token go?
 
 The app never sees your password: you sign in with a code at ya.ru/device. The token is stored
-encrypted (DPAPI on Windows, the keyring on Linux) and only goes to `yandex.ru` and `yandex.net`.
+encrypted (DPAPI on Windows, the keyring on Linux, Keychain on macOS) and only goes to `yandex.ru` and `yandex.net`.
 Besides that the app talks to GitHub for updates and to Discord on the same computer if the status
 is on. No telemetry. Details and how to revoke the token are in [SECURITY.md](SECURITY.md).
 
@@ -242,12 +242,12 @@ You need Rust 1.95+, Build Tools with C++ on Windows, a C compiler and library h
 Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - `crates/core` — the core without UI: Yandex API, player, audio, cache and settings;
-- `src/` and `ui/` — the window for Windows and Linux;
+- `src/` and `ui/` — the window for Windows, Linux and macOS;
 - `android/` — the Android shell.
 
 The UI isn't drawn by eye: colours and sizes are taken from the original's CSS by scripts in
 `tools/`, new screens are compared with it pixel by pixel. Code layout is in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), rules for AI coding agents (in Russian) are in [AGENTS.md](AGENTS.md).
 
 ### Contributors
 

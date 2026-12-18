@@ -55,10 +55,11 @@ update.rs       проверка релизов на GitHub
 ```text
 main.rs         точка входа: один экземпляр, выбор рендерера
 platform/       всё, что зависит от ОС, за PlatformHandles
-  sys/          windows.rs и linux.rs: окна, пути, автозапуск, диалоги
-  secret.rs     токен: DPAPI на Windows, связка ключей на Linux
+  sys/          windows.rs, linux.rs и macos.rs: окна, пути, автозапуск, диалоги
+  secret.rs     токен: DPAPI на Windows, связка ключей на Linux, Keychain на macOS
   smtc.rs, thumbbar.rs, tray.rs   медиапанель, кнопки на миниатюре и трей Windows
   mpris.rs      медиаклавиши Linux
+  nowplaying.rs, statusbar.rs   «Сейчас играет» и меню в строке меню macOS
   discord.rs    Rich Presence
   update.rs     замена exe на лету
 gui/            связь Slint с ядром
@@ -70,7 +71,8 @@ gui/            связь Slint с ядром
   fullscreen.rs полноэкранный плеер и караоке
   menus.rs, modals.rs   контекстные меню и модальные окна
   pages/        по файлу на страницу: wave, collection, list, artist, search, landing, history
-vibe.rs         CPU-шейдер пятна «Моей волны»
+  vibe_gpu.rs   пятно «Моей волны» на видеокарте (Linux, macOS), запасной шейдер vibe.wgsl
+vibe.rs         состояние пятна «Моей волны» и его формула на процессоре
 i18n.rs         переводы интерфейса
 sprites.rs      спрайт иконок и шрифты для Slint поверх data::assets
 yandex_id.rs    окно входа через Яндекс ID

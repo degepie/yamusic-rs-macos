@@ -1,1 +1,5 @@
 target/
+# Личные настройки агентов и мусор Finder — не для публичного репозитория.
+CLAUDE.local.md
+.claude/settings.local.json
+.DS_Store

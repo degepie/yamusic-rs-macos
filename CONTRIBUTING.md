@@ -4,6 +4,11 @@
 об ошибке или скриншоты «оригинал и RS» при одинаковом размере окна — через
 [issues](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
 
+> **Это форк** [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) с приложением для macOS
+> и фиксом Wayland. Ошибки и идеи, которые касаются и оригинала, несите туда. Сюда — pull request в ветку `plus`
+> про macOS, Wayland и сборки форка. Issues в форке выключены: вопрос или находку опишите прямо в PR.
+> Правила для ИИ-агентов — в [AGENTS.md](AGENTS.md).
+
 ## Главное правило
 
 RS — копия официального приложения, только лёгкая. Поэтому:
@@ -72,6 +77,32 @@ sudo pacman -S --needed base-devel alsa-lib fontconfig freetype2 wayland libxkbc
 </details>
 
 <details>
+<summary><b>macOS (в этом форке)</b></summary>
+
+<br>
+
+Нужны Mac на Apple Silicon с macOS 11 или новее и Xcode Command Line Tools (`xcode-select --install`): из них
+берутся компилятор, SDK и `codesign`. Код — из ветки `plus` форка:
+
+```bash
+git clone -b plus https://github.com/degepie/yamusic-rs-macos
+cd yamusic-rs-macos
+sh tools/macapp.sh                       # target/macos/Яндекс Музыка RS.app, профиль fast
+open "target/macos/Яндекс Музыка RS.app"
+sh tools/macdmg.sh                       # .dmg из уже собранного .app
+```
+
+Без сертификата `.app` получает ad-hoc-подпись, она меняется с каждой сборкой, и Keychain снова спрашивает
+пароль к токенам. Если в связке есть сертификат Apple Development (бесплатный, с Apple ID: Xcode → Settings →
+Accounts), `tools/macapp.sh` подпишет им сам, и пароль больше не понадобится. Другой сертификат задаётся через
+`MACOS_SIGN_IDENTITY`.
+
+Релизную сборку (`PROFILE=release`, с LTO) делает CI, локально она не нужна. На Intel-Mac сборка под Apple
+Silicon — как в CI: `rustup target add aarch64-apple-darwin` и `CARGO_BUILD_TARGET=aarch64-apple-darwin sh tools/macapp.sh`.
+
+</details>
+
+<details>
 <summary><b>Если Skia не скачивается</b></summary>
 
 <br>
@@ -101,10 +132,15 @@ cargo tests      # тесты ядра и десктопа
 
 Перед pull request `cargo lint` и `cargo tests` должны проходить без ошибок. CI потом прогоняет то же
 самое в `--release` на Windows и Linux и собирает все пакеты и APK, их можно скачать из артефактов
-прогона.
+прогона. В форке на каждый push в `plus` CI ([`plus.yml`](.github/workflows/plus.yml)) собирает `.app`
+и `.dmg` для macOS и AppImage для Linux и выкладывает их в пререлиз nightly.
 
-Лог приложения пишется в `%APPDATA%\yamusic-rs\log.txt` (на Linux `~/.config/yamusic-rs/log.txt`),
-в debug-сборке он дублируется в консоль.
+Лог приложения пишется в `%APPDATA%\yamusic-rs\log.txt` (на Linux `~/.config/yamusic-rs/log.txt`, на macOS
+`~/Library/Application Support/yamusic-rs/log.txt`), в debug-сборке он дублируется в консоль.
+
+Интерфейс на Linux удобно проверять на стенде: `tools/ui-stand.sh start` запускает отдельный экземпляр со своими
+настройками, без звука и в невидимом окне, а `tools/ui.py shot shot.png` снимает его окно. Подробности — в шапках
+обоих скриптов.
 
 ## Где что лежит
 
@@ -112,11 +148,13 @@ cargo tests      # тесты ядра и десктопа
 | :--- | :--- |
 | `crates/core` | Ядро без интерфейса: API Яндекса, звук, плеер, очередь, кэш, настройки. Его используют и десктоп, и Android. |
 | `src/gui` | Связь окна с ядром: страницы, меню, модальные окна, состояние интерфейса. |
-| `src/platform` | Системный слой: трей, медиаклавиши, MPRIS, автозапуск, хранение токена. |
+| `src/platform` | Системный слой: трей, медиаклавиши, MPRIS, автозапуск, хранение токена. Код macOS — `sys/macos.rs`, «Сейчас играет» в `nowplaying.rs`, меню в строке меню в `statusbar.rs`, токены в Keychain — в `secret.rs`. |
 | `ui` | Интерфейс на Slint. `classic*.slint` — классическое оформление. |
 | `android` | Оболочка для Android поверх того же ядра. |
-| `vendor` | Slint с нашими правками выделения текста, отличия — в `vendor/slint-1.19.1.patch`. |
-| `tools` | Скрипты: снятие палитры и темы с оригинала, сборка AppImage и APK. |
+| `vendor` | Slint с нашими правками, отличия — в `vendor/slint-1.19.1.patch`, зачем они — в `vendor/README.md`. |
+| `tools` | Скрипты: снятие палитры и темы с оригинала, сборка AppImage и APK, `.app` и `.dmg` для macOS (`macapp.sh`, `macdmg.sh`), стенд проверки интерфейса (`ui-stand.sh`, `ui.py`). |
+| `icons/macos` | Значок приложения и значки строки меню для macOS. |
+| `plan` | Очереди форка: перенос фич из других macOS-форков, оптимизации, кандидаты. |
 | `packaging` | Ярлык, значки и `PKGBUILD` для Linux. |
 
 Подробная карта модулей и путь данных от клика до звука — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -164,7 +202,8 @@ cargo tests      # тесты ядра и десктопа
 ## Коммиты и pull request
 
 - **Одна правка — один pull request.** Исправление бага и рефакторинг соседнего кода — это два PR.
-- **Ветка** — от свежего `main`, название любое понятное: `fix-wave-pause`.
+- **Ветка** — от свежего `main`, название любое понятное: `fix-wave-pause`. В форке — от свежего `plus`,
+  и pull request тоже в `plus`.
 - **Описание PR** — по-русски. PR вливается одним коммитом, его заголовок поставит мейнтейнер.
 - **Если правка закрывает issue**, напишите в описании PR `Closes #N`.
 - Промежуточные коммиты внутри PR можно не причёсывать.
@@ -194,6 +233,9 @@ cd android
 Релиз собирает [`.github/workflows/build.yml`](.github/workflows/build.yml) из тега `vX.Y.Z`, версия
 в теге должна совпадать с `Cargo.toml`. Встроенное обновление ищет в релизе файл с именем ровно
 `yamusic-rs.exe`, поэтому переименовывать его нельзя.
+
+В форке версий с тегами не выпускают: каждый push в `plus` пересобирает пререлиз nightly
+([`plus.yml`](.github/workflows/plus.yml)).
 
 ---
 

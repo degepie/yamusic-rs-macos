@@ -189,7 +189,7 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 #### Это безопасно? Куда уходит мой токен?
 
 Пароль приложение не видит: вход идёт по коду через ya.ru/device. Токен хранится зашифрованным
-(DPAPI на Windows, связка ключей на Linux) и уходит только на `yandex.ru` и `yandex.net`. Ещё
+(DPAPI на Windows, связка ключей на Linux, Keychain на macOS) и уходит только на `yandex.ru` и `yandex.net`. Ещё
 приложение ходит на GitHub за обновлениями и в Discord на этом же компьютере, если включён статус.
 Телеметрии нет. Подробности и как отозвать токен — в [SECURITY.md](SECURITY.md#как-устроена-защита).
 
@@ -243,11 +243,12 @@ cargo run-fast
 Подробно — в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - `crates/core` — ядро без интерфейса: API Яндекса, плеер, звук, кэш и настройки;
-- `src/` и `ui/` — окно для Windows и Linux;
+- `src/` и `ui/` — окно для Windows, Linux и macOS;
 - `android/` — оболочка для Android.
 
 Интерфейс не рисовали на глаз: цвета и размеры сняты из CSS оригинала скриптами в `tools/`, новые
-экраны сверяются с ним попиксельно. Как устроен код — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+экраны сверяются с ним попиксельно. Как устроен код — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+правила для ИИ-агентов — в [AGENTS.md](AGENTS.md).
 
 ### Участники
 
