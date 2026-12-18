@@ -299,7 +299,7 @@ impl Painter {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         self.view = Some(texture.create_view(&Default::default()));
@@ -341,7 +341,7 @@ impl Painter {
 /// Строк по 16 байт в блоке `Wave` нашего шейдера: кадр потока и `Layout::row`.
 const OUR_ROWS: usize = 10;
 /// Строк по 16 байт в блоке `Wave` основного шейдера (`glsl::fragment`).
-const GLSL_ROWS: usize = 15;
+const GLSL_ROWS: usize = 11;
 
 /// Основной шейдер «Моей волны» (`vibe.frag`, GLSL 330): приведение к GLSL 450 для naga
 /// и юниформы под его блок `Wave`.
@@ -349,20 +349,17 @@ mod glsl {
     /// Текст шейдера, как он лежит в репозитории.
     pub const SOURCE: &str = include_str!("vibe.frag");
 
-    /// GLSL 330 → GLSL 450 для naga. Отдельные юниформы шейдера становятся полями блока `Wave`
-    /// (`super::GLSL_ROWS` строк): холст целиком, видимую часть уже вырезала текстура, поэтому
-    /// `uCrop` — весь холст, а `gl_FragCoord` — координаты на холсте с осью y вверх, как у
-    /// OpenGL (сдвиг `vView`). Вывод шейдера — с умноженной альфой, текстура у нас — без неё.
+    /// GLSL 330 → GLSL 450 для naga. Юниформы шейдера — поля блока `Wave` с теми же именами
+    /// (`super::GLSL_ROWS` строк, `uniforms`). Видимую часть холста уже вырезала текстура,
+    /// поэтому `uCrop` — весь холст, а `gl_FragCoord` — координаты на холсте с осью y вверх,
+    /// как у OpenGL (сдвиг `vView`). Вывод шейдера — с умноженной альфой, текстура — без неё.
     pub fn fragment(glsl: &str) -> Option<String> {
         let mut shader = String::from(
             "#version 450\nlayout(location=0) out vec4 waveColor;\n\
              layout(std140, set=0, binding=0) uniform Wave {\n\
-             vec2 vScreenSize; float vTime; float vScale; vec4 vColorBackground;\n\
-             vec3 vColor[6]; vec3 vRotation[3]; vec4 vAudio; vec4 vReact;\n\
-             vec2 vInteractionPoint; float vInteraction; float vOpacity; vec4 vView; };\n\
-             #define uRes vScreenSize\n#define uTime vTime\n#define uOpacity vOpacity\n\
-             #define uCircles 3\n#define uCrop vec4(0.0, 0.0, vScreenSize)\n\
-             #define uColor vColor\n#define uAudio vAudio\n#define uReact vReact\n\
+             vec2 uRes; float uTime; float uOpacity;\n\
+             vec3 uColor[6]; vec4 uAudio; vec4 uReact; vec4 vView; int uCircles; };\n\
+             #define uCrop vec4(0.0, 0.0, uRes)\n\
              vec4 vibeCoord;\nvec4 fragColor;\n",
         );
         let mut main = false;
@@ -381,7 +378,7 @@ mod glsl {
         }
         shader.push_str(
             "void main() {\n\
-             vibeCoord = vec4(gl_FragCoord.x + vView.y, vScreenSize.y - gl_FragCoord.y - vView.z, gl_FragCoord.zw);\n\
+             vibeCoord = vec4(gl_FragCoord.x + vView.y, uRes.y - gl_FragCoord.y - vView.z, gl_FragCoord.zw);\n\
              vibe();\n\
              waveColor = fragColor.a > 0.0 ? vec4(min(fragColor.rgb / fragColor.a, vec3(1.0)), fragColor.a) : vec4(0.0);\n\
              }\n",
@@ -389,21 +386,18 @@ mod glsl {
         main.then_some(shader)
     }
 
-    /// Строки блока `Wave` из кадра потока: размер и масштаб сцены, прозрачный фон, цвета,
-    /// повороты кругов (`vibe::ROTATION`), звук, вспышки и прозрачность.
+    /// Строки блока `Wave` из кадра потока (`vibe::GpuFrame`: время, прозрачность, число кругов,
+    /// шесть цветов, звук, вспышки) и место текстуры на холсте (`Layout::row`).
     pub fn uniforms(frame: &crate::vibe::GpuFrame, layout: &super::Layout) -> [[f32; 4]; super::GLSL_ROWS] {
         let f = &frame.0;
         let side = layout.side;
         let mut rows = [[0.0; 4]; super::GLSL_ROWS];
-        rows[0] = [side, side, f[0][0], crate::vibe::SCALE];
-        rows[14] = layout.row();
-        rows[2..8].copy_from_slice(&f[1..7]);
-        for (row, r) in rows[8..11].iter_mut().zip(crate::vibe::ROTATION) {
-            row[..3].copy_from_slice(&r);
-        }
-        rows[11] = f[7];
-        rows[12] = f[8];
-        rows[13][3] = f[0][1];
+        rows[0] = [side, side, f[0][0], f[0][1]];
+        rows[1..7].copy_from_slice(&f[1..7]);
+        rows[7] = f[7];
+        rows[8] = f[8];
+        rows[9] = layout.row();
+        rows[10][0] = f32::from_bits(f[0][2] as i32 as u32);
         rows
     }
 
@@ -420,6 +414,81 @@ mod glsl {
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
                 .validate(&module)
                 .expect("проверка naga");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Будущее нативного wgpu готово почти сразу: ждём его без исполнителя.
+    fn block_on<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// `vibe.frag` на видеокарте рисует тот же кадр, что формула `paint_disc` на процессоре:
+    /// текстура читается обратно и сравнивается с холстом запасного пути. Без видеокарты
+    /// (CI) тест пропускается.
+    #[test]
+    fn gpu_matches_cpu_formula() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let Ok(adapter) = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("видеокарты нет — сверка шейдера пропущена");
+            return;
+        };
+        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("устройство");
+        let res = crate::vibe::RES;
+        for (time, audio, react) in [(18.0, 0.0, 0.0), (1234.5, 0.6, 0.0), (300.2, 0.2, 0.9)] {
+            let (frame, cpu) = crate::vibe::reference(time, audio, react);
+            let shader = glsl::fragment(glsl::SOURCE).expect("шейдер");
+            let mut painter = Painter::new(&device, Kind::Glsl(shader)).expect("конвейер");
+            painter.resize(&device, Layout::new(res as f32, 1.0, [0.0, 0.0, 1.0, 1.0]));
+            painter.draw(&queue, &device, &frame);
+            let row = (res as u32 * 4).div_ceil(256) * 256;
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: (row * res as u32) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_buffer(
+                painter.texture.as_ref().unwrap().as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+                },
+                wgpu::Extent3d { width: res as u32, height: res as u32, depth_or_array_layers: 1 },
+            );
+            queue.submit([encoder.finish()]);
+            buffer.map_async(wgpu::MapMode::Read, .., |r| r.expect("чтение"));
+            device.poll(wgpu::PollType::wait_indefinitely()).expect("ожидание");
+            let data = buffer.get_mapped_range(..).expect("буфер").to_vec();
+            let (mut bad, mut worst) = (0usize, 0u32);
+            for y in 0..res {
+                for x in 0..res {
+                    let g = &data[y as usize * row as usize + x * 4..][..4];
+                    // Текстура без умноженной альфы, холст — с ней.
+                    let a = g[3] as u32;
+                    let gpu = [g[0], g[1], g[2]].map(|c| (c as u32 * a + 127) / 255);
+                    let c = cpu[y * res + x];
+                    let d = gpu[0].abs_diff(c.r as u32).max(gpu[1].abs_diff(c.g as u32)).max(gpu[2].abs_diff(c.b as u32)).max(a.abs_diff(c.a as u32));
+                    worst = worst.max(d);
+                    if d > 2 {
+                        bad += 1;
+                    }
+                }
+            }
+            println!("время {time}: расходятся {bad} пикселей, максимум {worst} из 255 ({})", adapter.get_info().name);
+            assert!(bad * 1000 < res * res, "время {time}: шейдер и формула расходятся в {bad} пикселях, максимум {worst}");
         }
     }
 }
