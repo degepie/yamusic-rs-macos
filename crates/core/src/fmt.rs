@@ -164,4 +164,63 @@ mod tests {
         assert_eq!(mmss(125.9), "02:05");
         assert_eq!(mmss(-3.0), "00:00");
     }
+
+    #[test]
+    fn release_dates() {
+        // без времени переноса нет
+        assert_eq!(release_date("2026-10-13"), "13 октября 2026 г.");
+        // 20:59 + 3 ч = 23:59 — тот же день
+        assert_eq!(release_date("2026-10-13T20:59:00Z"), "13 октября 2026 г.");
+        // 21:00 + 3 ч = 00:00 следующего дня
+        assert_eq!(release_date("2026-10-13T21:00:00Z"), "14 октября 2026 г.");
+    }
+
+    #[test]
+    fn release_date_day_rollovers() {
+        // конец месяца из 30 дней
+        assert_eq!(release_date("2026-11-30T21:00:00Z"), "1 декабря 2026 г.");
+        assert_eq!(release_date("2026-06-30T23:30:00Z"), "1 июля 2026 г.");
+        // 31 декабря → 1 января следующего года
+        assert_eq!(release_date("2026-12-31T21:00:00Z"), "1 января 2027 г.");
+        // февраль обычного года: 28 → 1 марта (2026 не високосный)
+        assert_eq!(release_date("2026-02-28T21:00:00Z"), "1 марта 2026 г.");
+    }
+
+    #[test]
+    fn release_date_leap_feb() {
+        // 28 февраля високосного года по Москве — 29 февраля, а не 1 марта
+        assert_eq!(release_date("2024-02-28T21:00:00Z"), "29 февраля 2024 г.");
+    }
+
+    #[test]
+    fn release_date_garbage() {
+        assert_eq!(release_date(""), "");
+        assert_eq!(release_date("мусор"), "");
+        assert_eq!(release_date("2026-13-13"), "");
+        // короткий срез: день (8..10) не разбирается
+        assert_eq!(release_date("2026-10"), "");
+    }
+
+    #[test]
+    fn digit_groups() {
+        assert_eq!(group_digits(0), "0");
+        assert_eq!(group_digits(999), "999");
+        assert_eq!(group_digits(1000), "1\u{2008}000");
+        assert_eq!(group_digits(1_000_000), "1\u{2008}000\u{2008}000");
+    }
+
+    #[test]
+    fn plural_forms() {
+        let (one, few, many) = ("трек", "трека", "треков");
+        assert_eq!(plural_word(0, one, few, many), "треков");
+        assert_eq!(plural_word(1, one, few, many), "трек");
+        assert_eq!(plural_word(2, one, few, many), "трека");
+        assert_eq!(plural_word(5, one, few, many), "треков");
+        assert_eq!(plural_word(11, one, few, many), "треков");
+        assert_eq!(plural_word(12, one, few, many), "треков");
+        assert_eq!(plural_word(21, one, few, many), "трек");
+        assert_eq!(plural_word(22, one, few, many), "трека");
+        assert_eq!(plural_word(111, one, few, many), "треков");
+        assert_eq!(plural_word(112, one, few, many), "треков");
+    }
 }
