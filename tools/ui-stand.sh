@@ -10,7 +10,7 @@
 #       headless  — совсем без экрана, программная отрисовка Slint: быстро, годится для CI
 #   tools/ui-stand.sh stop | status | log
 #
-# Переменные: STAND_WAIT (30 с на появление окна), STAND_DIR (по умолчанию target/ui-stand), UI_PORT (7701), STAND_SIZE (1600x1000),
+# Переменные: STAND_RENDERER (kwin: YAMUSIC_RENDERER приложения, например skia-software), STAND_WAIT (30 с на появление окна), STAND_DIR (по умолчанию target/ui-stand), UI_PORT (7701), STAND_SIZE (1600x1000),
 # Вход: STAND_TOKEN=owner — токен рабочего экземпляра из связки ключей (Secret Service),
 # STAND_TOKEN_FILE — файл с токеном. Токен кладётся в config.json стенда при каждом запуске
 # (без связки ключей приложение держит его там же открытым; stop его оттуда стирает).
@@ -130,6 +130,8 @@ EOF
             --width "${SIZE%x*}" --height "${SIZE#*x}" --socket stand
             --exit-with-session "$D/yamusic-rs")
         extra=(XDG_SESSION_TYPE=wayland)
+        # STAND_RENDERER=skia-software — программная отрисовка окна, как при выключенной видеокарте.
+        [ -n "${STAND_RENDERER:-}" ] && extra+=(YAMUSIC_RENDERER="$STAND_RENDERER")
     else
         extra=(SLINT_BACKEND=headless-software)
     fi
