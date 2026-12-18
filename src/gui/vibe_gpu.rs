@@ -125,6 +125,16 @@ pub(super) fn attach(ui: &AppWindow) {
             }
         }
         RenderingState::BeforeRendering => {
+            // Слой Metal появляется с первым кадром: тогда и настраиваем плавный ресайз.
+            #[cfg(target_os = "macos")]
+            {
+                thread_local! { static SMOOTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+                if !SMOOTH.replace(true) {
+                    if let Some(ui) = weak.upgrade() {
+                        crate::platform::sys::smooth_resize(ui.window());
+                    }
+                }
+            }
             let GraphicsAPI::WGPU30 { device, queue, .. } = api else {
                 // Просили видеокарту, а окно рисует программно (тихий откат цепочки рендереров).
                 lose("окно рисуется без видеокарты");

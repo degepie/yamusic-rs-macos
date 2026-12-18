@@ -97,6 +97,48 @@ pub fn native_titlebar(w: &slint::Window) {
     });
 }
 
+/// Плавное изменение размера окна. Слой Metal (его вставляет wgpu поверх слоя окна) по
+/// умолчанию растягивает старый кадр под новую рамку, а новый кадр показывает отдельно от неё:
+/// содержимое тянется и дёргается. Кадр закрепляем у левого верхнего угла и выводим в одной
+/// транзакции Core Animation с рамкой окна. Вызывать, когда слой уже есть (первый кадр).
+pub fn smooth_resize(w: &slint::Window) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_app_kit::NSView;
+    use objc2_foundation::{NSArray, NSString};
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Some(metal) = AnyClass::get(c"CAMetalLayer") else { return };
+    w.with_winit_window(|ww| {
+        let Ok(handle) = ww.window_handle() else { return };
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+        unsafe {
+            let layer: *mut AnyObject = msg_send![view, layer];
+            if layer.is_null() {
+                return;
+            }
+            let subs: *mut NSArray<AnyObject> = msg_send![layer, sublayers];
+            let mut layers: Vec<*mut AnyObject> = vec![layer];
+            if let Some(subs) = subs.as_ref() {
+                layers.extend(subs.iter().map(|l| objc2::rc::Retained::as_ptr(&l) as *mut AnyObject));
+            }
+            let gravity = NSString::from_str("topLeft");
+            let mut found = 0;
+            for l in layers {
+                let is_metal: bool = msg_send![l, isKindOfClass: metal];
+                if is_metal {
+                    let _: () = msg_send![l, setPresentsWithTransaction: true];
+                    let _: () = msg_send![l, setContentsGravity: &*gravity];
+                    found += 1;
+                }
+            }
+            if found == 0 {
+                yamusic_core::config::log("плавный ресайз: слой Metal не найден");
+            }
+        }
+    });
+}
+
 /// Мини-плеер как плавающая панель macOS: скруглённые углы слоя отрисовки, прозрачный фон
 /// окна за углами и тень по скруглению. `false` возвращает обычное прямоугольное окно.
 pub fn mini_corners(w: &slint::Window, on: bool) {
