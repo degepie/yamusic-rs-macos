@@ -623,15 +623,29 @@ export component ClassicShell inherits Rectangle {
                 clicked => { App.go-back(); }
             }
         }
-        if !compact && Classic.inline-back: Text {
-            x: 60px;
+        // macOS: название с подписью сборки — справа от системного «светофора».
+        if !compact && Classic.hdr > 0 && (Classic.inline-back || Classic.lights): HorizontalLayout {
+            x: Classic.lights ? 82px : 60px;
             y: 0;
             height: 32px;
-            text: App.app-name;
-            vertical-alignment: center;
-            font-family: Classic.font;
-            font-size: 12px;
-            color: Classic.pane-fg;
+            spacing: 6px;
+            alignment: start;
+            Text {
+                text: App.app-name;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 12px;
+                color: Classic.pane-fg;
+            }
+            // Подпись сборки, как у логотипа современного оформления.
+            if App.os-name != "": Text {
+                text: App.os-name;
+                vertical-alignment: center;
+                font-family: Classic.font;
+                font-size: 11px;
+                color: Classic.pane-fg;
+                opacity: 0.5;
+            }
         }
 
         // Гамбургер: три черты 20×1.

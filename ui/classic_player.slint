@@ -43,15 +43,27 @@ export component ClassicBigPlayer inherits Rectangle {
             clicked => { App.fullscreen = false; }
         }
     }
-    ClassicLabel {
+    HorizontalLayout {
         x: 60px;
         y: 0;
         height: 32px;
-        text: App.app-name;
-        vertical-alignment: center;
-        font-family: Classic.font;
-        font-size: 12px;
-        color: #ffffff;
+        spacing: 6px;
+        alignment: start;
+        ClassicLabel {
+            text: App.app-name;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 12px;
+            color: #ffffff;
+        }
+        // Подпись сборки, как у логотипа современного оформления.
+        if App.os-name != "": ClassicLabel {
+            text: App.os-name;
+            vertical-alignment: center;
+            font-family: Classic.font;
+            font-size: 11px;
+            color: #ffffff80;
+        }
     }
 
     if App.is-wave: ClassicLabel {
