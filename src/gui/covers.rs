@@ -116,6 +116,15 @@ impl Images {
         drop(waiters);
     }
 
+    /// Выкинуть запись из кэша: большие картинки, которые хранит сам вызывающий, не должны
+    /// вытеснять обложки.
+    pub fn uncache(&self, url: &str, px: u32) {
+        let mut inner = self.inner.borrow_mut();
+        if let Some(e) = inner.cache.remove(&format!("{url}#{px}")) {
+            inner.bytes -= e.bytes;
+        }
+    }
+
     /// Убрать из очереди отменяемые запросы, которые ещё не начали качать (ушли со страницы).
     pub fn cancel_pending(&self) {
         for key in self.loader.cancel_pending() {

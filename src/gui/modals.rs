@@ -242,6 +242,8 @@ impl Ctx {
                 app.set_classic(classic);
                 yamusic_core::api::CLASSIC.store(classic, Ordering::Relaxed);
                 super::shell::rescale(&ui, true);
+                // Фото исполнителя видно только в современном оформлении.
+                if classic { self.release_cutout() } else { self.load_cutout() }
                 let mut st = self.st.borrow_mut();
                 st.cfg.skin = if classic { "classic" } else { "modern" }.to_string();
                 st.cfg.save();

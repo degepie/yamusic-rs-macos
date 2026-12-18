@@ -156,6 +156,7 @@ impl Ctx {
                 self.refresh_grid();
             }
             Page::Wave if app.get_classic() => self.enter_radio(key),
+            Page::Wave => self.load_cutout(),
             _ => {}
         }
     }
@@ -273,6 +274,7 @@ impl Ctx {
     pub(super) fn release_page(&self, page: Page) {
         if page == Page::Wave {
             self.release_radio();
+            self.release_cutout();
         }
         let ui = self.ui();
         let app = ui.global::<App>();

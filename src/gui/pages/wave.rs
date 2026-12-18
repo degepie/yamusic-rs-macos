@@ -149,6 +149,46 @@ impl Ctx {
         });
     }
 
+    /// Загрузить фото исполнителя, если оно сейчас видно: только на странице волны в современном
+    /// оформлении. Иначе ~8 МБ пикселей на каждую смену трека лежали бы зря.
+    pub(in crate::gui) fn load_cutout(&self) {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        if app.get_classic() || app.get_page() != Page::Wave {
+            return;
+        }
+        let (url, gen) = {
+            let st = self.st.borrow();
+            let Some(url) = st.wave.cutout_url.clone() else { return };
+            if st.wave.cutout_raw.is_some() {
+                return;
+            }
+            (url, st.wave.cutout_gen)
+        };
+        let key = url.clone();
+        self.images.get(&key, 1000, move |img| {
+            with_ctx(|c| {
+                if c.st.borrow().wave.cutout_gen == gen {
+                    // Хранит фото само состояние волны: в общем кэше оно вытеснило бы обложки.
+                    c.images.uncache(&url, 1000);
+                    c.st.borrow_mut().wave.cutout_raw = img.to_rgba8();
+                    c.fade_cutout_soon();
+                }
+            })
+        });
+    }
+
+    /// Ушли со страницы волны: отдать фото. Адрес и `has_cutout` остаются, при возврате фото
+    /// подгрузится заново; рост `cutout_gen` отменяет загрузку и растворение, что ещё в пути.
+    pub(in crate::gui) fn release_cutout(&self) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.wave.cutout_raw = None;
+            st.wave.cutout_gen += 1;
+        }
+        self.ui().global::<App>().set_cutout(Image::default());
+    }
+
     /// Панель настроек «Моей волны»: варианты приходят с сервера, выбранные — из последней волны
     /// в любом клиенте.
     fn open_wave_settings(self: &Rc<Self>) {
