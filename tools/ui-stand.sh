@@ -112,8 +112,8 @@ try:
     cfg = json.load(open(path))
 except (OSError, ValueError):
     cfg = {}
-# Стенд не обновляется сам и не светится в Discord.
-cfg.update({"check_updates": False, "discord_enabled": False})
+# Стенд не обновляется сам и не светится в Discord; живое пятно волны включено, как у владельца.
+cfg.update({"check_updates": False, "discord_enabled": False, "wave_motion": True})
 # kwin — отрисовка как у пользователя: на видеокарте.
 if os.environ.get("STAND_GPU"):
     cfg["gpu_render"] = True
