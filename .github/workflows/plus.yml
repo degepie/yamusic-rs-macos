@@ -88,11 +88,13 @@ jobs:
           name: macos-arm64
           # Без archive: false — иначе download-artifact распакует наш zip в папку .app.
           path: target/macos/yamusic-rs-macos-arm64.zip
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
           name: macos-arm64-dmg
           path: target/macos/yamusic-rs-macos-arm64.dmg
           archive: false
+          retention-days: 3
 
   linux:
     if: github.event_name != 'schedule'
@@ -122,6 +124,7 @@ jobs:
           name: appimage-x86_64
           path: target/appimage/yamusic-rs-x86_64.AppImage
           archive: false
+          retention-days: 3
 
   nightly:
     needs: [macos, linux]
@@ -196,5 +199,6 @@ jobs:
           fi
           git add -A
           git diff --cached --quiet && { echo "значки не изменились"; exit 0; }
-          git commit -qm "Значки: $COMPAT_MSG"
-          git push -q origin badges
+          # Один коммит без родителя: история значков не нужна, ветка не растёт с каждой сборкой.
+          c=$(git commit-tree "$(git write-tree)" -m "Значки: $COMPAT_MSG")
+          git push -qf origin "$c:refs/heads/badges"
