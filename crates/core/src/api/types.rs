@@ -585,7 +585,50 @@ pub(super) fn playlist_remove_index(list: &Value, track: &Track) -> Res<usize> {
     Ok(slot.index)
 }
 
+/// Ключи верхнего уровня ответа трека, известные парсеру; для отчёта о новых полях.
+const TRACK_KEYS: &[&str] = &[
+    "albums",
+    "artists",
+    "available",
+    "availableForOptions",
+    "availableForPremiumUsers",
+    "availableFullWithoutPermission",
+    "backgroundVideoId",
+    "backgroundVideoUri",
+    "clipIds",
+    "contentWarning",
+    "coverUri",
+    "cutoutCover",
+    "derivedColors",
+    "disclaimers",
+    "durationMs",
+    "explicit",
+    "fade",
+    "fileSize",
+    "id",
+    "lyricsAvailable",
+    "lyricsInfo",
+    "major",
+    "ogImage",
+    "playerId",
+    "previewDurationMs",
+    "pubDate",
+    "r128",
+    "realId",
+    "rememberPosition",
+    "specialAudioResources",
+    "storageDir",
+    "streamProgress",
+    "title",
+    "trackParameters",
+    "trackSharingFlag",
+    "trackSource",
+    "type",
+    "version",
+];
+
 pub fn parse_track(v: &Value) -> Option<Track> {
+    super::drift::report("track", v, TRACK_KEYS);
     if v.get("available").and_then(|x| x.as_bool()) == Some(false) {
         return None;
     }
@@ -1095,6 +1138,7 @@ pub(super) fn parse_lrc(text: &str) -> Vec<SyncLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::drift;
     use serde_json::json;
 
     #[test]
@@ -1136,6 +1180,57 @@ mod tests {
         assert_eq!(l[2].to, Some(80.0));
         assert_eq!(l[0].to, Some(5.99));
         assert_eq!(l[1].text, "");
+    }
+
+    #[test]
+    fn track_keys_cover_parse_track() {
+        let full = json!({
+            "albums": [{"id": 1, "title": "A"}],
+            "artists": [{"id": 2, "name": "B"}],
+            "available": true,
+            "availableForOptions": {},
+            "availableForPremiumUsers": false,
+            "availableFullWithoutPermission": false,
+            "backgroundVideoId": 0,
+            "backgroundVideoUri": "",
+            "clipIds": [],
+            "contentWarning": "NA",
+            "coverUri": "%%",
+            "cutoutCover": {"uri": "%%"},
+            "derivedColors": {"average": "#000000"},
+            "disclaimers": [],
+            "durationMs": 1000,
+            "explicit": false,
+            "fade": {"durationInSeconds": 0},
+            "fileSize": 0,
+            "id": 3,
+            "lyricsAvailable": true,
+            "lyricsInfo": {"hasAvailableSyncLyrics": false},
+            "major": {"id": 0, "type": 0},
+            "ogImage": false,
+            "playerId": "",
+            "previewDurationMs": 0,
+            "pubDate": "2024-01-01T00:00:00+03:00",
+            "r128": {"track": 0},
+            "realId": 3,
+            "rememberPosition": false,
+            "specialAudioResources": [],
+            "storageDir": "",
+            "streamProgress": {"endPositionSec": 0, "everFinished": false},
+            "title": "A",
+            "trackParameters": {},
+            "trackSharingFlag": 0,
+            "trackSource": "",
+            "type": "music",
+            "version": ""
+        });
+        for k in TRACK_KEYS {
+            assert!(full.get(*k).is_some(), "в тесте нет ключа {k}");
+        }
+        assert!(drift::unknown_keys(&full, TRACK_KEYS).is_empty());
+        let mut with_new = full;
+        with_new["newField"] = json!(1);
+        assert_eq!(drift::unknown_keys(&with_new, TRACK_KEYS), ["newField"]);
     }
 
     #[test]
