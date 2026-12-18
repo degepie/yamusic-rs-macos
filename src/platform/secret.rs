@@ -264,7 +264,7 @@ mod keychain {
         }
         let Ok(raw) = serde_json::to_vec(map) else { return false };
         let value = (key(unsafe { kSecValueData }), CFData::from_buffer(&raw).as_CFType());
-        let update = CFDictionary::from_CFType_pairs(&[value.clone()]);
+        let update = CFDictionary::from_CFType_pairs(std::slice::from_ref(&value));
         let mut s = unsafe { SecItemUpdate(q.as_concrete_TypeRef(), update.as_concrete_TypeRef()) };
         if s == errSecItemNotFound {
             let mut add = query(protected);
