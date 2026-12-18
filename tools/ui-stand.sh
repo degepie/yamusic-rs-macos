@@ -15,6 +15,7 @@
 # STAND_TOKEN_FILE — файл с токеном. Токен кладётся в config.json стенда при каждом запуске
 # (без связки ключей приложение держит его там же открытым; stop его оттуда стирает).
 # Без них стенд не вошёл в аккаунт. С токеном владельца прослушивания и лайки — его.
+# YAMUSIC_API_DRIFT=1 — передать приложению: отчёт о новых полях API в log.txt (tools/ui-stand.sh log).
 # STAND_NO_BUILD=1 — не собирать, взять target/ui-test/fast/yamusic-rs как есть.
 # Сборка идёт через yb (хелпер удалённой сборки на другой машине), если он есть в PATH; STAND_LOCAL_BUILD=1 — собирать здесь.
 set -euo pipefail
@@ -141,6 +142,8 @@ EOF
     else
         extra=(SLINT_BACKEND=headless-software)
     fi
+    # Отчёт о новых полях API (crates/core/src/api/drift.rs) — пишет в log.txt стенда.
+    [ -n "${YAMUSIC_API_DRIFT:-}" ] && extra+=(YAMUSIC_API_DRIFT="$YAMUSIC_API_DRIFT")
     env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-C.UTF-8}" \
         XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_HOME="$D/config" XDG_CACHE_HOME="$D/cache" \
         XDG_DATA_HOME="$D/data" XDG_STATE_HOME="$D/state" \
@@ -167,5 +170,5 @@ case "${1:-}" in
         if sid="$(ours)"; then pgrep -a -s "$sid"; else echo "стенд не запущен"; fi
         ;;
     log) tail -n "${2:-40}" "$D/app.log" "$D/config/yamusic-rs/log.txt" 2> /dev/null ;;
-    *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
