@@ -98,9 +98,10 @@ pub fn native_titlebar(w: &slint::Window) {
 }
 
 /// Плавное изменение размера окна. Слой Metal (его вставляет wgpu поверх слоя окна) по
-/// умолчанию растягивает старый кадр под новую рамку, а новый кадр показывает отдельно от неё:
-/// содержимое тянется и дёргается. Кадр закрепляем у левого верхнего угла и выводим в одной
-/// транзакции Core Animation с рамкой окна. Вызывать, когда слой уже есть (первый кадр).
+/// умолчанию растягивает старый кадр под новую рамку, пока не придёт новый: содержимое
+/// тянется и дёргается. Кадр закрепляем у левого верхнего угла. Вывод кадра в одной
+/// транзакции с рамкой (presentsWithTransaction) не годится: при двух буферах кадр ждал
+/// свободный буфер секунду, и окно меняло размер рывком. Вызывать с первым кадром.
 pub fn smooth_resize(w: &slint::Window) {
     use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject};
@@ -127,7 +128,6 @@ pub fn smooth_resize(w: &slint::Window) {
             for l in layers {
                 let is_metal: bool = msg_send![l, isKindOfClass: metal];
                 if is_metal {
-                    let _: () = msg_send![l, setPresentsWithTransaction: true];
                     let _: () = msg_send![l, setContentsGravity: &*gravity];
                     found += 1;
                 }
