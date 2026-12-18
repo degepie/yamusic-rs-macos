@@ -16,6 +16,7 @@
 # (без связки ключей приложение держит его там же открытым; stop его оттуда стирает).
 # Без них стенд не вошёл в аккаунт. С токеном владельца прослушивания и лайки — его.
 # STAND_NO_BUILD=1 — не собирать, взять target/ui-test/fast/yamusic-rs как есть.
+# Сборка идёт через yb (удалённая сборка на r3600), если он есть в PATH; STAND_LOCAL_BUILD=1 — собирать здесь.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -69,7 +70,12 @@ start() {
     fi
     if [ -z "${STAND_NO_BUILD:-}" ]; then
         # Своя папка сборки: обычные сборки (fast без фичи, ~/.local/bin) и стенд не подменяют друг друга.
-        cargo build --manifest-path "$ROOT/Cargo.toml" --profile fast --features ui-test --target-dir "$ROOT/target/ui-test"
+        build=(cargo build --manifest-path "$ROOT/Cargo.toml" --profile fast --features ui-test --target-dir "$ROOT/target/ui-test")
+        if [ -z "${STAND_LOCAL_BUILD:-}" ] && command -v yb > /dev/null; then
+            yb -C "$ROOT" "${build[@]}"
+        else
+            "${build[@]}"
+        fi
     fi
     mkdir -p "$D/run" "$D/config/yamusic-rs" "$D/cache" "$D/data" "$D/state"
     chmod 700 "$D/run"
