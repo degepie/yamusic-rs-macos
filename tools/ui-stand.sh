@@ -10,10 +10,12 @@
 #       headless  — совсем без экрана, программная отрисовка Slint: быстро, годится для CI
 #   tools/ui-stand.sh stop | status | log
 #
-# Переменные: STAND_DIR (по умолчанию target/ui-stand), UI_PORT (7701), STAND_SIZE (1600x1000),
-# STAND_TOKEN_FILE — файл с токеном OAuth: кладётся в config.json стенда при каждом запуске
-# (приложение тут же убирает открытый токен с диска), без него стенд не вошёл в аккаунт.
-# STAND_NO_BUILD=1 — не собирать, взять target/fast/yamusic-rs как есть.
+# Переменные: STAND_WAIT (30 с на появление окна), STAND_DIR (по умолчанию target/ui-stand), UI_PORT (7701), STAND_SIZE (1600x1000),
+# Вход: STAND_TOKEN=owner — токен рабочего экземпляра из связки ключей (Secret Service),
+# STAND_TOKEN_FILE — файл с токеном. Токен кладётся в config.json стенда при каждом запуске
+# (без связки ключей приложение держит его там же открытым; stop его оттуда стирает).
+# Без них стенд не вошёл в аккаунт. С токеном владельца прослушивания и лайки — его.
+# STAND_NO_BUILD=1 — не собирать, взять target/ui-test/fast/yamusic-rs как есть.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +28,19 @@ ours() {
     local sid
     sid="$(cat "$D/sid" 2>/dev/null)" || return 1
     [ -r "/proc/$sid/environ" ] && tr '\0' '\n' < "/proc/$sid/environ" | grep -qx "XDG_RUNTIME_DIR=$D/run" && echo "$sid"
+}
+
+# Без связки ключей приложение хранит токен в config.json открытым: между запусками он там не лежит.
+forget_token() {
+    local cfg="$D/config/yamusic-rs/config.json"
+    [ -f "$cfg" ] || return 0
+    python3 - "$cfg" << 'EOF'
+import json, sys
+p = sys.argv[1]
+c = json.load(open(p))
+if c.pop("token", None) is not None:
+    json.dump(c, open(p, "w"), ensure_ascii=False, indent=2)
+EOF
 }
 
 stop() {
@@ -41,6 +56,7 @@ stop() {
     done
     pkill -KILL -s "$sid" 2> /dev/null || true
     rm -f "$D/sid" "$D/run/yamusic-rs.sock"
+    forget_token
     echo "стенд остановлен"
 }
 
@@ -52,23 +68,51 @@ start() {
         exit 1
     fi
     if [ -z "${STAND_NO_BUILD:-}" ]; then
-        cargo build --manifest-path "$ROOT/Cargo.toml" --profile fast --features ui-test
+        # Своя папка сборки: обычные сборки (fast без фичи, ~/.local/bin) и стенд не подменяют друг друга.
+        cargo build --manifest-path "$ROOT/Cargo.toml" --profile fast --features ui-test --target-dir "$ROOT/target/ui-test"
     fi
-    mkdir -p "$D/run" "$D/config/yamusic-rs" "$D/cache"
+    mkdir -p "$D/run" "$D/config/yamusic-rs" "$D/cache" "$D/data" "$D/state"
     chmod 700 "$D/run"
+    # Шина стенда без автозапуска служб: иначе по запросу приложения поднимаются связка ключей
+    # (gnome-keyring с окном пароля, а в нём ждёт и приложение), порталы и прочее.
+    cat > "$D/bus.conf" << 'EOF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
     # Своя копия: следующая сборка не подменит бинарник под работающим стендом.
-    install -m755 "$ROOT/target/fast/yamusic-rs" "$D/yamusic-rs"
-    python3 - "$D/config/yamusic-rs/config.json" "${STAND_TOKEN_FILE:-}" << 'EOF'
+    install -m755 "$ROOT/target/ui-test/fast/yamusic-rs" "$D/yamusic-rs"
+    local token=""
+    if [ "${STAND_TOKEN:-}" = owner ]; then
+        local name
+        name="$(python3 -c 'import json,os,sys; t=json.load(open(os.path.expanduser("~/.config/yamusic-rs/config.json"))).get("token_sealed",""); sys.exit(0 if t.startswith("keyring:") and print(t[8:]) is None else 1)')" \
+            || { echo "в ~/.config/yamusic-rs/config.json нет токена в связке ключей" >&2; exit 1; }
+        token="$(secret-tool lookup application yamusic-rs secret "$name")" \
+            || { echo "связка ключей не отдала токен (заперта?)" >&2; exit 1; }
+    elif [ -n "${STAND_TOKEN_FILE:-}" ]; then
+        token="$(cat "$STAND_TOKEN_FILE")"
+    fi
+    STAND_SEED_TOKEN="$token" python3 - "$D/config/yamusic-rs/config.json" << 'EOF'
 import json, os, sys
-path, token_file = sys.argv[1], sys.argv[2]
+path = sys.argv[1]
+token = os.environ.get("STAND_SEED_TOKEN", "").strip()
 try:
     cfg = json.load(open(path))
 except (OSError, ValueError):
     cfg = {}
 # Стенд не обновляется сам и не светится в Discord.
 cfg.update({"check_updates": False, "discord_enabled": False})
-if token_file:
-    cfg["token"] = open(token_file).read().strip()
+if token:
+    cfg["token"] = token
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -85,17 +129,18 @@ EOF
     fi
     env -i HOME="$HOME" PATH="$PATH" LANG="${LANG:-C.UTF-8}" \
         XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_HOME="$D/config" XDG_CACHE_HOME="$D/cache" \
+        XDG_DATA_HOME="$D/data" XDG_STATE_HOME="$D/state" \
         SLINT_MCP_PORT="$PORT" "${extra[@]}" \
-        setsid bash -c 'echo $$ > "$0/sid"; exec dbus-run-session -- "$@"' "$D" "${run[@]}" \
+        setsid bash -c 'echo $$ > "$0/sid"; exec dbus-run-session --config-file="$0/bus.conf" -- "$@"' "$D" "${run[@]}" \
         < /dev/null > "$D/app.log" 2>&1 &
-    for _ in $(seq 300); do
+    for _ in $(seq $((${STAND_WAIT:-30} * 10))); do
         if "$ROOT/tools/ui.py" --port "$PORT" call list_windows 2> /dev/null | grep -q '"index"'; then
             echo "стенд готов ($mode): tools/ui.py --port $PORT shot файл.png; журнал — $D/app.log"
             return 0
         fi
         sleep 0.1
     done
-    echo "окно не появилось за 30 с, журнал:" >&2
+    echo "окно не появилось за ${STAND_WAIT:-30} с, журнал:" >&2
     tail -20 "$D/app.log" >&2
     stop
     exit 1
