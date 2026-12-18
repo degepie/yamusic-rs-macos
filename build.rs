@@ -4,6 +4,7 @@ const APP_NAME: &str = "Яндекс Музыка RS";
 
 fn main() {
     println!("cargo:rustc-env=APP_NAME={APP_NAME}");
+    build_version();
     slint_build::compile_with_config(
         "ui/app.slint",
         slint_build::CompilerConfiguration::new()
@@ -15,6 +16,36 @@ fn main() {
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         resources::embed();
+    }
+}
+
+/// Версия для людей: версия пакета, «plus» форка и коммит сборки — `1.2.1 · plus 664a533`.
+/// В коде — `env!("BUILD_VERSION")`. Без git остаётся `1.2.1 · plus`.
+fn build_version() {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let pkg = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let version = match git(&["rev-parse", "--short=7", "HEAD"]) {
+        Some(hash) => format!("{pkg} · plus {hash}"),
+        None => format!("{pkg} · plus"),
+    };
+    println!("cargo:rustc-env=BUILD_VERSION={version}");
+    // Новый коммит — новая версия: пересобрать, когда сдвинулся HEAD или ветка.
+    for path in ["HEAD", "packed-refs"] {
+        if let Some(p) = git(&["rev-parse", "--git-path", path]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    if let Some(head) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(p) = git(&["rev-parse", "--git-path", &head]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
     }
 }
 

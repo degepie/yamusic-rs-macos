@@ -212,7 +212,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let tracks = Rc::new(VecModel::<TrackItem>::default());
     let app = ui.global::<App>();
     app.set_tracks(ModelRc::from(tracks.clone()));
-    app.set_version(env!("CARGO_PKG_VERSION").into());
+    // Номер пакета от основного проекта плюс коммит форка: по нему видно, какая это сборка.
+    app.set_version(env!("BUILD_VERSION").into());
     app.set_donate_shown(cfg.donate_hidden != env!("CARGO_PKG_VERSION"));
     app.set_app_name(env!("APP_NAME").into());
     app.set_repository(env!("CARGO_PKG_REPOSITORY").into());
