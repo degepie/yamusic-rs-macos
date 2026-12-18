@@ -6,7 +6,7 @@
 //! дальше перед каждым кадром окна в неё рисуется свежее пятно. Приём подсмотрен у
 //! rnqg/yandex-music-rust (`src/gui/wave_visual.rs`); шейдер свой — перенос `Renderer::render`.
 //!
-//! Основной шейдер — `vibe.glsl` в диалекте WebGL, встроен в программу; `mod glsl` приводит
+//! Основной шейдер — `vibe.frag` (GLSL 330), встроен в программу; `mod glsl` приводит
 //! его к GLSL 450 для naga. Если он не собрался, рисует запасной перенос `vibe.wgsl`.
 //!
 //! Работает, когда окно рисует wgpu (Metal на macOS, Vulkan на Linux). Если устройства нет
@@ -119,20 +119,22 @@ pub(super) fn attach(ui: &AppWindow) {
 fn draw(g: &mut Gpu, ui: &AppWindow, device: &wgpu::Device, queue: &wgpu::Queue) {
     if !g.glsl_tried {
         g.glsl_tried = true;
-        match glsl::fragment(glsl::SOURCE).ok_or_else(|| "нет gl_FragColor".to_string()).and_then(|f| Painter::new(device, Kind::Glsl(f))) {
+        match glsl::fragment(glsl::SOURCE).ok_or_else(|| "нет void main()".to_string()).and_then(|f| Painter::new(device, Kind::Glsl(f))) {
             Ok(p) => {
+                yamusic_core::config::log("пятно на видеокарте: шейдер vibe.frag");
                 g.painter = Some(p);
                 g.shown = false;
                 if let Some(v) = &g.vibe {
                     v.set_gpu(true);
                 }
             }
-            Err(e) => yamusic_core::config::log(format!("пятно на видеокарте: vibe.glsl не собрался, рисует запасной: {e}")),
+            Err(e) => yamusic_core::config::log(format!("пятно на видеокарте: vibe.frag не собрался, рисует запасной: {e}")),
         }
     }
     if g.painter.is_none() && !g.failed {
         match Painter::new(device, Kind::Ours) {
             Ok(p) => {
+                yamusic_core::config::log("пятно на видеокарте: запасной шейдер vibe.wgsl");
                 g.painter = Some(p);
                 if let Some(v) = &g.vibe {
                     v.set_gpu(true);
@@ -215,7 +217,7 @@ pub(super) fn hidden() {
 enum Kind {
     /// `vibe.wgsl`.
     Ours,
-    /// `vibe.glsl`, приведённый к GLSL 450 (`glsl::fragment`).
+    /// `vibe.frag`, приведённый к GLSL 450 (`glsl::fragment`).
     Glsl(String),
 }
 
@@ -341,39 +343,50 @@ const OUR_ROWS: usize = 10;
 /// Строк по 16 байт в блоке `Wave` основного шейдера (`glsl::fragment`).
 const GLSL_ROWS: usize = 15;
 
-/// Основной шейдер «Моей волны» (`vibe.glsl`, диалект WebGL): приведение к GLSL 450 для naga
+/// Основной шейдер «Моей волны» (`vibe.frag`, GLSL 330): приведение к GLSL 450 для naga
 /// и юниформы под его блок `Wave`.
 mod glsl {
     /// Текст шейдера, как он лежит в репозитории.
-    pub const SOURCE: &str = include_str!("vibe.glsl");
+    pub const SOURCE: &str = include_str!("vibe.frag");
 
-    /// WebGL → GLSL 450 для naga: юниформы одним блоком (`super::GLSL_ROWS` строк), вывод цвета
-    /// (`gl_FragColor = …;`) — без умноженной альфы и с прозрачностью проявления (`vOpacity`),
-    /// ось y как у WebGL и сдвиг под видимую часть холста (`vView`).
+    /// GLSL 330 → GLSL 450 для naga. Отдельные юниформы шейдера становятся полями блока `Wave`
+    /// (`super::GLSL_ROWS` строк): холст целиком, видимую часть уже вырезала текстура, поэтому
+    /// `uCrop` — весь холст, а `gl_FragCoord` — координаты на холсте с осью y вверх, как у
+    /// OpenGL (сдвиг `vView`). Вывод шейдера — с умноженной альфой, текстура у нас — без неё.
     pub fn fragment(glsl: &str) -> Option<String> {
         let mut shader = String::from(
             "#version 450\nlayout(location=0) out vec4 waveColor;\n\
              layout(std140, set=0, binding=0) uniform Wave {\n\
              vec2 vScreenSize; float vTime; float vScale; vec4 vColorBackground;\n\
              vec3 vColor[6]; vec3 vRotation[3]; vec4 vAudio; vec4 vReact;\n\
-             vec2 vInteractionPoint; float vInteraction; float vOpacity; vec4 vView; };\n",
+             vec2 vInteractionPoint; float vInteraction; float vOpacity; vec4 vView; };\n\
+             #define uRes vScreenSize\n#define uTime vTime\n#define uOpacity vOpacity\n\
+             #define uCircles 3\n#define uCrop vec4(0.0, 0.0, vScreenSize)\n\
+             #define uColor vColor\n#define uAudio vAudio\n#define uReact vReact\n\
+             vec4 vibeCoord;\nvec4 fragColor;\n",
         );
-        let mut output = false;
-        for line in glsl.lines().filter(|l| !(l.trim_start().starts_with("uniform ") || l.trim_start().starts_with("precision "))) {
-            let t = line.trim_start();
-            if let Some(expr) = t.strip_prefix("gl_FragColor").and_then(|r| r.trim_start().strip_prefix('=')).and_then(|r| r.trim_end().strip_suffix(';')) {
-                // WebGL-холст без premultipliedAlpha; текстура у нас тоже без умноженной альфы.
-                shader.push_str(&format!(
-                    "{{ vec4 c = {expr}; waveColor = vec4(c.a > 0.0 ? min(c.rgb / c.a, vec3(1.0)) : vec3(0.0), c.a * vOpacity); }}"
-                ));
-                output = true;
-            } else {
-                shader.push_str(line);
+        let mut main = false;
+        for line in glsl.lines() {
+            let t = line.trim();
+            if t.starts_with("#version") || t.starts_with("uniform ") || t.starts_with("precision ") || t == "out vec4 fragColor;" {
+                continue;
             }
+            if t == "void main() {" {
+                main = true;
+                shader.push_str("void vibe() {\n");
+                continue;
+            }
+            shader.push_str(&line.replace("gl_FragCoord", "vibeCoord"));
             shader.push('\n');
         }
-        let shader = shader.replace("gl_FragCoord.xy", "vec2(gl_FragCoord.x + vView.y, vScreenSize.y - gl_FragCoord.y - vView.z)");
-        (output && !shader.contains("gl_FragColor")).then_some(shader)
+        shader.push_str(
+            "void main() {\n\
+             vibeCoord = vec4(gl_FragCoord.x + vView.y, vScreenSize.y - gl_FragCoord.y - vView.z, gl_FragCoord.zw);\n\
+             vibe();\n\
+             waveColor = fragColor.a > 0.0 ? vec4(min(fragColor.rgb / fragColor.a, vec3(1.0)), fragColor.a) : vec4(0.0);\n\
+             }\n",
+        );
+        main.then_some(shader)
     }
 
     /// Строки блока `Wave` из кадра потока: размер и масштаб сцены, прозрачный фон, цвета,
@@ -400,7 +413,7 @@ mod glsl {
         #[test]
         fn shader_builds() {
             use wgpu::naga;
-            let src = super::fragment(super::SOURCE).expect("нет gl_FragColor = …;");
+            let src = super::fragment(super::SOURCE).expect("нет void main()");
             let module = naga::front::glsl::Frontend::default()
                 .parse(&naga::front::glsl::Options::from(naga::ShaderStage::Fragment), &src)
                 .unwrap_or_else(|e| panic!("naga: {}", e.emit_to_string(&src)));
