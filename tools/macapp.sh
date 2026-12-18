@@ -5,7 +5,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 PROFILE=${PROFILE:-fast}
-cargo build --profile "$PROFILE"
+# FEATURES=ui-test — сборка для стенда: снимки и клики через tools/ui.py (SLINT_MCP_PORT).
+cargo build --profile "$PROFILE" ${FEATURES:+--features "$FEATURES"}
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 NAME="Яндекс Музыка RS"
 OUT=target/macos
