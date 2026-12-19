@@ -1,9 +1,11 @@
-//! Тексты с Musixmatch: четвёртый источник после LRCLIB, Genius и NetEase. Работает только с личным
+//! Тексты и переводы с Musixmatch: четвёртый источник текстов после LRCLIB, Genius и NetEase и первый
+//! источник переводов. Работает только с личным
 //! токеном пользователя (usertoken мобильного клиента `mxm-pro-android-v1.0` из куки сайта после входа),
 //! который он сам ввёл в настройках;
 //! без токена запросов нет вообще. Анонимный `token.get` не вызывается: он отдаёт правдоподобный
 //! мусор вместо текстов. Доступ неофициальный и может нарушать условия сервиса — риск на пользователе.
-//! Капчу не решаем, токены и адреса не меняем: капча или лимит — «текста нет» и пауза в памяти.
+//! Капчу не решаем, токены и адреса не меняем: капча или лимит — «текста нет» и пауза в памяти
+//! (общая для текстов и переводов).
 
 use super::genius::normalize;
 use super::lyrics_ext::{Meta, DURATION_TOLERANCE_S};
@@ -12,6 +14,7 @@ use crate::config::log;
 use crate::net::http;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -19,7 +22,7 @@ use std::time::{Duration, Instant};
 // (чужой трек с бессмыслицей). Личный токен мобильного клиента на `apic` отвечает настоящими текстами.
 // При частых запросах и он временами отвечает заглушкой («Paradise — Coldplay») — её отсекает сверка
 // названия, исполнителя и длительности, трек остаётся без текста до перезапуска.
-const ENDPOINT: &str = "https://apic.musixmatch.com/ws/1.1/macro.subtitles.get";
+const BASE: &str = "https://apic.musixmatch.com/ws/1.1/";
 const APP_ID: &str = "mxm-pro-android-v1.0";
 /// Источник последний в цепочке: одна попытка с коротким таймаутом.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -31,6 +34,12 @@ const CAPTCHA_PAUSE: Duration = Duration::from_secs(30 * 60);
 static TOKEN: RwLock<String> = RwLock::new(String::new());
 /// Растёт при каждой смене токена: входит в ключ кэша текста, чтобы старые «текста нет» не мешали.
 static GENERATION: AtomicU32 = AtomicU32::new(0);
+/// Найденные треки Musixmatch по id трека Яндекса: `None` — сервис ответил, но трека нет или он не тот.
+/// Один запрос на трек: частые запросы вызывают заглушку. Сбрасывается со сменой токена.
+static TRACKS: Mutex<Option<HashMap<String, Option<MxTrack>>>> = Mutex::new(None);
+const TRACKS_MAX: usize = 300;
+/// Перевод «есть», если готово не меньше половины строк.
+const MIN_TRANSLATED_PERCENT: f64 = 50.0;
 static PAUSED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Токен отвергнут или признан анонимным: до смены токена запросов нет.
 static REJECTED: AtomicBool = AtomicBool::new(false);
@@ -77,6 +86,7 @@ pub fn set_token(t: &str) {
     }
     *TOKEN.write().unwrap_or_else(|e| e.into_inner()) = if ok { t.to_string() } else { String::new() };
     *PAUSED_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *TRACKS.lock().unwrap_or_else(|e| e.into_inner()) = None;
     REJECTED.store(false, Ordering::Relaxed);
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
@@ -145,16 +155,9 @@ pub(super) fn anonymous(v: &Value) -> bool {
     v.pointer("/message/body/user_token").and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.chars().all(|c| c == '0'))
 }
 
-fn fetch(m: &Meta, token: &str) -> Option<Value> {
-    let mut q = vec![
-        ("format", "json".to_string()),
-        ("namespace", "lyrics_richsynced".into()),
-        ("subtitle_format", "lrc".into()),
-        ("app_id", APP_ID.into()),
-        ("q_track", m.title.clone()),
-        ("q_artist", m.primary().to_string()),
-        ("usertoken", token.to_string()),
-    ];
+/// Параметры поиска трека: общие для `macro.subtitles.get` и `matcher.track.get`.
+fn track_query(m: &Meta) -> Vec<(&'static str, String)> {
+    let mut q = vec![("q_track", m.title.clone()), ("q_artist", m.primary().to_string())];
     if m.artists.len() > 1 {
         q.push(("q_artists", m.artists.join(", ")));
     }
@@ -163,11 +166,14 @@ fn fetch(m: &Meta, token: &str) -> Option<Value> {
     }
     if m.duration_s > 0 {
         q.push(("q_duration", m.duration_s.to_string()));
-        q.push(("f_subtitle_length", m.duration_s.to_string()));
     }
+    q
+}
+
+fn send(method: &str, q: &[(&str, String)]) -> Option<Value> {
     let sent = http()
-        .get(ENDPOINT)
-        .query(&q)
+        .get(format!("{BASE}{method}"))
+        .query(q)
         .header(reqwest::header::USER_AGENT, super::ext_user_agent())
         .timeout(TIMEOUT)
         .send();
@@ -183,6 +189,62 @@ fn fetch(m: &Meta, token: &str) -> Option<Value> {
         return None;
     }
     resp.json().map_err(|_| log("musixmatch: ответ не разобрался")).ok()
+}
+
+/// Ответ метода после проверки заголовка.
+enum Reply {
+    Ok(Value),
+    /// Сервис ответил «нет такой записи».
+    NotFound,
+    /// Запроса не было (нет токена, пауза, отказ) или он не удался: повторять сразу бессмысленно.
+    Failed,
+}
+
+/// Проверка ответа: анонимный режим, отказ токена, капча и лимит выключают источник так же для всех методов.
+fn checked(v: Value) -> Reply {
+    if anonymous(&v) {
+        REJECTED.store(true, Ordering::Relaxed);
+        log("musixmatch: ответ анонимного режима, источник выключен до смены токена");
+        return Reply::Failed;
+    }
+    match verdict(&v) {
+        Verdict::Ok => Reply::Ok(v),
+        Verdict::NotFound => Reply::NotFound,
+        Verdict::BadToken => {
+            if !REJECTED.swap(true, Ordering::Relaxed) {
+                log("musixmatch: токен не принят (401), источник выключен до смены токена");
+            }
+            Reply::Failed
+        }
+        Verdict::Captcha => {
+            pause(CAPTCHA_PAUSE);
+            log("musixmatch: сервис просит капчу, пауза 30 минут");
+            Reply::Failed
+        }
+        Verdict::Limit => {
+            pause(LIMIT_PAUSE);
+            log("musixmatch: лимит запросов, пауза 5 минут");
+            Reply::Failed
+        }
+        Verdict::Other(c) => {
+            log(format!("musixmatch: код {c}"));
+            Reply::Failed
+        }
+    }
+}
+
+/// Вызов метода API с токеном пользователя. Без токена, при паузе и после отказа запроса нет.
+fn call(method: &str, params: Vec<(&'static str, String)>) -> Reply {
+    let token = TOKEN.read().unwrap_or_else(|e| e.into_inner()).clone();
+    if token.is_empty() || REJECTED.load(Ordering::Relaxed) || paused() {
+        return Reply::Failed;
+    }
+    let mut q = vec![("format", "json".to_string()), ("app_id", APP_ID.into()), ("usertoken", token)];
+    q.extend(params);
+    match send(method, &q) {
+        Some(v) => checked(v),
+        None => Reply::Failed,
+    }
 }
 
 /// Подходит ли найденный сервисом трек: то же нормализованное название, один из исполнителей
@@ -274,41 +336,212 @@ pub(super) fn parse_response(v: &Value, m: &Meta) -> Option<Lyrics> {
 }
 
 pub fn lyrics(m: &Meta) -> Option<Lyrics> {
-    let token = TOKEN.read().unwrap_or_else(|e| e.into_inner()).clone();
-    if token.is_empty() || REJECTED.load(Ordering::Relaxed) || paused() {
-        return None;
+    let mut q = track_query(m);
+    if m.duration_s > 0 {
+        q.push(("f_subtitle_length", m.duration_s.to_string()));
     }
-    let v = fetch(m, &token)?;
-    if anonymous(&v) {
-        REJECTED.store(true, Ordering::Relaxed);
-        log("musixmatch: ответ анонимного режима, источник выключен до смены токена");
-        return None;
-    }
-    match verdict(&v) {
-        Verdict::Ok => {}
-        Verdict::NotFound => return None,
-        Verdict::BadToken => {
-            if !REJECTED.swap(true, Ordering::Relaxed) {
-                log("musixmatch: токен не принят (401), источник выключен до смены токена");
-            }
-            return None;
-        }
-        Verdict::Captcha => {
-            pause(CAPTCHA_PAUSE);
-            log("musixmatch: сервис просит капчу, пауза 30 минут");
-            return None;
-        }
-        Verdict::Limit => {
-            pause(LIMIT_PAUSE);
-            log("musixmatch: лимит запросов, пауза 5 минут");
-            return None;
-        }
-        Verdict::Other(c) => {
-            log(format!("musixmatch: код {c}"));
-            return None;
-        }
-    }
+    q.push(("namespace", "lyrics_richsynced".into()));
+    q.push(("subtitle_format", "lrc".into()));
+    let Reply::Ok(v) = call("macro.subtitles.get", q) else { return None };
+    remember_track(&v, m);
     parse_response(&v, m)
+}
+
+// ---------- Переводы ----------
+
+/// Трек Musixmatch: id и языки, на которые он переведён.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MxTrack {
+    pub id: String,
+    /// Двухбуквенные коды языков. `None` — ещё не знаем (список даёт отдельный `track.get`)
+    /// или не смогли узнать: тогда пробуется любой язык.
+    pub langs: Option<Vec<String>>,
+}
+
+/// Трёхбуквенный код (ISO 639-2/B и /T, 639-3) в двухбуквенный для языков из `lang_name` и ещё нескольких.
+/// Двухбуквенный проходит как есть, неизвестный (`cp5` и т. п.) — `None`.
+pub(super) fn lang2(code: &str) -> Option<String> {
+    let c = code.trim().to_ascii_lowercase();
+    if c.len() == 2 && c.chars().all(|x| x.is_ascii_lowercase()) {
+        return Some(c);
+    }
+    let two = match c.as_str() {
+        "rus" => "ru",
+        "eng" => "en",
+        "spa" => "es",
+        "fra" | "fre" => "fr",
+        "deu" | "ger" => "de",
+        "ita" => "it",
+        "por" => "pt",
+        "nld" | "dut" => "nl",
+        "swe" => "sv",
+        "nor" | "nob" => "no",
+        "dan" => "da",
+        "fin" => "fi",
+        "pol" => "pl",
+        "ces" | "cze" => "cs",
+        "slk" | "slo" => "sk",
+        "hun" => "hu",
+        "ron" | "rum" => "ro",
+        "bul" => "bg",
+        "srp" => "sr",
+        "hrv" => "hr",
+        "ell" | "gre" => "el",
+        "tur" => "tr",
+        "ukr" => "uk",
+        "bel" => "be",
+        "kaz" => "kk",
+        "uzb" => "uz",
+        "ara" => "ar",
+        "heb" => "he",
+        "fas" | "per" => "fa",
+        "hin" => "hi",
+        "ind" => "id",
+        "vie" => "vi",
+        "tha" => "th",
+        "jpn" => "ja",
+        "kor" => "ko",
+        "zho" | "chi" => "zh",
+        "hye" | "arm" => "hy",
+        "kat" | "geo" => "ka",
+        "sqi" | "alb" => "sq",
+        "eus" | "baq" => "eu",
+        "mkd" | "mac" => "mk",
+        "msa" | "may" => "ms",
+        "cym" | "wel" => "cy",
+        "isl" | "ice" => "is",
+        "mya" | "bur" => "my",
+        "bod" | "tib" => "bo",
+        _ => return None,
+    };
+    Some(two.to_string())
+}
+
+/// Языки из `track_lyrics_translation_status` (`[{from, to, perc}]`, коды трёхбуквенные, `perc` — доля 0..1;
+/// значения больше 1 считаются процентами). Готово меньше половины — не считается; неизвестные коды пропускаются.
+pub(super) fn parse_status(track: &Value) -> Option<Vec<String>> {
+    let list = track.get("track_lyrics_translation_status")?.as_array()?;
+    let mut out: Vec<String> = Vec::new();
+    for e in list {
+        let Some(to) = e.get("to").and_then(Value::as_str).and_then(lang2) else { continue };
+        let perc = e.get("perc").and_then(Value::as_f64).unwrap_or(1.0);
+        let percent = if perc <= 1.0 { perc * 100.0 } else { perc };
+        if percent >= MIN_TRANSLATED_PERCENT && !out.contains(&to) {
+            out.push(to);
+        }
+    }
+    Some(out)
+}
+
+/// Трек из ответа `matcher.track.get`: `track_id` и `has_translations`. Самого списка языков в нём нет:
+/// `has_translations == 0` — переводов нет совсем, иначе список запрашивается отдельно (`ensure_langs`).
+pub(super) fn parse_track_info(track: &Value) -> Option<MxTrack> {
+    let id = match track.get("track_id")? {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) if !s.is_empty() => s.clone(),
+        _ => return None,
+    };
+    let none = track.get("has_translations").and_then(Value::as_i64) == Some(0);
+    let langs = if none { Some(Vec::new()) } else { parse_status(track) };
+    Some(MxTrack { id, langs })
+}
+
+fn track_cache<R>(f: impl FnOnce(&mut HashMap<String, Option<MxTrack>>) -> R) -> R {
+    f(TRACKS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
+}
+
+fn store_track(m: &Meta, info: Option<MxTrack>) {
+    track_cache(|c| {
+        if c.len() >= TRACKS_MAX {
+            c.clear();
+        }
+        c.insert(m.id.clone(), info);
+    });
+}
+
+/// Трек из ответа `macro.subtitles.get`: по нему же потом запрашивается перевод, без лишнего запроса.
+fn remember_track(v: &Value, m: &Meta) {
+    let Some(track) = v.pointer("/message/body/macro_calls/matcher.track.get").filter(|c| verdict(c) == Verdict::Ok).and_then(|c| c.pointer("/message/body/track")) else {
+        return;
+    };
+    store_track(m, Some(track).filter(|t| track_matches(t, m)).and_then(parse_track_info));
+}
+
+/// Трек Musixmatch для `m`: из памяти или одним запросом `matcher.track.get` с той же сверкой названия,
+/// исполнителя и длительности. Ответ «нет такого трека» тоже запоминается; сбой — нет.
+fn track_info(m: &Meta) -> Option<MxTrack> {
+    if let Some(known) = track_cache(|c| c.get(&m.id).cloned()) {
+        return known;
+    }
+    let found = match call("matcher.track.get", track_query(m)) {
+        Reply::Ok(v) => v.pointer("/message/body/track").filter(|t| track_matches(t, m)).and_then(parse_track_info),
+        Reply::NotFound => None,
+        Reply::Failed => return None,
+    };
+    store_track(m, found.clone());
+    found
+}
+
+/// Список языков трека: если его ещё нет, один `track.get` со `part=track_lyrics_translation_status`;
+/// результат остаётся в памяти. Сбой или пауза — списка нет (`langs: None`), это не «языков нет».
+fn ensure_langs(m: &Meta, mut t: MxTrack) -> MxTrack {
+    if t.langs.is_none() {
+        let q = vec![("track_id", t.id.clone()), ("part", "track_lyrics_translation_status".into())];
+        if let Reply::Ok(v) = call("track.get", q) {
+            // Заглушка сервиса отвечает чужим треком: список языков берётся, только если id совпал.
+            let same = |tr: &&Value| tr.get("track_id").map(|id| id.to_string().trim_matches('"') == t.id).unwrap_or(false);
+            t.langs = v.pointer("/message/body/track").filter(same).and_then(parse_status);
+            if t.langs.is_some() {
+                store_track(m, Some(t.clone()));
+            }
+        }
+    }
+    t
+}
+
+/// Языки (двухбуквенные), на которые трек переведён на Musixmatch. Пусто: нет токена, трека, переводов
+/// или список получить не удалось.
+pub fn translation_langs(m: &Meta) -> Vec<String> {
+    track_info(m).map(|t| ensure_langs(m, t)).and_then(|t| t.langs).unwrap_or_default()
+}
+
+/// Пары «строка оригинала — перевод» из ответа `crowd.track.translations.get`. Оригинал берётся из
+/// `matched_line` и `subtitle_matched_line` (оба, если различаются: текст у нас может быть любым из двух).
+pub(super) fn parse_translations(v: &Value) -> Vec<(String, String)> {
+    let list = v.pointer("/message/body/translations_list").and_then(Value::as_array);
+    let mut out = Vec::new();
+    for e in list.into_iter().flatten() {
+        let Some(tr) = e.get("translation") else { continue };
+        let field = |k: &str| tr.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let text = field("description");
+        if text.is_empty() {
+            continue;
+        }
+        let (a, b) = (field("matched_line"), field("subtitle_matched_line"));
+        for orig in [a, b] {
+            if !orig.is_empty() && !out.iter().any(|(o, _): &(String, String)| o == orig) {
+                out.push((orig.to_string(), text.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Перевод текста трека на `lang`. `None` — нет токена, трека, перевода на этот язык или сбой.
+pub fn translation(m: &Meta, lang: &str) -> Option<Vec<(String, String)>> {
+    let track = ensure_langs(m, track_info(m)?);
+    if track.langs.as_ref().is_some_and(|l| !l.iter().any(|x| x.eq_ignore_ascii_case(lang))) {
+        return None;
+    }
+    let q = vec![
+        ("track_id", track.id),
+        ("selected_language", lang.to_lowercase()),
+        ("comment_format", "text".into()),
+        ("part", "user".into()),
+        ("translation_fields_set", "minimal".into()),
+    ];
+    let Reply::Ok(v) = call("crowd.track.translations.get", q) else { return None };
+    Some(parse_translations(&v)).filter(|p| !p.is_empty())
 }
 
 #[cfg(test)]
@@ -452,6 +685,87 @@ mod tests {
         set_token("");
         assert_eq!(generation(), 0);
         assert!(lyrics(&meta("Levels", &["Avicii"], 199)).is_none());
+    }
+
+    #[test]
+    fn translation_status_parsed() {
+        // Формат живого ответа `track.get?part=track_lyrics_translation_status`: коды трёхбуквенные, perc — доля.
+        let t = json!({"track_lyrics_translation_status": [
+            {"from": "ina", "to": "deu", "perc": 1},
+            {"from": "ina", "to": "spa", "perc": 1},
+            {"from": "ina", "to": "rus", "perc": 0.97},
+            {"from": "ina", "to": "kan", "perc": 0.25},
+            {"from": "ina", "to": "cp5", "perc": 1},
+            {"from": "ina", "to": "ger", "perc": 1},
+            {"from": "ina", "to": "fr", "perc": 80},
+            {"from": "ina", "to": "chi", "perc": 0.5},
+            {"from": "ina", "perc": 1}
+        ]});
+        // kan не из списка и неполный, cp5 неизвестен, ger — дубль deu, 80 — уже проценты.
+        assert_eq!(parse_status(&t), Some(["de", "es", "ru", "fr", "zh"].map(String::from).to_vec()));
+        assert_eq!(parse_status(&json!({"track_lyrics_translation_status": []})), Some(vec![]));
+        assert_eq!(parse_status(&json!({"track_id": 1})), None);
+    }
+
+    #[test]
+    fn language_codes() {
+        for (c, two) in [("deu", "de"), ("ger", "de"), ("fre", "fr"), ("fra", "fr"), ("chi", "zh"), ("zho", "zh"), ("cze", "cs"), ("dut", "nl"), ("gre", "el"), ("ell", "el"), ("per", "fa"), ("rum", "ro"), ("slo", "sk"), ("arm", "hy"), ("geo", "ka"), ("alb", "sq"), ("baq", "eu"), ("mac", "mk"), ("may", "ms"), ("wel", "cy"), ("ice", "is"), ("bur", "my"), ("tib", "bo"), ("rus", "ru"), ("IND", "id"), ("ru", "ru")] {
+            assert_eq!(lang2(c).as_deref(), Some(two), "{c}");
+        }
+        assert_eq!(lang2("cp5"), None);
+        assert_eq!(lang2(""), None);
+    }
+
+    #[test]
+    fn track_info_from_matcher() {
+        // В ответе matcher.track.get списка языков нет, только has_translations.
+        let with = parse_track_info(&json!({"track_id": 12345, "has_translations": 1, "track_name_translation_list": []})).unwrap();
+        assert_eq!(with, MxTrack { id: "12345".into(), langs: None });
+        // Переводов нет совсем — языков нет и спрашивать больше не о чем.
+        let none = parse_track_info(&json!({"track_id": "77", "has_translations": 0})).unwrap();
+        assert_eq!(none, MxTrack { id: "77".into(), langs: Some(vec![]) });
+        assert_eq!(parse_track_info(&json!({"has_translations": 1})), None);
+    }
+
+    fn translations_fixture() -> Value {
+        json!({"message": {"header": {"status_code": 200}, "body": {"translations_list": [
+            {"translation": {"matched_line": "First time I saw you", "description": "Впервые я увидел тебя"}},
+            {"translation": {"subtitle_matched_line": "Pain!", "description": "Боль!"}},
+            {"translation": {"matched_line": "Pain!", "subtitle_matched_line": "Pain! ", "description": "Боль!"}},
+            {"translation": {"matched_line": "No translation here", "description": "  "}},
+            {"translation": {"description": "без оригинала"}},
+            {"nope": 1}
+        ]}}})
+    }
+
+    #[test]
+    fn translations_parsed() {
+        let pairs = parse_translations(&translations_fixture());
+        assert_eq!(
+            pairs,
+            [("First time I saw you".to_string(), "Впервые я увидел тебя".to_string()), ("Pain!".into(), "Боль!".into())]
+        );
+        assert!(parse_translations(&json!({"message": {"body": []}})).is_empty());
+    }
+
+    /// Живая проверка перевода: `MUSIXMATCH_TOKEN=… cargo test --profile fast -p yamusic-core live_mxm_translation -- --ignored --nocapture`.
+    /// «Believer» → русский, две пары строк. Без токена пропускается, запросов нет.
+    #[test]
+    #[ignore]
+    fn live_mxm_translation() {
+        set_token(&extract_token(&std::env::var("MUSIXMATCH_TOKEN").unwrap_or_default()));
+        if !has_token() {
+            eprintln!("live_mxm_translation: пропущен (нет MUSIXMATCH_TOKEN), запросов не было");
+            return;
+        }
+        let m = meta("Believer", &["Imagine Dragons"], 204);
+        eprintln!("языки перевода: {:?}", translation_langs(&m));
+        let pairs = translation(&m, "ru");
+        eprintln!("перевод на ru: {} пар", pairs.as_ref().map_or(0, Vec::len));
+        for (o, t) in pairs.iter().flatten().take(2) {
+            eprintln!("  {o}  →  {t}");
+        }
+        assert!(pairs.is_some_and(|p| !p.is_empty()), "перевода на ru нет");
     }
 
     /// Живая проверка: `cargo test --profile fast -p yamusic-core live_musixmatch -- --ignored --nocapture`.

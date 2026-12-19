@@ -415,6 +415,12 @@ impl Ctx {
             "wave-fullscreen" => return self.open_fullscreen(0),
             _ => {}
         }
+        if let Some(key) = id.strip_prefix("lyr-src:") {
+            return self.pick_lyrics_source(key);
+        }
+        if let Some(arg) = id.strip_prefix("lyr-tr:") {
+            return self.pick_translation(arg);
+        }
         if let Some(action) = id.strip_prefix("playlist-card-") {
             self.playlist_card_menu_action(action);
             return;

@@ -163,6 +163,14 @@ pub(super) struct LyricsState {
     pub tr: Option<yamusic_core::api::lyrics_translate::Translation>,
     pub replaced: bool,
     pub orig_static: bool,
+    /// Источник текста, выбранный вручную: до смены трека, потом снова автоматически.
+    pub forced: Option<yamusic_core::api::lyrics_ext::Source>,
+    /// Язык перевода, выбранный в меню: помнится на сеанс и для следующих треков.
+    pub tr_lang: Option<String>,
+    /// Источник перевода, выбранный в меню: до смены трека.
+    pub tr_src: yamusic_core::api::lyrics_translate::TrSource,
+    /// Меню языков перевода нажато, пока список ещё грузился: открыть, когда придёт (x, y).
+    pub tr_menu_wait: Option<(f32, f32)>,
 }
 
 impl Default for LyricsState {
@@ -179,6 +187,10 @@ impl Default for LyricsState {
             tr: None,
             replaced: false,
             orig_static: false,
+            forced: None,
+            tr_lang: None,
+            tr_src: yamusic_core::api::lyrics_translate::TrSource::Auto,
+            tr_menu_wait: None,
         }
     }
 }

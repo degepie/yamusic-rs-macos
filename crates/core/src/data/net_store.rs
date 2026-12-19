@@ -28,8 +28,10 @@ pub enum Data {
     List(ListData),
     Playlists(Vec<Playlist>),
     Lyrics(Lyrics),
-    /// Готовый перевод текста с Genius; `None` — не нашли.
+    /// Готовый перевод текста (Musixmatch, Genius); `None` — не нашли.
     Translation(Option<crate::api::lyrics_translate::Translation>),
+    /// Языки, на которые у песни есть перевод, по сервисам.
+    TrOptions(crate::api::lyrics_translate::Options),
     Collection(Collection),
     Skeleton(crate::api::landing::Skeleton),
     Block(crate::api::landing::LBlock),
@@ -156,18 +158,11 @@ fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
             }))
         }
         "playlists" => api.playlists(uid).map(Data::Playlists),
-        "lyrics" => match crate::api::lyrics_ext::Meta::decode(arg) {
-            Some(m) => api.lyrics_for(&m),
-            None => api.lyrics(arg),
-        }
-        .map(Data::Lyrics),
-        // Аргумент: языки через запятую (по приоритету), исполнитель и название через \u{1f}.
-        "lyrics-tr" => {
-            let mut p = arg.splitn(3, '\u{1f}');
-            let (langs, artist, title) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
-            let langs: Vec<&str> = langs.split(',').filter(|l| !l.is_empty()).collect();
-            Ok(Data::Translation(crate::api::lyrics_translate::find_translation(artist, title, &langs)))
-        }
+        "lyrics" => api.lyrics_by_key(arg).map(Data::Lyrics),
+        // Аргумент: источник, языки через запятую (по приоритету) и метаданные трека, см. `lyrics_translate::request_key`.
+        "lyrics-tr" => Ok(Data::Translation(crate::api::lyrics_translate::run_request(arg))),
+        // Языки перевода у Musixmatch и Genius для меню.
+        "lyrics-trl" => Ok(Data::TrOptions(crate::api::lyrics_translate::run_options(arg))),
         "collection" => {
             let count = if crate::api::CLASSIC.load(std::sync::atomic::Ordering::Relaxed) { 500 } else { 8 };
             api.collection(uid, count).map(Data::Collection)

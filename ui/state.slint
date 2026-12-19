@@ -266,11 +266,20 @@ export global App {
     in property <string> lyrics-source;
     // Откуда текст: «Яндекс Музыка», «LRCLIB», «Genius», «NetEase»; пусто — текста нет или он грузится.
     in property <string> lyrics-provider;
+    // Подпись источника кликабельна: открывает меню источников (только при поиске текстов на других сервисах).
+    in property <bool> lyrics-sources-pickable;
+    callback open-lyrics-source-menu(length, length);
+    // Вместо строк: «У NetEase текста нет», когда источник выбран вручную; пусто — обычное сообщение.
+    in property <string> lyrics-empty;
     // Перевод текста (Genius): найден ли, включён ли (на сеанс, при смене трека не сбрасывается), «Genius, русский».
     in property <bool> lyrics-tr-available;
+    // Готового перевода на языки по умолчанию нет, но на другие есть: кнопка «Перевод» остаётся ради меню языков.
+    in property <bool> lyrics-tr-choices;
     in-out property <bool> lyrics-tr-on;
     in property <string> lyrics-tr-source;
     callback toggle-lyrics-tr();
+    // Меню языков и источников перевода под кнопкой «Перевод».
+    callback open-lyrics-tr-menu(length, length);
     // Стадия текста, как SyncLyricsScroller: 0 вступление, 1 отсчёт перед первой строкой, 2 строки, 3 финал.
     in property <int> lyric-state: 2;
     in property <int> lyric-counter;

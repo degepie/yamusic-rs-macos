@@ -1,32 +1,163 @@
-//! Готовый перевод текста песни: ищем его на Genius. Переводы там — отдельные страницы песен
-//! («Genius Russian Translations» и т. п.); со страницы оригинала на них ведут ссылки
-//! в `translationSongs` встроенного состояния. Машинного перевода нет.
+//! Готовый перевод текста песни. Первый источник — Musixmatch (с личным токеном), запасной — Genius:
+//! переводы там отдельные страницы песен («Genius Russian Translations» и т. п.); со страницы оригинала
+//! на них ведут ссылки в `translationSongs` встроенного состояния. Машинного перевода нет.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 use serde_json::Value;
 
-use super::genius;
+use super::lyrics_ext::Meta;
+use super::{genius, musixmatch};
+
+const FIELD: char = '\u{1f}';
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Translation {
     /// Язык перевода: ru, en.
     pub lang: String,
-    /// Строки как на странице перевода: пустые и метки `[Куплет 1]` на месте.
+    /// Строки перевода: у Genius — как на странице (пустые и метки `[Куплет 1]` на месте), у Musixmatch — только переведённые.
     pub lines: Vec<String>,
+    /// Musixmatch отдаёт пары «строка оригинала — перевод»; у Genius пусто.
+    pub pairs: Vec<(String, String)>,
     pub source: String,
     pub url: String,
 }
 
-/// Перевод на первый из `langs`, который есть у песни (порядок — приоритет). `None` — не нашли.
-pub fn find_translation(artist: &str, title: &str, langs: &[&str]) -> Option<Translation> {
-    let hit = genius::search_song(artist, title)?;
-    let page = genius::fetch_page(&hit.url)?;
-    let (lang, tr_url) = langs.iter().find_map(|l| translations_from_page(&page, l).map(|u| (l.to_string(), u)))?;
+impl Translation {
+    /// Перевод по строкам оригинала `orig`: у Musixmatch — по совпавшим строкам, у Genius — по порядку,
+    /// если число строк совпало. `None` — сопоставить не вышло. Результат — по элементу на строку оригинала.
+    pub fn align_to(&self, orig: &[String]) -> Option<Vec<String>> {
+        if self.pairs.is_empty() {
+            align(orig, &self.lines)
+        } else {
+            match_lines(orig, &self.pairs)
+        }
+    }
+}
+
+/// Откуда брать перевод.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrSource {
+    /// Musixmatch, а если на язык там перевода нет — Genius.
+    Auto,
+    Musixmatch,
+    Genius,
+}
+
+impl TrSource {
+    fn key(self) -> &'static str {
+        match self {
+            TrSource::Auto => "auto",
+            TrSource::Musixmatch => "mxm",
+            TrSource::Genius => "genius",
+        }
+    }
+
+    fn from_key(k: &str) -> Option<TrSource> {
+        [TrSource::Auto, TrSource::Musixmatch, TrSource::Genius].into_iter().find(|s| s.key() == k)
+    }
+}
+
+/// Хвост ключа с номером токена Musixmatch: сменился токен — старое «перевода нет» не подходит.
+fn token_suffix() -> String {
+    super::lyrics_ext::token_suffix()
+}
+
+/// Ключ net_store запроса перевода: `lyrics-tr:{источник}\x1f{языки по приоритету}\x1f{meta}[\x1fmx{g}]`.
+/// В нём выбранные язык и источник и номер токена; у Genius токен не нужен.
+pub fn request_key(m: &Meta, langs: &[&str], src: TrSource) -> String {
+    let mx = if src == TrSource::Genius { String::new() } else { token_suffix() };
+    format!("lyrics-tr:{}{FIELD}{}{FIELD}{}{mx}", src.key(), langs.join(","), m.encode())
+}
+
+/// Выполнить запрос по аргументу ключа `lyrics-tr:` (без префикса).
+pub fn run_request(arg: &str) -> Option<Translation> {
+    let mut p = arg.splitn(3, FIELD);
+    let src = TrSource::from_key(p.next()?)?;
+    let langs: Vec<&str> = p.next()?.split(',').filter(|l| !l.is_empty()).collect();
+    find(&Meta::decode(p.next()?)?, &langs, src)
+}
+
+/// Ключ net_store со списком языков перевода у обоих сервисов (меню): `lyrics-trl:{meta}[\x1fmx{g}]`.
+pub fn options_key(m: &Meta) -> String {
+    format!("lyrics-trl:{}{}", m.encode(), token_suffix())
+}
+
+/// Языки, на которые у песни есть перевод, по сервисам.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Options {
+    pub musixmatch: Vec<String>,
+    pub genius: Vec<String>,
+}
+
+pub fn run_options(arg: &str) -> Options {
+    let Some(m) = Meta::decode(arg) else { return Options::default() };
+    Options { musixmatch: musixmatch::translation_langs(&m), genius: genius_langs(&m) }
+}
+
+/// Перевод на первый из `langs`, который есть у песни (порядок — приоритет). На каждый язык
+/// сначала Musixmatch, потом Genius (если `src` не ограничивает). `None` — не нашли.
+pub fn find(m: &Meta, langs: &[&str], src: TrSource) -> Option<Translation> {
+    langs.iter().find_map(|lang| {
+        let mxm = (src != TrSource::Genius).then(|| musixmatch_translation(m, lang)).flatten();
+        mxm.or_else(|| (src != TrSource::Musixmatch).then(|| genius_translation(m, lang)).flatten())
+    })
+}
+
+fn musixmatch_translation(m: &Meta, lang: &str) -> Option<Translation> {
+    let pairs = musixmatch::translation(m, lang)?;
+    let lines = pairs.iter().map(|(_, t)| t.clone()).collect();
+    Some(Translation { lang: lang.to_lowercase(), lines, pairs, source: "Musixmatch".into(), url: String::new() })
+}
+
+/// Переводы Genius по песням: `translationSongs` со страницы. Хранятся, пока идёт сеанс: меню языков
+/// и сам перевод берут один и тот же список, поиск и страница нужны один раз.
+type TrLinks = Vec<(String, String)>;
+static GENIUS_LISTS: Mutex<Option<HashMap<String, TrLinks>>> = Mutex::new(None);
+const GENIUS_LISTS_MAX: usize = 100;
+
+/// Пары (язык, адрес) переводов песни на Genius. `None` — песню не нашли или сеть подвела.
+fn genius_list(m: &Meta) -> Option<TrLinks> {
+    let key = format!("{}{FIELD}{}", m.primary(), m.title);
+    if let Some(l) = GENIUS_LISTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(&key)) {
+        return Some(l.clone());
+    }
+    let hit = genius::search_song(m.primary(), &m.title)?;
+    let list = translations_of_page(&genius::fetch_page(&hit.url)?);
+    let mut c = GENIUS_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    let c = c.get_or_insert_with(HashMap::new);
+    if c.len() >= GENIUS_LISTS_MAX {
+        c.clear();
+    }
+    c.insert(key, list.clone());
+    Some(list)
+}
+
+fn genius_langs(m: &Meta) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (l, _) in genius_list(m).unwrap_or_default() {
+        let l = l.to_lowercase();
+        if !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    out
+}
+
+fn genius_translation(m: &Meta, lang: &str) -> Option<Translation> {
+    let tr_url = genius_list(m)?.into_iter().find(|(l, _)| l.eq_ignore_ascii_case(lang))?.1;
     let lines = genius::lyrics_from_html(&genius::fetch_page(&tr_url)?);
     if lines.iter().all(|l| l.trim().is_empty()) {
         crate::config::log(format!("перевод Genius: на {tr_url} нет текста"));
         return None;
     }
-    Some(Translation { lang, lines, source: "Genius".into(), url: tr_url })
+    Some(Translation { lang: lang.to_lowercase(), lines, pairs: Vec::new(), source: "Genius".into(), url: tr_url })
+}
+
+/// Все переводы со страницы оригинала: пары (язык, адрес).
+fn translations_of_page(page: &str) -> Vec<(String, String)> {
+    preloaded_state(page).map(|s| translations(&s)).unwrap_or_default()
 }
 
 /// Страница перевода на `lang` по встроенному состоянию страницы оригинала.
@@ -223,18 +354,94 @@ pub fn langs_for(lines: &[String]) -> Vec<&'static str> {
     }
 }
 
-/// Название языка для подписи.
+/// Строка для сопоставления: нормализация Genius (регистр, пунктуация, скобки). Если от строки ничего
+/// не осталось (`(Oh oh)`), то она же без самих скобок.
+fn line_key(s: &str) -> String {
+    let k = genius::normalize(s);
+    if k.is_empty() {
+        genius::normalize(&s.replace(['(', ')', '[', ']', '{', '}'], ""))
+    } else {
+        k
+    }
+}
+
+/// Перевод по строкам оригинала: для каждой строки берётся перевод с тем же нормализованным текстом
+/// оригинала. Повторы (припев) получают один перевод, строки без перевода и метки остаются пустыми.
+/// `None` — не совпало ни одной строки.
+pub fn match_lines(orig: &[String], pairs: &[(String, String)]) -> Option<Vec<String>> {
+    let mut by_line: HashMap<String, &str> = HashMap::new();
+    for (o, t) in pairs {
+        let k = line_key(o);
+        if !k.is_empty() {
+            by_line.entry(k).or_insert(t.as_str());
+        }
+    }
+    let out: Vec<String> = orig
+        .iter()
+        .map(|l| if is_marker(l) { String::new() } else { by_line.get(&line_key(l)).map(|t| t.to_string()).unwrap_or_default() })
+        .collect();
+    out.iter().any(|t| !t.is_empty()).then_some(out)
+}
+
+/// Название языка для подписи («русский»); пусто, если язык не известен.
 pub fn lang_name(lang: &str) -> &'static str {
-    match lang {
+    let code = lang.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
+    match code.as_str() {
         "ru" => "русский",
         "en" => "английский",
+        "es" => "испанский",
+        "fr" => "французский",
+        "de" => "немецкий",
+        "it" => "итальянский",
+        "pt" => "португальский",
+        "nl" => "нидерландский",
+        "sv" => "шведский",
+        "no" | "nb" => "норвежский",
+        "da" => "датский",
+        "fi" => "финский",
+        "pl" => "польский",
+        "cs" => "чешский",
+        "sk" => "словацкий",
+        "hu" => "венгерский",
+        "ro" => "румынский",
+        "bg" => "болгарский",
+        "sr" => "сербский",
+        "hr" => "хорватский",
+        "el" => "греческий",
+        "tr" => "турецкий",
+        "uk" => "украинский",
+        "be" => "белорусский",
+        "kk" => "казахский",
+        "uz" => "узбекский",
+        "ar" => "арабский",
+        "he" => "иврит",
+        "fa" => "персидский",
+        "hi" => "хинди",
+        "id" => "индонезийский",
+        "vi" => "вьетнамский",
+        "th" => "тайский",
+        "ja" => "японский",
+        "ko" => "корейский",
+        "zh" => "китайский",
         _ => "",
+    }
+}
+
+/// Название для подписи и меню: известное имя или сам код.
+pub fn lang_label(lang: &str) -> String {
+    match lang_name(lang) {
+        "" => lang.to_string(),
+        n => n.to_string(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn translations_from_page(page: &str, lang: &str) -> Option<String> {
+        translations_of_page(page).into_iter().find(|(l, _)| l.eq_ignore_ascii_case(lang)).map(|(_, u)| u)
+    }
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -260,6 +467,73 @@ mod tests {
         assert_eq!(plain(&v(&["", "[A]", "x", "", "", "y", ""])), v(&["[A]", "x", "", "y"]));
     }
 
+    fn pairs(a: &[(&str, &str)]) -> Vec<(String, String)> {
+        a.iter().map(|(o, t)| (o.to_string(), t.to_string())).collect()
+    }
+
+    #[test]
+    fn matches_lines_by_text() {
+        let orig = v(&["[Chorus]", "First time I saw you,", "", "Pain! (oh)", "(Oh oh)", "first time i saw you", "Unknown line", "Pain!"]);
+        let tr = pairs(&[("First time I saw you", "Впервые увидел тебя"), ("Pain!", "Боль!"), ("Oh oh", "О-о"), ("Lost", "Потерян")]);
+        let got = match_lines(&orig, &tr).unwrap();
+        // Метка и пустая строка пусты; регистр и пунктуация не мешают; повторы дают один перевод;
+        // строка без перевода пуста; число строк с числом переводов не связано.
+        assert_eq!(got, v(&["", "Впервые увидел тебя", "", "Боль!", "О-о", "Впервые увидел тебя", "", "Боль!"]));
+        assert_eq!(got.len(), orig.len());
+        // Ни одна строка не совпала — сопоставления нет.
+        assert_eq!(match_lines(&v(&["abc", "def"]), &tr), None);
+        assert_eq!(match_lines(&[], &tr), None);
+        assert_eq!(match_lines(&orig, &[]), None);
+        // При двух переводах одной строки берётся первый.
+        assert_eq!(match_lines(&v(&["Hey"]), &pairs(&[("hey", "а"), ("Hey!", "б")])), Some(v(&["а"])));
+    }
+
+    #[test]
+    fn translation_aligns_by_source() {
+        let mx = Translation { lang: "ru".into(), lines: v(&["раз"]), pairs: pairs(&[("one", "раз")]), source: "Musixmatch".into(), url: String::new() };
+        assert_eq!(mx.align_to(&v(&["one", "two"])), Some(v(&["раз", ""])));
+        let gn = Translation { lang: "ru".into(), lines: v(&["[Куплет]", "раз", "два"]), pairs: vec![], source: "Genius".into(), url: String::new() };
+        assert_eq!(gn.align_to(&v(&["one", "two"])), Some(v(&["раз", "два"])));
+        assert_eq!(gn.align_to(&v(&["one"])), None);
+    }
+
+    fn meta() -> Meta {
+        Meta { id: "1".into(), title: "Believer".into(), artists: vec!["Imagine Dragons".into()], album: "Evolve".into(), duration_s: 204 }
+    }
+
+    #[test]
+    fn request_keys_carry_source_language_and_token() {
+        let m = meta();
+        let auto = request_key(&m, &["ru", "en"], TrSource::Auto);
+        let mxm = request_key(&m, &["ru"], TrSource::Musixmatch);
+        let genius = request_key(&m, &["ru"], TrSource::Genius);
+        assert!(auto.starts_with("lyrics-tr:auto\u{1f}ru,en\u{1f}"));
+        assert_ne!(mxm, genius);
+        assert_ne!(request_key(&m, &["en"], TrSource::Musixmatch), mxm);
+        assert_ne!(request_key(&m, &["ru"], TrSource::Auto), request_key(&m, &["ru", "en"], TrSource::Auto));
+        // Метаданные читаются обратно из того, что идёт после источника и языков.
+        let arg = mxm.strip_prefix("lyrics-tr:").unwrap();
+        let mut p = arg.splitn(3, FIELD);
+        assert_eq!(TrSource::from_key(p.next().unwrap()), Some(TrSource::Musixmatch));
+        assert_eq!(p.next(), Some("ru"));
+        assert_eq!(Meta::decode(p.next().unwrap()), Some(m.clone()));
+        assert_eq!(TrSource::from_key("bogus"), None);
+        assert!(options_key(&m).starts_with("lyrics-trl:"));
+        // Плохие аргументы не доходят до сети.
+        assert_eq!(run_request("bogus\u{1f}ru\u{1f}x"), None);
+        assert_eq!(run_request("auto\u{1f}ru\u{1f}не-meta"), None);
+        assert_eq!(run_options("не-meta"), Options::default());
+    }
+
+    #[test]
+    fn language_names() {
+        assert_eq!(lang_name("ru"), "русский");
+        assert_eq!(lang_name("PT-br"), "португальский");
+        assert_eq!(lang_name("xx"), "");
+        assert_eq!(lang_label("de"), "немецкий");
+        assert_eq!(lang_label("xx"), "xx");
+    }
+
     #[test]
     fn language_heuristics() {
         assert!(is_cyrillic(&v(&["Привет мир", "ещё строка"])));
@@ -283,15 +557,14 @@ mod tests {
         assert!(pick(&["uz"]).is_none());
     }
 
-    /// Живая проверка: `cargo test -p yamusic-core live_translation -- --ignored --nocapture`.
+    /// Живая проверка Genius: `cargo test -p yamusic-core live_translation -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn live_translation() {
         for (a, t) in [("Adele", "Hello"), ("Måneskin", "CORALINE"), ("Imagine Dragons", "Believer")] {
-            let tr = find_translation(a, t, &["ru", "en"]);
+            let m = Meta { id: "0".into(), title: t.into(), artists: vec![a.into()], album: String::new(), duration_s: 0 };
+            let tr = find(&m, &["ru", "en"], TrSource::Genius);
             eprintln!("{a} — {t}: {:?}", tr.map(|x| (x.lang, x.url, x.lines.into_iter().filter(|l| !l.trim().is_empty()).take(2).collect::<Vec<_>>())));
         }
     }
-
-
 }

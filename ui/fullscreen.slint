@@ -4,7 +4,7 @@ import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
 import { T, App } from "state.slint";
 import { TrackItem } from "models.slint";
-import { SyncLyrics, TranslateButton } from "lyrics.slint";
+import { ProviderLabel, SyncLyrics, TranslateButton } from "lyrics.slint";
 
 component RoundButton inherits Rectangle {
     in property <image> icon;
@@ -412,19 +412,14 @@ export component FullscreenPlayer inherits Rectangle {
         x: root.width - 93px - self.width - 12px;
         y: 53px;
     }
-    // Откуда текст — слева от «Перевода».
-    if App.fs-mode == 2 && App.lyrics-provider != "": Label {
-        x: root.width / 2 - 44px;
+    // Откуда текст — слева от «Перевода»; клик — меню источников.
+    if App.fs-mode == 2 && App.lyrics-provider != "": ProviderLabel {
+        prefix: T.t("Текст: ");
+        x: fs-tr.x - 12px - self.width;
         y: 53px;
-        width: max(0px, fs-tr.x - self.x - 12px);
         height: 32px;
-        text: T.t("Текст: ") + App.lyrics-provider;
-        overflow: elide;
-        horizontal-alignment: right;
-        vertical-alignment: center;
+        limit: max(0px, fs-tr.x - (root.width / 2 - 44px) - 12px);
         font-size: 14px;
-        font-weight: 500;
-        color: #ffffff80;
     }
 
     Rectangle {

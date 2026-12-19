@@ -1,5 +1,5 @@
 //! Тексты песен со сторонних сервисов, когда у Яндекса текста нет: LRCLIB, потом Genius, потом NetEase, потом (с личным токеном) Musixmatch.
-//! Наружу уходят только название, исполнитель, альбом и длительность трека. Любая сетевая ошибка —
+//! Источник можно выбрать вручную (`find_in`, ключ с `@источник`). Наружу уходят только название, исполнитель, альбом и длительность трека. Любая сетевая ошибка —
 //! «текста нет»: показ текста из-за неё не ломается.
 
 use super::genius;
@@ -13,6 +13,53 @@ use std::sync::atomic::Ordering;
 pub(super) const DURATION_TOLERANCE_S: f64 = 3.0;
 const FIELD: char = '\u{1f}';
 const ITEM: char = '\u{1e}';
+
+/// Откуда берётся текст песни.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Yandex,
+    Lrclib,
+    Genius,
+    Netease,
+    Musixmatch,
+}
+
+impl Source {
+    /// Порядок в меню выбора источника.
+    pub const ALL: [Source; 5] = [Source::Yandex, Source::Lrclib, Source::Genius, Source::Netease, Source::Musixmatch];
+    /// Порядок автоматического поиска на сторонних сервисах.
+    pub const EXTERNAL: [Source; 4] = [Source::Lrclib, Source::Genius, Source::Netease, Source::Musixmatch];
+
+    /// Имя для подписи: то же, что в `Lyrics.source` у сторонних сервисов.
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Yandex => "Яндекс Музыка",
+            Source::Lrclib => "LRCLIB",
+            Source::Genius => "Genius",
+            Source::Netease => "NetEase",
+            Source::Musixmatch => "Musixmatch",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Source> {
+        Source::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Короткий код для ключа net_store и ид пункта меню.
+    pub fn key(self) -> &'static str {
+        match self {
+            Source::Yandex => "yandex",
+            Source::Lrclib => "lrclib",
+            Source::Genius => "genius",
+            Source::Netease => "netease",
+            Source::Musixmatch => "musixmatch",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Source> {
+        Source::ALL.into_iter().find(|s| s.key() == key)
+    }
+}
 
 /// Что известно о треке для поиска текста.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +90,7 @@ impl Meta {
         [clean(&self.id), clean(&self.title), artists, clean(&self.album), self.duration_s.to_string()].join(&FIELD.to_string())
     }
 
+    /// Лишние поля после пятого (`mx{g}`, `@источник`) терпятся и пропускаются.
     pub fn decode(s: &str) -> Option<Self> {
         let mut it = s.split(FIELD);
         let id = it.next()?.to_string();
@@ -51,6 +99,11 @@ impl Meta {
         let album = it.next()?.to_string();
         let duration_s = it.next()?.parse().ok()?;
         Some(Meta { id, title, artists, album, duration_s })
+    }
+
+    /// Источник, закреплённый в ключе (`@источник` после полей `Meta`).
+    pub fn key_source(s: &str) -> Option<Source> {
+        s.split(FIELD).skip(5).find_map(|f| Source::from_key(f.strip_prefix('@')?))
     }
 
     pub(super) fn primary(&self) -> &str {
@@ -72,15 +125,27 @@ impl Track {
 
     /// Ключ net_store с текстом трека. С поиском на других сервисах в ключе едут метаданные.
     pub fn lyrics_key(&self) -> String {
-        if self.external_lyrics() {
-            // Номер токена Musixmatch в ключе: со сменой токена старое «текста нет» не подходит.
-            match super::musixmatch::generation() {
-                0 => format!("lyrics:{}", Meta::from_track(self).encode()),
-                g => format!("lyrics:{}{FIELD}mx{g}", Meta::from_track(self).encode()),
-            }
-        } else {
-            format!("lyrics:{}", self.id)
+        self.lyrics_key_in(None)
+    }
+
+    /// То же, но с источником, выбранным вручную: `lyrics:{meta}[\x1fmx{g}][\x1f@{источник}]`.
+    pub fn lyrics_key_in(&self, source: Option<Source>) -> String {
+        if !self.external_lyrics() {
+            return format!("lyrics:{}", self.id);
         }
+        // Номер токена Musixmatch в ключе: со сменой токена старое «текста нет» не подходит.
+        // Другим источникам он не нужен.
+        let mx = if source.is_none_or(|s| s == Source::Musixmatch) { token_suffix() } else { String::new() };
+        let src = source.map(|s| format!("{FIELD}@{}", s.key())).unwrap_or_default();
+        format!("lyrics:{}{mx}{src}", Meta::from_track(self).encode())
+    }
+}
+
+/// Хвост ключа с номером токена Musixmatch; пусто, если токена нет.
+pub(super) fn token_suffix() -> String {
+    match super::musixmatch::generation() {
+        0 => String::new(),
+        g => format!("{FIELD}mx{g}"),
     }
 }
 
@@ -92,6 +157,24 @@ impl super::Api {
             return Ok(own);
         }
         Ok(find(m).unwrap_or(own))
+    }
+
+    /// Текст по аргументу ключа `lyrics:`: Яндекс или сторонние сервисы по порядку; с `@источник` — только он.
+    /// У выбранного источника текста нет — пустой текст.
+    pub fn lyrics_by_key(&self, arg: &str) -> Result<Lyrics, String> {
+        match (Meta::decode(arg), Meta::key_source(arg)) {
+            (Some(m), Some(s)) => self.lyrics_from(&m, s),
+            (Some(m), None) => self.lyrics_for(&m),
+            (None, _) => self.lyrics(arg),
+        }
+    }
+
+    /// Текст ровно из одного источника.
+    pub fn lyrics_from(&self, m: &Meta, s: Source) -> Result<Lyrics, String> {
+        match s {
+            Source::Yandex => self.lyrics(&m.id),
+            _ => Ok(find_in(m, s).unwrap_or_default()),
+        }
     }
 
     pub fn lyrics_for_track(&self, t: &Track) -> Result<Lyrics, String> {
@@ -109,10 +192,21 @@ fn is_empty(l: &Lyrics) -> bool {
 
 /// LRCLIB, затем Genius, затем NetEase, затем Musixmatch (только с токеном пользователя).
 pub fn find(m: &Meta) -> Option<Lyrics> {
+    Source::EXTERNAL.into_iter().find_map(|s| find_in(m, s))
+}
+
+/// Текст из одного стороннего источника. Яндекс здесь не ищется (нужен `Api`): `None`.
+pub fn find_in(m: &Meta, source: Source) -> Option<Lyrics> {
     if m.title.trim().is_empty() || m.primary().is_empty() {
         return None;
     }
-    lrclib(m).or_else(|| genius_lyrics(m)).or_else(|| super::netease::lyrics(m)).or_else(|| super::musixmatch::lyrics(m))
+    match source {
+        Source::Yandex => None,
+        Source::Lrclib => lrclib(m),
+        Source::Genius => genius_lyrics(m),
+        Source::Netease => super::netease::lyrics(m),
+        Source::Musixmatch => super::musixmatch::lyrics(m),
+    }
 }
 
 // ---------- LRCLIB ----------
@@ -210,6 +304,76 @@ mod tests {
         let m = Meta { artists: vec!["A".into(), "B".into()], ..meta() };
         assert_eq!(Meta::decode(&m.encode()), Some(m));
         assert_eq!(Meta::decode("12345"), None);
+    }
+
+    #[test]
+    fn sources_roundtrip() {
+        for s in Source::ALL {
+            assert_eq!(Source::from_key(s.key()), Some(s));
+            assert_eq!(Source::from_name(s.name()), Some(s));
+        }
+        assert_eq!(Source::from_key("nope"), None);
+        assert_eq!(Source::from_name("Яндекс"), None);
+        assert_eq!(Source::EXTERNAL, [Source::Lrclib, Source::Genius, Source::Netease, Source::Musixmatch]);
+    }
+
+    #[test]
+    fn find_in_needs_title_and_artist() {
+        // Без названия или исполнителя сеть не трогается ни у одного источника; Яндекс здесь не ищется.
+        let no_title = Meta { title: " ".into(), ..meta() };
+        let no_artist = Meta { artists: vec![], ..meta() };
+        for s in Source::ALL {
+            assert!(find_in(&no_title, s).is_none());
+            assert!(find_in(&no_artist, s).is_none());
+        }
+        assert!(find_in(&meta(), Source::Yandex).is_none());
+        assert!(find(&no_title).is_none());
+    }
+
+    #[test]
+    fn decode_tolerates_extra_fields() {
+        let m = meta();
+        for tail in ["\u{1f}mx3", "\u{1f}@netease", "\u{1f}mx3\u{1f}@genius"] {
+            assert_eq!(Meta::decode(&format!("{}{tail}", m.encode())), Some(m.clone()));
+        }
+        assert_eq!(Meta::key_source(&m.encode()), None);
+        assert_eq!(Meta::key_source(&format!("{}\u{1f}mx3", m.encode())), None);
+        assert_eq!(Meta::key_source(&format!("{}\u{1f}mx3\u{1f}@genius", m.encode())), Some(Source::Genius));
+        assert_eq!(Meta::key_source(&format!("{}\u{1f}@bogus", m.encode())), None);
+        // Поле названия, похожее на источник, не считается: смотрятся только поля после пятого.
+        let tricky = Meta { title: "@genius".into(), ..meta() };
+        assert_eq!(Meta::key_source(&tricky.encode()), None);
+    }
+
+    #[test]
+    fn lyrics_keys() {
+        let t = crate::api::types::parse_track(&json!({
+            "id": "7", "title": "Lunch", "durationMs": 180_000,
+            "artists": [{"id": 1, "name": "Billie Eilish"}],
+            "albums": [{"id": 2, "title": "Hit Me Hard and Soft"}],
+        }))
+        .unwrap();
+        let m = Meta::from_track(&t).encode();
+        let was = super::super::LYRICS_EXT.load(Ordering::Relaxed);
+        super::super::LYRICS_EXT.store(false, Ordering::Relaxed);
+        // Без поиска на других сервисах ключ — по id, выбор источника ничего не меняет.
+        assert_eq!(t.lyrics_key(), "lyrics:7");
+        assert_eq!(t.lyrics_key_in(Some(Source::Genius)), "lyrics:7");
+        super::super::LYRICS_EXT.store(true, Ordering::Relaxed);
+        let auto = t.lyrics_key();
+        assert!(auto.starts_with(&format!("lyrics:{m}")));
+        assert_eq!(auto, t.lyrics_key_in(None));
+        let genius = t.lyrics_key_in(Some(Source::Genius));
+        let netease = t.lyrics_key_in(Some(Source::Netease));
+        assert_ne!(genius, auto);
+        assert_ne!(genius, netease);
+        assert!(genius.ends_with("\u{1f}@genius"));
+        // Ключ читается обратно: метаданные и источник.
+        let arg = genius.strip_prefix("lyrics:").unwrap();
+        assert_eq!(Meta::decode(arg), Some(Meta::from_track(&t)));
+        assert_eq!(Meta::key_source(arg), Some(Source::Genius));
+        assert_eq!(Meta::key_source(auto.strip_prefix("lyrics:").unwrap()), None);
+        super::super::LYRICS_EXT.store(was, Ordering::Relaxed);
     }
 
     #[test]

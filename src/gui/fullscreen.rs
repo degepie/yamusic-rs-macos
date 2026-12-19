@@ -3,14 +3,12 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
+use yamusic_core::api::lyrics_ext::Source as LyricsSource;
 use yamusic_core::data::net_store::Data;
 use yamusic_core::player::Cmd;
 
-use super::{with_ctx, App, Ctx, LyricLine};
-
-/// Сторонние источники текста (`Lyrics.source` у них — имя сервиса, а не правообладатель).
-const EXTERNAL_LYRICS: &[&str] = &["LRCLIB", "Genius", "NetEase", "Musixmatch"];
+use super::{with_ctx, App, Ctx, LyricLine, MenuEntry};
 
 impl Ctx {
     // ---------- полноэкранный плеер ----------
@@ -70,7 +68,8 @@ impl Ctx {
         if !self.lyrics_visible() {
             return;
         }
-        let Some(key) = self.player.with_state(|s| s.track.as_ref().map(|t| t.lyrics_key())) else { return };
+        let forced = self.st.borrow().lyrics.forced;
+        let Some((key, pickable)) = self.player.with_state(|s| s.track.as_ref().map(|t| (t.lyrics_key_in(forced), t.external_lyrics()))) else { return };
         let Some(net) = self.st.borrow().net.clone() else { return };
         match net.get(&key) {
             None => app.set_lyrics_loading(true),
@@ -93,8 +92,18 @@ impl Ctx {
                 };
                 app.set_lyrics_writers(writers.into());
                 // Откуда текст — видно сверху; у текста Яндекса `source` — правообладатель, он остаётся внизу ленты.
-                let external = EXTERNAL_LYRICS.contains(&source.as_str());
-                let provider = if external { source.clone() } else if lines.is_empty() { String::new() } else { "Яндекс Музыка".to_string() };
+                // Источник выбран вручную и текста нет: подпись остаётся, чтобы выбрать другой, а вместо строк — сообщение.
+                let external = LyricsSource::from_name(&source).is_some_and(|s| s != LyricsSource::Yandex);
+                let provider = if external {
+                    source.clone()
+                } else if !lines.is_empty() {
+                    LyricsSource::Yandex.name().to_string()
+                } else {
+                    forced.map(|f| f.name().to_string()).unwrap_or_default()
+                };
+                let empty = if lines.is_empty() && forced.is_some() { format!("У {provider} текста нет") } else { String::new() };
+                app.set_lyrics_sources_pickable(pickable && !provider.is_empty());
+                app.set_lyrics_empty(empty.into());
                 app.set_lyrics_provider(provider.into());
                 app.set_lyrics_source(if external { String::new() } else { source }.into());
                 app.set_lyrics(ModelRc::from(Rc::new(VecModel::from(
@@ -111,6 +120,7 @@ impl Ctx {
                     st.lyrics.target = -1;
                 }
                 app.set_lyrics_tr_available(false);
+                app.set_lyrics_tr_choices(false);
                 app.set_lyrics_scrolled(!synced);
                 app.set_lyrics_epoch(app.get_lyrics_epoch() + 1);
                 self.update_lyric_current(self.player.with_state(|s| s.position));
@@ -131,15 +141,58 @@ impl Ctx {
             st.lyrics.tr_key = None;
             st.lyrics.tr = None;
             st.lyrics.replaced = false;
+            // Выбор источника и источника перевода действует до смены трека; язык перевода остаётся.
+            st.lyrics.forced = None;
+            st.lyrics.tr_src = yamusic_core::api::lyrics_translate::TrSource::Auto;
+            st.lyrics.tr_menu_wait = None;
         }
         let ui = self.ui();
         let app = ui.global::<App>();
+        app.set_lyrics_sources_pickable(false);
+        app.set_lyrics_empty("".into());
         app.set_lyrics(ModelRc::default());
         app.set_lyrics_tr_available(false);
+        app.set_lyrics_tr_choices(false);
         app.set_lyric_current(-1);
         app.set_lyric_target(-1);
         app.set_lyrics_scrolled(false);
         app.set_lyrics_epoch(app.get_lyrics_epoch() + 1);
+    }
+
+    /// Меню источников текста под подписью: Яндекс (если у трека свой текст), LRCLIB, Genius, NetEase и
+    /// Musixmatch (с токеном). Текущий отмечен.
+    pub(super) fn open_lyrics_source_menu(self: &Rc<Self>, x: f32, y: f32) {
+        let Some(t) = self.player.with_state(|s| s.track.clone()) else { return };
+        if !t.external_lyrics() {
+            return;
+        }
+        let ui = self.ui();
+        let current = ui.global::<App>().get_lyrics_provider();
+        let items: Vec<MenuEntry> = LyricsSource::ALL
+            .into_iter()
+            .filter(|s| match s {
+                LyricsSource::Yandex => t.lyrics,
+                LyricsSource::Musixmatch => yamusic_core::api::musixmatch::has_token(),
+                _ => true,
+            })
+            .map(|s| MenuEntry { checked: current == s.name(), ..self.menu_entry(&format!("lyr-src:{}", s.key()), s.name(), Image::default(), false) })
+            .collect();
+        self.show_menu(items, x, y, true);
+        // Меню над тёмным текстом: тёмное, а не по теме страницы.
+        ui.global::<App>().set_menu_themed(false);
+    }
+
+    /// Выбран источник текста из меню: грузится только он, до смены трека.
+    pub(super) fn pick_lyrics_source(self: &Rc<Self>, key: &str) {
+        let Some(source) = LyricsSource::from_key(key) else { return };
+        let ui = self.ui();
+        let shown = ui.global::<App>().get_lyrics_provider() == source.name();
+        let forced = self.st.borrow().lyrics.forced;
+        if forced == Some(source) || (forced.is_none() && shown) {
+            return;
+        }
+        self.st.borrow_mut().lyrics.forced = Some(source);
+        self.sync_lyrics();
     }
 
     /// Стадия и текущая строка, как у SyncLyricsScroller: до первой строки — точки,
@@ -249,6 +302,7 @@ pub(super) fn bind(app: &App) {
             }
         })
     });
+    app.on_open_lyrics_source_menu(|x, y| with_ctx(|c| c.open_lyrics_source_menu(x, y)));
     app.on_lyrics_wheel(|| with_ctx(|c| c.lyrics_wheel()));
     app.on_lyrics_mouse(|| with_ctx(|c| c.lyrics_mouse()));
 }

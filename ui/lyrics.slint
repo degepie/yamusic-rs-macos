@@ -80,25 +80,84 @@ component LyricRow inherits Rectangle {
     }
 }
 
+// Подпись источника текста: «Текст: NetEase ▾». Клик открывает меню источников, пока поиск на
+// других сервисах включён. Ширина — по тексту, но не больше max-width; положение задаёт хозяин.
+export component ProviderLabel inherits Rectangle {
+    in property <string> prefix;
+    in property <length> limit;
+    in property <length> font-size: 12px;
+    in property <string> font-family: "YS Text";
+    property <length> arrow: App.lyrics-sources-pickable ? 18px : 0px;
+    width: max(0px, min(root.limit, pl.preferred-width + root.arrow));
+    pl := Label {
+        x: 0;
+        width: parent.width - root.arrow;
+        text: root.prefix + App.lyrics-provider;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: 500;
+        color: ta.has-hover && App.lyrics-sources-pickable ? #ffffffd9 : #ffffff80;
+    }
+    if App.lyrics-sources-pickable: Icon {
+        x: parent.width - 16px;
+        y: (parent.height - 14px) / 2;
+        source: Icons.arrow-down;
+        size: 14px;
+        colorize: ta.has-hover ? #ffffffd9 : #ffffff80;
+    }
+    ta := TouchArea {
+        enabled: App.lyrics-sources-pickable;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { App.open-lyrics-source-menu(root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height + 4px); }
+    }
+}
+
 // Кнопка «Перевод»: видна, только когда готовый перевод нашёлся; включённая подсвечена.
+// Правее подписи — стрелка: меню языков и источников перевода.
 export component TranslateButton inherits Rectangle {
-    visible: App.lyrics-tr-available;
+    property <bool> active: App.lyrics-tr-on && App.lyrics-tr-available;
+    visible: App.lyrics-tr-available || App.lyrics-tr-choices;
     height: 32px;
-    width: self.visible ? tl.preferred-width + 24px : 0px;
+    width: self.visible ? tl.preferred-width + 24px + 22px : 0px;
     border-radius: 16px;
-    background: App.lyrics-tr-on ? #ffffff40 : ta.has-hover ? #ffffff29 : #ffffff14;
+    background: root.active ? #ffffff40 : (ta.has-hover || ca.has-hover) ? #ffffff29 : #ffffff14;
     animate background { duration: App.motion ? 150ms : 0ms; }
     tl := Label {
+        x: 0;
+        width: parent.width - 22px;
         text: T.t("Перевод");
         font-size: 14px;
         font-weight: 600;
-        color: App.lyrics-tr-on ? #ffffff : #ffffffb3;
+        color: root.active ? #ffffff : #ffffffb3;
         vertical-alignment: center;
         horizontal-alignment: center;
     }
     ta := TouchArea {
+        x: 0;
+        width: parent.width - 22px;
         mouse-cursor: MouseCursor.pointer;
-        clicked => { App.toggle-lyrics-tr(); }
+        clicked => {
+            if App.lyrics-tr-available {
+                App.toggle-lyrics-tr();
+            } else {
+                App.open-lyrics-tr-menu(root.absolute-position.x + root.width - 14px, root.absolute-position.y + root.height + 4px);
+            }
+        }
+    }
+    Icon {
+        x: parent.width - 24px;
+        y: (parent.height - 14px) / 2;
+        source: Icons.arrow-down;
+        size: 14px;
+        colorize: root.active ? #ffffff : #ffffffb3;
+    }
+    ca := TouchArea {
+        x: parent.width - 28px;
+        width: 28px;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { App.open-lyrics-tr-menu(root.absolute-position.x + root.width - 14px, root.absolute-position.y + root.height + 4px); }
     }
 }
 
@@ -160,7 +219,7 @@ export component SyncLyrics inherits Rectangle {
         y: root.inset;
         width: root.width;
         horizontal-alignment: center;
-        text: T.t("Текста этой песни пока нет");
+        text: App.lyrics-empty != "" ? App.lyrics-empty : T.t("Текста этой песни пока нет");
         font-family: "YS Music Headline";
         font-size: root.font;
         font-weight: 700;
@@ -284,19 +343,13 @@ export component LyricsPanel inherits Rectangle {
         font-weight: 600;
         color: #ffffffe6;
     }
-    // Откуда текст — под заголовком.
-    if App.lyrics-provider != "": Label {
+    // Откуда текст — под заголовком; клик — меню источников.
+    if App.lyrics-provider != "": ProviderLabel {
         x: 20px;
         y: 30px;
-        width: parent.width - 20px - 56px - tr-btn.width - 8px;
         height: 16px;
-        text: App.lyrics-provider;
-        overflow: elide;
-        vertical-alignment: center;
+        limit: parent.width - 20px - 56px - tr-btn.width - 8px;
         font-family: root.head-font;
-        font-size: 12px;
-        font-weight: 500;
-        color: #ffffff80;
     }
     tr-btn := TranslateButton {
         x: parent.width - 48px - self.width - 8px;
