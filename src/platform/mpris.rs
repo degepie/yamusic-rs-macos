@@ -9,6 +9,8 @@ use async_io::Timer;
 use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player as Server, Time, TrackId};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -83,9 +85,69 @@ async fn run(player: Player, on_event: impl Fn(Event) + 'static) -> mpris_server
     Ok(())
 }
 
-/// Раз в полсекунды переносит состояние плеера в свойства MPRIS. Сигналы об изменениях
-/// сервер шлёт сам, но только когда значение действительно поменялось.
+/// Будильник из потоков в async-цикл без новых зависимостей: `wake` из любого потока,
+/// `wait` в исполнителе zbus. Флаг «разбудили» не теряется, если `wake` случился до `wait`.
+struct Wake {
+    state: Mutex<(bool, Option<Waker>)>,
+}
+
+impl Wake {
+    fn wake(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.0 = true;
+        if let Some(w) = st.1.take() {
+            w.wake();
+        }
+    }
+
+    async fn wait(&self) {
+        std::future::poll_fn(|cx| {
+            let mut st = self.state.lock().unwrap();
+            if std::mem::take(&mut st.0) {
+                Poll::Ready(())
+            } else {
+                st.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+/// Что цикл берёт у плеера за один заход под замком (трек клонируется только при смене).
+struct Snap {
+    id: Option<String>,
+    /// Трек сменился с прошлого захода: сам трек (или его отсутствие).
+    changed: Option<Option<Track>>,
+    status: PlaybackStatus,
+    playing: bool,
+    volume: f32,
+    repeat: Repeat,
+    shuffle: bool,
+    position: f32,
+    duration: f32,
+}
+
+/// Переносит состояние плеера в свойства MPRIS по событию (`Player::wait_change` в отдельном
+/// потоке будит цикл), а не по таймеру. Сигналы об изменениях сервер шлёт сам, но только когда
+/// значение действительно поменялось.
 async fn follow(server: &Server, player: &Player) {
+    let wake = Arc::new(Wake { state: Mutex::new((false, None)) });
+    {
+        // Мост Condvar → async: поток живёт, пока жив цикл (счётчик Arc), и будит его на каждое изменение.
+        let wake = wake.clone();
+        let player = player.clone();
+        let _ = std::thread::Builder::new().name("mpris-wake".into()).spawn(move || {
+            let mut seen = player.revision();
+            while Arc::strong_count(&wake) > 1 {
+                let now = player.wait_change(seen, Duration::from_secs(10));
+                if now != seen {
+                    seen = now;
+                    wake.wake();
+                }
+            }
+        });
+    }
     let mut track: Option<String> = None;
     // Обложка текущего трека: (id трека, канал из потока загрузки). Качаем в фоне,
     // чтобы сеть не задерживала метаданные и обработку D-Bus.
@@ -94,56 +156,70 @@ async fn follow(server: &Server, player: &Player) {
     // о ней клиентам нужно сообщить сигналом Seeked.
     let mut last: Option<(Instant, f32)> = None;
     loop {
-        Timer::after(Duration::from_millis(500)).await;
-        let s = player.state();
-        let id = s.track.as_ref().map(|t| t.id.clone());
-        if id != track {
+        let s = player.with_state(|s| {
+            let id = s.track.as_ref().map(|t| t.id.clone());
+            let changed = if id != track { Some(s.track.clone()) } else { None };
+            Snap { id, changed, status: status(s), playing: s.playing, volume: s.volume, repeat: s.repeat, shuffle: s.shuffle, position: s.position, duration: s.duration }
+        });
+        if let Some(cur) = s.changed {
             // Сначала метаданные без обложки: контроллер не ждёт сеть.
-            let metadata = s.track.as_ref().map_or_else(Metadata::new, |t| metadata(t, s.duration, None));
-            let has = s.track.is_some();
+            let metadata = cur.as_ref().map_or_else(Metadata::new, |t| metadata(t, s.duration, None));
+            let has = cur.is_some();
             let _ = server.set_metadata(metadata).await;
             let _ = server.set_can_go_next(has).await;
             let _ = server.set_can_go_previous(has).await;
-            art = match s.track.as_ref() {
+            art = match cur {
                 Some(t) if t.cover_url(400).is_some() => {
                     let art_id = t.id.clone();
-                    let t = t.clone();
                     let (tx, rx) = mpsc::channel();
+                    let wake = wake.clone();
                     std::thread::spawn(move || {
                         let _ = tx.send(cover_file(&t));
+                        wake.wake();
                     });
                     Some((art_id, rx))
                 }
                 _ => None,
             };
-            track = id;
+            track = s.id.clone();
             last = None;
         }
         // Обложка скачалась — публикуем метаданные ещё раз, если трек не сменился.
         if let Some((id, rx)) = art.take() {
             match rx.try_recv() {
                 Ok(found) => {
-                    if s.track.as_ref().is_some_and(|t| t.id == id) {
-                        if let Some(t) = s.track.as_ref() {
-                            let _ = server.set_metadata(metadata(t, s.duration, found.as_deref())).await;
-                        }
+                    if let Some(t) = player.with_state(|st| st.track.clone()).filter(|t| t.id == id) {
+                        let _ = server.set_metadata(metadata(&t, s.duration, found.as_deref())).await;
                     }
                 }
                 Err(TryRecvError::Empty) => art = Some((id, rx)),
                 Err(TryRecvError::Disconnected) => {}
             }
         }
-        let _ = server.set_playback_status(status(&s)).await;
+        let _ = server.set_playback_status(s.status).await;
         let _ = server.set_volume(f64::from(s.volume)).await;
         // Свойства меняются только когда поменялось значение — сервер сам сравнивает.
         let _ = server.set_loop_status(loop_status(s.repeat)).await;
         let _ = server.set_shuffle(s.shuffle).await;
+        // Position в mpris-server хранится в Cell и отдаётся по Get как есть (вычислять по запросу
+        // нельзя без своей реализации интерфейса), поэтому пока играет, освежаем её раз в секунду:
+        // это запись в Cell без трафика D-Bus. Сигнала об изменении у Position нет.
         server.set_position(time(s.position));
         let expected = last.map(|(at, pos)| if s.playing { pos + at.elapsed().as_secs_f32() } else { pos });
         if expected.is_some_and(|e| (e - s.position).abs() > 2.0) {
             let _ = server.seeked(time(s.position)).await;
         }
         last = Some((Instant::now(), s.position));
+        // Ждём события; на игре дополнительно просыпаемся раз в секунду ради Position.
+        // На паузе позиция стоит, её сдвигает только перемотка, а она будит через ревизию.
+        if s.playing {
+            futures_lite::future::or(wake.wait(), async {
+                Timer::after(Duration::from_secs(1)).await;
+            })
+            .await;
+        } else {
+            wake.wait().await;
+        }
     }
 }
 

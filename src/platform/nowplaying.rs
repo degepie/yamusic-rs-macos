@@ -90,13 +90,18 @@ fn run(player: Player) {
     let mut last_pos: Option<(Instant, f32)> = None;
     let mut awake: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>> = None;
 
+    let mut seen = player.revision();
     loop {
-        let s = player.state();
-        let id = s.track.as_ref().map(|t| t.id.clone());
+        // Читаем под замком только нужные поля; трек клонируем лишь при смене.
+        let (changed_track, playing, position, duration) = player.with_state(|s| {
+            let id = s.track.as_ref().map(|t| t.id.as_str());
+            let changed = if id != meta.as_ref().map(|m| m.id.as_str()) { Some(s.track.clone()) } else { None };
+            (changed, s.playing, s.position, effective_duration(s))
+        });
         let mut dirty = false;
 
-        if id.as_deref() != meta.as_ref().map(|m| m.id.as_str()) {
-            meta = s.track.as_ref().map(|t| {
+        if let Some(track) = changed_track {
+            meta = track.as_ref().map(|t| {
                 fetch_cover(t, art_tx.clone());
                 Meta {
                     id: t.id.clone(),
@@ -130,33 +135,41 @@ fn run(player: Player) {
         }
 
         if let Some(m) = meta.as_mut() {
-            let dur = effective_duration(&s);
-            if (dur - m.duration).abs() > 0.5 {
-                m.duration = dur;
+            if (duration - m.duration).abs() > 0.5 {
+                m.duration = duration;
                 dirty = true;
             }
-            if last_playing != Some(s.playing) {
-                last_playing = Some(s.playing);
-                let state = if s.playing { MPNowPlayingPlaybackState::Playing } else { MPNowPlayingPlaybackState::Paused };
+            if last_playing != Some(playing) {
+                last_playing = Some(playing);
+                let state = if playing { MPNowPlayingPlaybackState::Playing } else { MPNowPlayingPlaybackState::Paused };
                 unsafe { center.setPlaybackState(state) };
                 dirty = true;
             }
             // Между обновлениями позицию ведёт сама система по скорости; заново сообщаем
             // только после перемотки или рассинхрона больше полутора секунд.
-            let expected = last_pos.map(|(at, pos)| if s.playing { pos + at.elapsed().as_secs_f32() } else { pos });
-            if expected.is_some_and(|e| (e - s.position).abs() > 1.5) {
+            let expected = last_pos.map(|(at, pos)| if playing { pos + at.elapsed().as_secs_f32() } else { pos });
+            if expected.is_some_and(|e| (e - position).abs() > 1.5) {
                 dirty = true;
             }
             if dirty {
-                publish(&center, m, s.position, s.playing);
-                last_pos = Some((Instant::now(), s.position));
+                publish(&center, m, position, playing);
+                last_pos = Some((Instant::now(), position));
             } else if last_pos.is_none() {
-                last_pos = Some((Instant::now(), s.position));
+                last_pos = Some((Instant::now(), position));
             }
         }
 
-        keep_awake(&mut awake, meta.is_some() && s.playing);
-        std::thread::sleep(Duration::from_millis(300));
+        keep_awake(&mut awake, meta.is_some() && playing);
+        // Ждём изменения состояния. Позиция его не двигает, поэтому на игре просыпаемся раз в
+        // 1,5 с ради проверки рассинхрона; на паузе спим долго, а пока обложка не пришла, часто.
+        let timeout = if playing {
+            Duration::from_millis(1500)
+        } else if meta.as_ref().is_some_and(|m| m.art.is_none()) {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_secs(10)
+        };
+        seen = player.wait_change(seen, timeout);
     }
 }
 
