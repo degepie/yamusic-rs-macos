@@ -264,6 +264,8 @@ export global App {
     in property <bool> lyrics-loading;
     in property <string> lyrics-writers;
     in property <string> lyrics-source;
+    // Откуда текст: «Яндекс Музыка», «LRCLIB», «Genius», «NetEase»; пусто — текста нет или он грузится.
+    in property <string> lyrics-provider;
     // Перевод текста (Genius): найден ли, включён ли (на сеанс, при смене трека не сбрасывается), «Genius, русский».
     in property <bool> lyrics-tr-available;
     in-out property <bool> lyrics-tr-on;

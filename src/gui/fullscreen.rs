@@ -9,6 +9,9 @@ use yamusic_core::player::Cmd;
 
 use super::{with_ctx, App, Ctx, LyricLine};
 
+/// Сторонние источники текста (`Lyrics.source` у них — имя сервиса, а не правообладатель).
+const EXTERNAL_LYRICS: &[&str] = &["LRCLIB", "Genius", "NetEase"];
+
 impl Ctx {
     // ---------- полноэкранный плеер ----------
 
@@ -89,7 +92,11 @@ impl Ctx {
                     _ => (Vec::new(), String::new(), String::new(), false),
                 };
                 app.set_lyrics_writers(writers.into());
-                app.set_lyrics_source(source.into());
+                // Откуда текст — видно сверху; у текста Яндекса `source` — правообладатель, он остаётся внизу ленты.
+                let external = EXTERNAL_LYRICS.contains(&source.as_str());
+                let provider = if external { source.clone() } else if lines.is_empty() { String::new() } else { "Яндекс Музыка".to_string() };
+                app.set_lyrics_provider(provider.into());
+                app.set_lyrics_source(if external { String::new() } else { source }.into());
                 app.set_lyrics(ModelRc::from(Rc::new(VecModel::from(
                     lines.iter().map(|l| LyricLine { text: l.text.clone().into(), time: l.from, tr: "".into() }).collect::<Vec<_>>(),
                 ))));
@@ -113,6 +120,7 @@ impl Ctx {
     }
 
     pub(super) fn reset_lyrics(&self) {
+        self.ui().global::<App>().set_lyrics_provider("".into());
         {
             let mut st = self.st.borrow_mut();
             st.lyrics.for_key = None;

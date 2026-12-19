@@ -273,9 +273,9 @@ export component LyricsPanel inherits Rectangle {
     TouchArea { }
     Label {
         x: 20px;
-        y: 0;
+        y: App.lyrics-provider != "" ? 8px : 0px;
         width: parent.width - 20px - 56px - tr-btn.width - 8px;
-        height: 52px;
+        height: App.lyrics-provider != "" ? 24px : 52px;
         text: T.t("Текст песни");
         overflow: elide;
         vertical-alignment: center;
@@ -283,6 +283,20 @@ export component LyricsPanel inherits Rectangle {
         font-size: 16px;
         font-weight: 600;
         color: #ffffffe6;
+    }
+    // Откуда текст — под заголовком.
+    if App.lyrics-provider != "": Label {
+        x: 20px;
+        y: 30px;
+        width: parent.width - 20px - 56px - tr-btn.width - 8px;
+        height: 16px;
+        text: App.lyrics-provider;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: root.head-font;
+        font-size: 12px;
+        font-weight: 500;
+        color: #ffffff80;
     }
     tr-btn := TranslateButton {
         x: parent.width - 48px - self.width - 8px;

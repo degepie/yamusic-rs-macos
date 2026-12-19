@@ -407,9 +407,24 @@ export component FullscreenPlayer inherits Rectangle {
         window-width: root.width;
     }
 
-    if App.fs-mode == 2: TranslateButton {
+    fs-tr := TranslateButton {
+        visible: App.fs-mode == 2 && App.lyrics-tr-available;
         x: root.width - 93px - self.width - 12px;
         y: 53px;
+    }
+    // Откуда текст — слева от «Перевода».
+    if App.fs-mode == 2 && App.lyrics-provider != "": Label {
+        x: root.width / 2 - 44px;
+        y: 53px;
+        width: max(0px, fs-tr.x - self.x - 12px);
+        height: 32px;
+        text: T.t("Текст: ") + App.lyrics-provider;
+        overflow: elide;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        font-size: 14px;
+        font-weight: 500;
+        color: #ffffff80;
     }
 
     Rectangle {
