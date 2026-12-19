@@ -202,7 +202,7 @@ fn closing_while_restored_track_loads_keeps_ynison_position() {
 fn seek_keeps_latest_position_until_audio_acknowledges_it() {
     let (tx, rx) = mpsc::channel();
     let mut e = Engine::new(tx.clone(), Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-    let player = Player { tx, shared: e.shared.clone(), likes: e.likes.clone(), dislikes: e.dislikes.clone(), eq: e.eq.clone() };
+    let player = Player { tx, shared: e.shared.clone(), likes: e.likes.clone(), dislikes: e.dislikes.clone(), changes: Default::default(), eq: e.eq.clone() };
     e.loaded = true;
     e.held_pos = Some(10.0);
     e.sh().track = crate::api::parse_track(&serde_json::json!({"id": 1, "title": "seek"}));

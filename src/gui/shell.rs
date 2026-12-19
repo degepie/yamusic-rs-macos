@@ -176,6 +176,16 @@ fn window_maximized(w: &slint::Window) -> bool {
 
 thread_local! {
     static MOVED: Timer = Timer::default();
+    /// Тик интерфейса: 250 мс при игре и загрузке (позиция, караоке), 1 с в покое (страховка и статус Discord).
+    static UI_TICK: Timer = Timer::default();
+    static UI_TICK_FAST: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Переключить частоту тика; таймер перезапускается, только когда режим сменился.
+pub(super) fn retime_tick(fast: bool) {
+    if UI_TICK_FAST.replace(fast) != fast {
+        UI_TICK.with(|t| t.set_interval(Duration::from_millis(if fast { 250 } else { 1000 })));
+    }
 }
 
 /// Окно сдвинули: перерисовать целиком, когда его перестанут двигать.
@@ -762,21 +772,18 @@ fn install_statusbar(ui: &AppWindow, player: &Player) {
             }
         },
         move || {
-            let s = state_player.state();
-            let track = s.track.as_ref().map(|t| {
-                let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
-                (title, t.artists.clone())
+            let (track, id, playing) = state_player.with_state(|s| {
+                let track = s.track.as_ref().map(|t| {
+                    let title = if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) };
+                    (title, t.artists.clone())
+                });
+                (track, s.track.as_ref().map(|t| t.id.clone()), s.playing)
             });
-            let id = s.track.as_ref().map(|t| t.id.clone());
             let cover = platform::nowplaying::COVER
                 .lock()
                 .ok()
                 .and_then(|c| c.as_ref().filter(|(cid, _)| Some(cid) == id.as_ref()).map(|(_, b)| b.clone()));
-            MenuState { track, cover, playing: s.playing }
-        },
-        {
-            let p = player.clone();
-            move || p.state().playing
+            MenuState { track, cover, playing }
         },
     );
 }
@@ -1108,21 +1115,21 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
     let lyric_tick = Timer::default();
     // Запуск (шрифты, иконки, первая страница, обложки) оставляет в куче много освобождённого.
     Timer::single_shot(Duration::from_secs(15), sys::compact_heap);
-    let tick = Timer::default();
-    tick.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+    let every = Duration::from_millis(if UI_TICK_FAST.get() { 250 } else { 1000 });
+    UI_TICK.with(|t| t.start(TimerMode::Repeated, every, move || {
         with_ctx(|c| {
             c.sync_player();
             let ui = c.ui();
             let app = ui.global::<App>();
             let want = app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing();
             if want && !lyric_tick.running() {
-                c.update_lyric_current(c.player.state().position);
+                c.update_lyric_current(c.player.with_state(|s| s.position));
                 lyric_tick.start(TimerMode::Repeated, Duration::from_millis(50), || {
                     with_ctx(|c| {
                         let ui = c.ui();
                         let app = ui.global::<App>();
                         if app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() {
-                            c.update_lyric_current(c.player.state().position);
+                            c.update_lyric_current(c.player.with_state(|s| s.position));
                         }
                     })
                 });
@@ -1130,7 +1137,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 lyric_tick.stop();
             }
         })
-    });
+    }));
 
     // «Как в системе» следит за темой Windows и на ходу. На Linux её отдаёт портал через
     // gdbus, запускать его каждые пару секунд не стоит.
@@ -1172,8 +1179,8 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         });
     });
     #[cfg(windows)]
-    let timers = vec![tick, theme_tick];
+    let timers = vec![theme_tick];
     #[cfg(not(windows))]
-    let timers = vec![tick];
+    let timers = Vec::new();
     timers
 }

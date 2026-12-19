@@ -126,6 +126,9 @@ impl Ctx {
         self.update_source(&s.source);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
+        super::shell::retime_tick(s.playing || s.loading);
+        #[cfg(target_os = "macos")]
+        crate::platform::statusbar::set_playing(s.playing);
         app.set_position(s.position);
         app.set_track_format(s.format.as_str().into());
         app.set_duration(s.duration);
@@ -363,11 +366,14 @@ impl Ctx {
     }
 
     pub(super) fn sync_queue(self: &Rc<Self>, s: &yamusic_core::player::Shared) {
-        let ids: Vec<String> = s.upcoming.iter().map(|t| t.id.clone()).collect();
-        if self.st.borrow().playback.queue_ids == ids {
+        let same = {
+            let st = self.st.borrow();
+            st.playback.queue_ids.len() == s.upcoming.len() && st.playback.queue_ids.iter().zip(s.upcoming.iter()).all(|(a, b)| *a == b.id)
+        };
+        if same {
             return;
         }
-        self.st.borrow_mut().playback.queue_ids = ids;
+        self.st.borrow_mut().playback.queue_ids = s.upcoming.iter().map(|t| t.id.clone()).collect();
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_queue(self.track_model(&s.upcoming));
@@ -490,7 +496,7 @@ impl Ctx {
             "results" => self.st.borrow().search.results.get(i).cloned(),
             "history" => self.history_track(i),
             "track-card" => self.track_card_similar(i),
-            "queue" => self.player.state().upcoming.get(i).cloned(),
+            "queue" => self.player.with_state(|s| s.upcoming.get(i).cloned()),
             "now" => self.player.state().track,
             "likes-preview" => {
                 let data = self.collection()?;

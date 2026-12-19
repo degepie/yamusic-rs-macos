@@ -794,11 +794,14 @@ impl Ctx {
     pub(in crate::gui) fn update_chart_current(&self) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        let s = self.player.state();
         let (id, _) = self.chart_id();
-        let same = matches!(&s.source, Source::List { kind: ListKind::Playlist, id: current, .. } if *current == id);
+        // Вызывается на каждый sync_player: без копии всего состояния.
+        let (same, track) = self.player.with_state(|s| {
+            let same = matches!(&s.source, Source::List { kind: ListKind::Playlist, id: current, .. } if *current == id);
+            (same, s.track.as_ref().filter(|_| same).map(|t| t.id.clone()))
+        });
         app.set_chart_source(same);
-        let cur = if same { s.track.as_ref().and_then(|t| LS.with(|l| l.borrow().chart_tracks.iter().position(|x| x.id == t.id))) } else { None };
+        let cur = track.and_then(|tid| LS.with(|l| l.borrow().chart_tracks.iter().position(|x| x.id == tid)));
         app.set_chart_current(cur.map_or(-1, |i| i as i32));
     }
 

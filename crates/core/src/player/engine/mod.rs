@@ -30,6 +30,9 @@ use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction
 
 use reactions::ReactionWrite;
 
+/// Сколько ближайших треков очереди видит UI.
+const UPCOMING: usize = 30;
+
 /// Как часто записывать позицию играющего трека в Ynison. Смена трека, пауза, продолжение,
 /// перемотка и выход публикуются сразу (`publish_soon`, `Cmd::Leave`), каждая запись — два новых
 /// websocket; повтор нужен только длинным трекам и подкастам на случай падения.
@@ -164,7 +167,7 @@ impl Engine {
 
     pub(super) fn run(mut self, rx: Receiver<Msg>) {
         loop {
-            match rx.recv_timeout(Duration::from_millis(200)) {
+            match rx.recv_timeout(self.tick_wait()) {
                 Ok(msg) => {
                     self.handle(msg);
                     self.sync();
@@ -175,6 +178,19 @@ impl Engine {
             }
             self.tick();
         }
+    }
+
+    /// Через сколько нужен следующий `tick`: 200 мс, пока что-то идёт или грузится, иначе 1 с, но не позже ближайшего срока.
+    /// Всё остальное (команды, загрузки, ответы сети) приходит сообщением и будит цикл само.
+    fn tick_wait(&self) -> Duration {
+        let busy = !self.paused || self.fading.is_some() || self.sh().loading;
+        let mut wait = Duration::from_millis(if busy { 200 } else { 1000 });
+        let now = Instant::now();
+        let deadlines = [self.ynison_due, self.wave.retry_at, self.account_retry.filter(|_| self.api.is_some()).map(|(at, _)| at)];
+        for at in deadlines.into_iter().flatten() {
+            wait = wait.min(at.saturating_duration_since(now));
+        }
+        wait.max(Duration::from_millis(20))
     }
 
     pub(super) fn sh(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -236,7 +252,6 @@ impl Engine {
     pub(super) fn sync(&mut self) {
         let playing = self.loaded && !self.paused && self.sink().map(|s| !s.is_paused()).unwrap_or(false);
         let pos = if self.loaded { self.pos() } else { 0.0 };
-        let upcoming = self.q.upcoming(30);
         let mut s = self.shared.lock().unwrap();
         s.playing = playing;
         s.paused = self.paused;
@@ -246,7 +261,11 @@ impl Engine {
         s.volume = self.volume;
         s.repeat = self.q.repeat;
         s.shuffle = self.q.shuffle;
-        s.upcoming = upcoming;
+        // Очередь меняется в десятке мест, поэтому не счётчик ревизий, а сверка id: треки клонируются, только когда список другой.
+        let same = s.upcoming.len() == self.q.queue.len().min(UPCOMING) && s.upcoming.iter().zip(&self.q.queue).all(|(a, b)| a.id == b.id);
+        if !same {
+            s.upcoming = self.q.upcoming(UPCOMING);
+        }
     }
 
     fn tick(&mut self) {

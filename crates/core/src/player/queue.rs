@@ -1,6 +1,7 @@
 //! Чистая логика очереди воспроизведения: шаффл, повторы, история и фильтр треков 18+.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use crate::api::Track;
 
@@ -244,7 +245,7 @@ impl QueueState {
         Some(p)
     }
 
-    pub fn upcoming(&self, limit: usize) -> Vec<Track> {
+    pub fn upcoming(&self, limit: usize) -> Arc<[Track]> {
         self.queue.iter().take(limit).cloned().collect()
     }
 
