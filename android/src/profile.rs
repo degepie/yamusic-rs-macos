@@ -232,7 +232,7 @@ fn apply_theme(ui: &App) {
 
 fn check_updates(ui: &App) {
     let weak = ui.as_weak();
-    std::thread::spawn(move || match update::check(APP) {
+    std::thread::spawn(move || match update::check(APP, None) {
         Ok(Some(r)) => {
             let _ = slint::invoke_from_event_loop(move || {
                 RELEASE_PAGE.with(|p| *p.borrow_mut() = r.page);

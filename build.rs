@@ -20,7 +20,9 @@ fn main() {
 }
 
 /// Версия для людей: версия пакета, «dev» форка и коммит сборки — `1.2.1 · dev 664a533`.
-/// В коде — `env!("BUILD_VERSION")`. Без git остаётся `1.2.1 · dev`.
+/// В коде — `env!("BUILD_VERSION")`. Без git остаётся `1.2.1 · dev`. Полный SHA коммита —
+/// `env!("BUILD_COMMIT")`: по нему обновлялка сверяется с nightly. Пустой без git и при
+/// незакоммиченных правках: такую сборку обновлялка не трогает.
 fn build_version() {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
@@ -36,6 +38,9 @@ fn build_version() {
         None => format!("{pkg} · dev"),
     };
     println!("cargo:rustc-env=BUILD_VERSION={version}");
+    let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_none_or(|s| !s.is_empty());
+    let commit = if dirty { None } else { git(&["rev-parse", "HEAD"]) };
+    println!("cargo:rustc-env=BUILD_COMMIT={}", commit.unwrap_or_default());
     // Новый коммит — новая версия: пересобрать, когда сдвинулся HEAD или ветка.
     for path in ["HEAD", "packed-refs"] {
         if let Some(p) = git(&["rev-parse", "--git-path", path]) {

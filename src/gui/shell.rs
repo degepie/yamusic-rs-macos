@@ -420,7 +420,7 @@ pub(super) fn clear_update() {
 /// Спросить GitHub (долго, звать из фонового потока) и показать итог: новый релиз — тост
 /// «Доступна версия …», в настройках под «Проверить обновления» — что вышло и когда (#128).
 fn check_updates(weak: &slint::Weak<AppWindow>) {
-    let res = yamusic_core::update::check(crate::platform::update::APP);
+    let res = crate::platform::update::check();
     if let Err(e) = &res {
         log(format!("обновления: {e}"));
     }
@@ -430,7 +430,7 @@ fn check_updates(weak: &slint::Weak<AppWindow>) {
         app.set_update_failed(res.is_err());
         let status = match res {
             Ok(Some(r)) => {
-                app.set_update_can_install(cfg!(windows) && r.exe.is_some());
+                app.set_update_can_install(crate::platform::update::install_supported() && r.file.is_some());
                 app.set_update_version(r.version.clone().into());
                 let status = format!("Проверено в {time}: доступна версия {}", r.version);
                 UPDATE.with(|u| *u.borrow_mut() = Some(r));
@@ -476,7 +476,7 @@ pub(super) fn start_updates(ui: &AppWindow) {
     });
     ui.global::<App>().on_update_changes(|| {
         if let Some(r) = UPDATE.with(|u| u.borrow().clone()) {
-            sys::open_url(&yamusic_core::update::changes_url(crate::platform::update::APP, &r.version));
+            sys::open_url(&r.changes);
         }
     });
     ui.global::<App>().on_update_install(|| {
@@ -484,7 +484,7 @@ pub(super) fn start_updates(ui: &AppWindow) {
         let notify_only = CTX.with(|c| {
             c.borrow().as_ref().is_some_and(|c| c.st.borrow().cfg.update_notify_only)
         });
-        if notify_only || !cfg!(windows) || r.exe.is_none() {
+        if notify_only || !crate::platform::update::install_supported() || r.file.is_none() {
             sys::open_url(&r.page);
             return;
         }

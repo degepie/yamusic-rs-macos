@@ -20,18 +20,23 @@ pub struct AppInfo<'a> {
     pub repository: &'a str,
 }
 
+/// Файл релиза для самообновления: адрес, размер и SHA-256 из ответа GitHub.
+#[derive(Clone, Debug)]
+pub struct Asset {
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Release {
     pub version: String,
     /// Страница релиза на GitHub (или ссылка на APK для Android).
     pub page: String,
-    /// Exe: адрес, размер и SHA-256. Нет — обновить можно только руками.
-    pub exe: Option<(String, u64, String)>,
-}
-
-/// Страница GitHub Release с изменениями в новой версии.
-pub fn changes_url(app: AppInfo<'_>, version: &str) -> String {
-    format!("{}/releases/tag/v{version}", app.repository)
+    /// «Что изменилось»: страница тега или сравнение запущенного коммита с новым.
+    pub changes: String,
+    /// Файл для самообновления (exe, AppImage, бинарник, zip с .app). Нет — обновить можно только руками.
+    pub file: Option<Asset>,
 }
 
 /// GET на общем клиенте процесса с обязательным для GitHub API заголовком User-Agent.
@@ -75,16 +80,18 @@ pub fn next_check() -> Duration {
     POLL.max(Duration::from_secs(RETRY_AT.load(Ordering::Relaxed).saturating_sub(unix_now())))
 }
 
-/// Последний релиз, если он новее запущенной версии.
-pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
+fn api(app: AppInfo<'_>) -> String {
+    app.repository.replace("https://github.com/", "https://api.github.com/repos/")
+}
+
+/// JSON ответа GitHub API. None — 404 (нет релиза, коммита или тега).
+fn fetch(app: AppInfo<'_>, url: &str) -> Result<Option<serde_json::Value>, String> {
     // Пока лимит не сброшен, GitHub всё равно ответит 403: запрос не тратим.
     let at = RETRY_AT.load(Ordering::Relaxed);
     if at > unix_now() {
         return Err(limited(at));
     }
-    let api = app.repository.replace("https://github.com/", "https://api.github.com/repos/");
-    let resp = get(app, &format!("{api}/releases/latest")).send().map_err(|e| crate::config::chain(&e))?;
-    // 404 — релизов ещё нет.
+    let resp = get(app, url).send().map_err(|e| crate::config::chain(&e))?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -95,7 +102,34 @@ pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
         }
         return Err(format!("GitHub: HTTP {}", resp.status()));
     }
-    let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
+    resp.json().map(Some).map_err(|e| e.to_string())
+}
+
+/// Файл релиза с таким именем. Без суммы SHA-256 (`digest`) не годится: скачанное не с чем сверить.
+fn asset(release: &serde_json::Value, name: &str) -> Option<Asset> {
+    let a = release.get("assets")?.as_array()?.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(name))?;
+    Some(Asset {
+        url: a.get("browser_download_url")?.as_str()?.to_string(),
+        size: a.get("size")?.as_u64()?,
+        sha256: a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase(),
+    })
+}
+
+/// Страница релиза из ответа: браузер системы откроет её, только если это https.
+fn page(app: AppInfo<'_>, release: &serde_json::Value) -> String {
+    release
+        .get("html_url")
+        .and_then(|u| u.as_str())
+        .and_then(crate::api::client::browser_url)
+        .unwrap_or_else(|| app.repository.to_string())
+}
+
+/// Последний релиз, если он новее запущенной версии. `file` — имя файла для самообновления.
+pub fn check(app: AppInfo<'_>, file: Option<&str>) -> Result<Option<Release>, String> {
+    let Some(v) = fetch(app, &format!("{}/releases/latest", api(app)))? else {
+        // Релизов ещё нет.
+        return Ok(None);
+    };
     let tag = v.get("tag_name").and_then(|t| t.as_str()).ok_or("в релизе нет версии")?;
     let (Some(latest), Some(current)) = (parse_version(tag), parse_version(app.version)) else {
         return Err(format!("непонятная версия {tag}"));
@@ -103,31 +137,57 @@ pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
     if latest <= current {
         return Ok(None);
     }
-    let exe_asset = format!("{}.exe", app.name);
     let apk_asset = format!("{}-arm64-v8a.apk", app.name);
-    // На Linux exe не нужен: новый пакет ставится со страницы релиза.
-    let assets = v.get("assets").and_then(|a| a.as_array()).filter(|_| cfg!(windows));
-    let exe = assets.and_then(|assets| {
-        let a = assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(exe_asset.as_str()))?;
-        let url = a.get("browser_download_url")?.as_str()?.to_string();
-        let size = a.get("size")?.as_u64()?;
-        let sha = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
-        Some((url, size, sha))
-    });
     let apk = v
         .get("assets")
         .and_then(|a| a.as_array())
         .filter(|_| cfg!(target_os = "android"))
         .and_then(|assets| assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(apk_asset.as_str())))
-        .and_then(|a| a.get("browser_download_url")?.as_str());
+        .and_then(|a| a.get("browser_download_url")?.as_str())
+        .and_then(crate::api::client::browser_url);
+    let version = tag.trim_start_matches('v').to_string();
     Ok(Some(Release {
-        version: tag.trim_start_matches('v').to_string(),
-        // Страницу откроет браузер системы: адрес из ответа берём, только если это https.
-        page: apk
-            .or_else(|| v.get("html_url").and_then(|u| u.as_str()))
-            .and_then(crate::api::client::browser_url)
-            .unwrap_or_else(|| app.repository.to_string()),
-        exe,
+        changes: format!("{}/releases/tag/v{version}", app.repository),
+        version,
+        page: apk.unwrap_or_else(|| page(app, &v)),
+        file: file.and_then(|name| asset(&v, name)),
+    }))
+}
+
+/// Тег пререлиза со сборкой головы ветки dev: CI пересоздаёт его на каждый push (dev.yml).
+pub const NIGHTLY: &str = "nightly";
+
+/// Полный SHA коммита: 40 шестнадцатеричных знаков.
+fn is_sha(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Сборка nightly, если она новее запущенной: её коммит впереди коммита сборки `commit`
+/// (сравнение GitHub, статус `ahead`). Коммит, которого нет на GitHub (местная сборка
+/// с непушнутыми правками), и сборка новее nightly обновления не ждут. Сборка без коммита
+/// (без git, из архива исходников, с незакоммиченными правками) — тоже: сравнивать не с чем.
+pub fn check_nightly(app: AppInfo<'_>, commit: &str, file: Option<&str>) -> Result<Option<Release>, String> {
+    if !is_sha(commit) {
+        return Ok(None);
+    }
+    let Some(v) = fetch(app, &format!("{}/releases/tags/{NIGHTLY}", api(app)))? else {
+        return Ok(None);
+    };
+    let target = v.get("target_commitish").and_then(|t| t.as_str()).filter(|t| is_sha(t)).ok_or("у nightly нет коммита")?;
+    if target.eq_ignore_ascii_case(commit) {
+        return Ok(None);
+    }
+    let Some(cmp) = fetch(app, &format!("{}/compare/{commit}...{target}", api(app)))? else {
+        return Ok(None);
+    };
+    if cmp.get("status").and_then(|s| s.as_str()) != Some("ahead") {
+        return Ok(None);
+    }
+    Ok(Some(Release {
+        version: format!("dev {}", &target[..7]),
+        page: page(app, &v),
+        changes: format!("{}/compare/{}...{}", app.repository, &commit[..7], &target[..7]),
+        file: file.and_then(|name| asset(&v, name)),
     }))
 }
 
@@ -141,6 +201,27 @@ mod tests {
         assert_eq!(parse_version("1.10"), Some((1, 10, 0)));
         assert!(parse_version("v0.10.0") > parse_version("0.9.9"));
         assert_eq!(parse_version("latest"), None);
+    }
+
+    #[test]
+    fn assets() {
+        let v = serde_json::json!({"assets": [
+            {"name": "a.zip", "browser_download_url": "https://x/a.zip", "size": 5, "digest": "sha256:ABCD"},
+            {"name": "b.zip", "browser_download_url": "https://x/b.zip", "size": 7},
+        ]});
+        let a = asset(&v, "a.zip").unwrap();
+        assert_eq!((a.url.as_str(), a.size, a.sha256.as_str()), ("https://x/a.zip", 5, "abcd"));
+        // Без digest сверять не с чем.
+        assert!(asset(&v, "b.zip").is_none());
+        assert!(asset(&v, "c.zip").is_none());
+    }
+
+    #[test]
+    fn shas() {
+        assert!(is_sha("8728bec1d0e0f9a3b2c4d5e6f708192a3b4c5d6e"));
+        assert!(!is_sha("8728bec"));
+        assert!(!is_sha("dev"));
+        assert!(!is_sha(""));
     }
 
     #[test]
