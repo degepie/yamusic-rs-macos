@@ -289,6 +289,26 @@ pub(super) fn apply_mode(ui: &AppWindow, lite: bool) {
 }
 
 
+#[cfg(target_os = "macos")]
+fn restore_window_mode(ui: &AppWindow) {
+    let app = ui.global::<App>();
+    let w = ui.window();
+    if app.get_mini() {
+        w.with_winit_window(|ww| {
+            ww.set_decorations(false);
+            ww.set_min_inner_size(Some(if app.get_classic() {
+                winit::dpi::LogicalSize::new(150.0, 150.0)
+            } else {
+                winit::dpi::LogicalSize::new(320.0, 88.0)
+            }));
+        });
+        sys::mini_corners(w, true);
+        sys::mini_blur(w, true);
+    } else if app.get_maximized() && !w.is_maximized() {
+        w.set_maximized(true);
+    }
+}
+
 /// Окно winit создаётся не сразу после `show()` (до запуска цикла событий и с OpenGL),
 /// поэтому масштаб и прочее применяются, когда окно появится.
 fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u32) {
@@ -304,6 +324,10 @@ fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u32) {
         sys::prepare(ui.window());
         sync_decorations(&ui);
         keep_on_screen(ui.window());
+        // macOS: скрытое окно удалено, новое получает только размер и место. Вернуть то, что
+        // приложение задавало окну само: плашку (без рамки, с размытием) и развёрнутость.
+        #[cfg(target_os = "macos")]
+        restore_window_mode(&ui);
     }
     sys::raise(ui.window());
     Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
@@ -917,9 +941,12 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
     #[cfg(target_os = "macos")]
     {
         let weak = ui.as_weak();
+        let pl = places.clone();
         app.on_close(move || {
             if let Some(ui) = weak.upgrade() {
                 if sys::created(ui.window()) {
+                    // Окно после скрытия удаляется: место и размер запоминаем, пока оно есть.
+                    save_places(&ui, &pl);
                     sys::hide(ui.window());
                     sys::trim_memory();
                     return;
