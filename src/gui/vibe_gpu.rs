@@ -77,6 +77,9 @@ thread_local! {
     /// Видеокарта пятно не рисует: окно ушло на программную отрисовку или ни один шейдер не
     /// собрался. Тогда «Движение волны» выключается, процессор пятно не считает.
     static LOST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Плавный ресайз уже настроен у слоя Metal нынешнего окна. На macOS закрытое окно
+    /// удаляется, у нового свой слой: сброс в `RenderingTeardown`.
+    static SMOOTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Пятно может рисовать видеокарта. Нет — значит, остаётся неподвижная картинка. Пока ищется
@@ -111,8 +114,11 @@ pub(super) fn attach(ui: &AppWindow) {
     let weak = ui.as_weak();
     let result = ui.window().set_rendering_notifier(move |stage, api| match stage {
         RenderingState::RenderingTeardown => {
+            SMOOTH.set(false);
             GPU.with_borrow_mut(|g| {
                 g.painter = None;
+                // Новое окно (на macOS — после закрытия) снова собирает родной шейдер, а не свой перенос.
+                g.original_tried = false;
                 g.shown = false;
                 g.pending = None;
                 if let Some(v) = &g.vibe {
@@ -128,7 +134,6 @@ pub(super) fn attach(ui: &AppWindow) {
             // Слой Metal появляется с первым кадром: тогда и настраиваем плавный ресайз.
             #[cfg(target_os = "macos")]
             {
-                thread_local! { static SMOOTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
                 if !SMOOTH.replace(true) {
                     if let Some(ui) = weak.upgrade() {
                         crate::platform::sys::smooth_resize(ui.window());

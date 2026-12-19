@@ -250,7 +250,10 @@ fn keep_on_screen(w: &slint::Window) {
     let fix = w
         .with_winit_window(|ww| {
             let p = ww.outer_position().ok()?;
-            let seen = ww.available_monitors().any(|m| {
+            // Список мониторов бывает пуст (macOS при заблокированном экране): судить не о чем.
+            let mut monitors = ww.available_monitors().peekable();
+            monitors.peek()?;
+            let seen = monitors.any(|m| {
                 let (mp, ms) = (m.position(), m.size());
                 (mp.x..mp.x + ms.width as i32).contains(&(p.x + 100)) && (mp.y..mp.y + ms.height as i32).contains(&(p.y + 20))
             });
@@ -290,9 +293,18 @@ pub(super) fn apply_mode(ui: &AppWindow, lite: bool) {
 
 
 #[cfg(target_os = "macos")]
+thread_local! {
+    /// Где было окно, когда его закрыли (и удалили).
+    static CLOSED_AT: Cell<Option<slint::PhysicalPosition>> = const { Cell::new(None) };
+}
+
+#[cfg(target_os = "macos")]
 fn restore_window_mode(ui: &AppWindow) {
     let app = ui.global::<App>();
     let w = ui.window();
+    if let Some(p) = CLOSED_AT.take() {
+        w.set_position(p);
+    }
     if app.get_mini() {
         w.with_winit_window(|ww| {
             ww.set_decorations(false);
@@ -323,11 +335,11 @@ fn finish_reveal(weak: slint::Weak<AppWindow>, first: bool, tries: u32) {
         apply_ui_scale(&ui);
         sys::prepare(ui.window());
         sync_decorations(&ui);
-        keep_on_screen(ui.window());
-        // macOS: скрытое окно удалено, новое получает только размер и место. Вернуть то, что
-        // приложение задавало окну само: плашку (без рамки, с размытием) и развёрнутость.
+        // macOS: закрытое окно удалено, новое Slint ставит в центр с прежним размером. Вернуть
+        // место, плашку (без рамки, с размытием) и развёрнутость; на экран — уже после.
         #[cfg(target_os = "macos")]
         restore_window_mode(&ui);
+        keep_on_screen(ui.window());
     }
     sys::raise(ui.window());
     Timer::single_shot(Duration::from_millis(150), || with_ctx(|c| full_repaint(&c.ui())));
@@ -947,6 +959,8 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 if sys::created(ui.window()) {
                     // Окно после скрытия удаляется: место и размер запоминаем, пока оно есть.
                     save_places(&ui, &pl);
+                    // Новое окно Slint ставит в центр экрана: место вернёт `restore_window_mode`.
+                    CLOSED_AT.set(window_pos(ui.window()));
                     sys::hide(ui.window());
                     sys::trim_memory();
                     return;
