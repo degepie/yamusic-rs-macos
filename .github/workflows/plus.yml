@@ -1,6 +1,6 @@
 # Сборки форка yamusic-rs-macos (ветка plus) и значки на главной.
 #
-# push в plus и ручной запуск: .app для macOS (Apple Silicon) и AppImage для Linux x86_64,
+# push в plus и ручной запуск: .app для macOS (Apple Silicon и Intel, отдельные сборки) и AppImage для Linux x86_64,
 # затем пререлиз nightly с этими файлами — ссылки «скачать» в README ведут на него.
 # Каждую ночь и при каждом запуске: сверка с оригиналом (SpolzerMod/yamusic-rs, main) —
 # на сколько коммитов отстали и сливается ли без конфликтов. Значки пишутся JSON-файлами
@@ -56,43 +56,51 @@ jobs:
     # Новый push отменяет сборку прошлого; отменяем только сборки, не выпуск и не значки:
     # отмена всего прогона убила бы nightly между delete и create.
     concurrency:
-      group: plus-build-macos-${{ github.ref }}
+      group: plus-build-macos-${{ matrix.arch }}-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+          - target: x86_64-apple-darwin
+            arch: x86_64
     # arm64-раннеры macOS у GitHub в дефиците (17.12.2026 задания дважды сняты из очереди),
-    # поэтому собираем на Intel-раннере кросс-компиляцией под Apple Silicon.
+    # поэтому обе сборки идут на Intel-раннере: x86_64 — родная, Apple Silicon — кросс-компиляцией.
     runs-on: macos-15-intel
     env:
-      CARGO_BUILD_TARGET: aarch64-apple-darwin
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/plus' }}
+          key: ${{ matrix.target }}
       # Сертификата в CI нет — macapp.sh оставляет ad-hoc-подпись компоновщика.
       - run: PROFILE=release sh tools/macapp.sh
       # ditto сохраняет права и симлинки бандла; zip из upload-artifact их теряет.
       - name: Архив .app
-        run: ditto -c -k --keepParent "target/macos/Яндекс Музыка RS.app" target/macos/yamusic-rs-macos-arm64.zip
+        run: ditto -c -k --keepParent "target/macos/Яндекс Музыка RS.app" target/macos/yamusic-rs-macos-${{ matrix.arch }}.zip
       - name: Проверка архитектуры
         run: |
-          lipo -archs "target/macos/Яндекс Музыка RS.app/Contents/MacOS/yamusic-rs" | grep -qx arm64
+          lipo -archs "target/macos/Яндекс Музыка RS.app/Contents/MacOS/yamusic-rs" | grep -qx ${{ matrix.arch }}
           codesign -dv "target/macos/Яндекс Музыка RS.app/Contents/MacOS/yamusic-rs" 2>&1 | grep -E 'Signature|Identifier'
       - name: Образ .dmg
         run: sh tools/macdmg.sh
-      - run: shasum -a 256 target/macos/yamusic-rs-macos-arm64.zip target/macos/yamusic-rs-macos-arm64.dmg
+      - run: shasum -a 256 target/macos/yamusic-rs-macos-${{ matrix.arch }}.zip target/macos/yamusic-rs-macos-${{ matrix.arch }}.dmg
       - uses: actions/upload-artifact@v7
         with:
-          name: macos-arm64
+          name: macos-${{ matrix.arch }}
           # Без archive: false — иначе download-artifact распакует наш zip в папку .app.
-          path: target/macos/yamusic-rs-macos-arm64.zip
+          path: target/macos/yamusic-rs-macos-${{ matrix.arch }}.zip
           retention-days: 3
       - uses: actions/upload-artifact@v7
         with:
-          name: macos-arm64-dmg
-          path: target/macos/yamusic-rs-macos-arm64.dmg
+          name: macos-${{ matrix.arch }}-dmg
+          path: target/macos/yamusic-rs-macos-${{ matrix.arch }}.dmg
           archive: false
           retention-days: 3
 
@@ -150,6 +158,8 @@ jobs:
             echo
             echo "- \`yamusic-rs-macos-arm64.dmg\` — образ для Mac на Apple Silicon (macOS 11+): открыть и перетащить приложение в «Программы»."
             echo "- \`yamusic-rs-macos-arm64.zip\` — «Яндекс Музыка RS.app» для Mac на Apple Silicon (macOS 11+), то же в zip."
+            echo "- \`yamusic-rs-macos-x86_64.dmg\` — то же для Mac на Intel (macOS 11+)."
+            echo "- \`yamusic-rs-macos-x86_64.zip\` — «Яндекс Музыка RS.app» для Mac на Intel (macOS 11+), то же в zip."
             echo "  Подпись ad-hoc: после установки один раз \`xattr -dr com.apple.quarantine \"Яндекс Музыка RS.app\"\`."
             echo "- \`yamusic-rs-x86_64.AppImage\` — Linux x86_64 с фиксом зависания на Wayland."
             echo
