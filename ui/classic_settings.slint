@@ -1,6 +1,6 @@
 // Классические «Настройки» (SettingsPage) и «Профиль» (AccountPage): элементы управления Windows 10.
 
-import { Cover, Icon, ScrollBar } from "widgets.slint";
+import { Cover, Icon, ScrollBar, Field } from "widgets.slint";
 import { App, T } from "state.slint";
 import { Classic, ClassicLabel, CIcons, Combo, PageTitle } from "classic_base.slint";
 
@@ -141,6 +141,41 @@ component SwitchItem inherits VerticalLayout {
         Note { text: root.desc; }
     }
     @children
+}
+
+// Поле личного токена Musixmatch: маска как у пароля, сохранение по Enter и при уходе фокуса.
+component TokenField inherits Rectangle {
+    width: 258px;
+    height: 32px;
+    background: Classic.page-bg;
+    border-width: 1px;
+    border-color: Classic.sub;
+    if App.musixmatch-token == "": ClassicLabel {
+        x: 8px;
+        width: parent.width - 16px;
+        text: T.t("Токен Musixmatch (личный)");
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.sub;
+    }
+    field := Field {
+        x: 8px;
+        width: parent.width - 16px;
+        text <=> App.musixmatch-token;
+        input-type: InputType.password;
+        font-family: Classic.font;
+        font-size: 14px;
+        color: Classic.fg;
+        vertical-alignment: center;
+        accepted => { App.setting("mxm-token:" + self.text); }
+    }
+    property <bool> focused: field.has-focus;
+    changed focused => {
+        if !self.focused {
+            App.setting("mxm-token:" + field.text);
+        }
+    }
 }
 
 // Slider: дорожка 2, бегунок 8×24, справа значение в секундах.
@@ -304,9 +339,18 @@ export component ClassicSettings inherits Rectangle {
                     }
                     SwitchItem {
                         title: T.t("Искать тексты на других сервисах");
-                        desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB, Genius и NetEase");
+                        desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB, Genius и NetEase, а с токеном — и на Musixmatch");
                         on: App.lyrics-ext;
                         clicked => { App.setting("lyrics-ext"); }
+                    }
+                    if App.lyrics-ext: VerticalLayout {
+                        padding-bottom: 32px;
+                        TokenField {}
+                        HorizontalLayout {
+                            alignment: start;
+                            padding-top: 10px;
+                            Note { text: T.t("Необязательно. Токен пользователя из десктопного приложения Musixmatch — под вашу ответственность: это неофициальный доступ, он может нарушать условия сервиса"); }
+                        }
                     }
                     SwitchItem {
                         title: T.t("Меньше ИИ");

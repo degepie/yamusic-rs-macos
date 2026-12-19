@@ -1,4 +1,4 @@
-//! Тексты песен со сторонних сервисов, когда у Яндекса текста нет: LRCLIB, потом Genius, потом NetEase.
+//! Тексты песен со сторонних сервисов, когда у Яндекса текста нет: LRCLIB, потом Genius, потом NetEase, потом (с личным токеном) Musixmatch.
 //! Наружу уходят только название, исполнитель, альбом и длительность трека. Любая сетевая ошибка —
 //! «текста нет»: показ текста из-за неё не ломается.
 
@@ -73,7 +73,11 @@ impl Track {
     /// Ключ net_store с текстом трека. С поиском на других сервисах в ключе едут метаданные.
     pub fn lyrics_key(&self) -> String {
         if self.external_lyrics() {
-            format!("lyrics:{}", Meta::from_track(self).encode())
+            // Номер токена Musixmatch в ключе: со сменой токена старое «текста нет» не подходит.
+            match super::musixmatch::generation() {
+                0 => format!("lyrics:{}", Meta::from_track(self).encode()),
+                g => format!("lyrics:{}{FIELD}mx{g}", Meta::from_track(self).encode()),
+            }
         } else {
             format!("lyrics:{}", self.id)
         }
@@ -103,12 +107,12 @@ fn is_empty(l: &Lyrics) -> bool {
     l.synced.is_empty() && l.text.iter().all(|s| s.trim().is_empty())
 }
 
-/// LRCLIB, затем Genius, затем NetEase.
+/// LRCLIB, затем Genius, затем NetEase, затем Musixmatch (только с токеном пользователя).
 pub fn find(m: &Meta) -> Option<Lyrics> {
     if m.title.trim().is_empty() || m.primary().is_empty() {
         return None;
     }
-    lrclib(m).or_else(|| genius_lyrics(m)).or_else(|| super::netease::lyrics(m))
+    lrclib(m).or_else(|| genius_lyrics(m)).or_else(|| super::netease::lyrics(m)).or_else(|| super::musixmatch::lyrics(m))
 }
 
 // ---------- LRCLIB ----------

@@ -1,7 +1,7 @@
 // Меню профиля (в стиле Яндекс ID), страница настроек и экран входа по коду.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, NavCircle, PillButton, ScrollBar, Label } from "widgets.slint";
+import { Icons, Icon, Cover, NavCircle, PillButton, ScrollBar, Label, Field } from "widgets.slint";
 import { T, App } from "state.slint";
 
 // Меню профиля — окно Яндекс ID оригинала (iframe yandex.ru/user-id): 320 в ширину,
@@ -262,6 +262,37 @@ component SettingItem inherits Rectangle {
     TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Поле личного токена Musixmatch: маска как у пароля, сохранение по Enter и при уходе фокуса.
+component TokenField inherits Rectangle {
+    height: 32px;
+    border-radius: 8px;
+    background: Theme.controls-color-secondary-default-enabled;
+    if App.musixmatch-token == "": Label {
+        x: 12px;
+        width: parent.width - 24px;
+        text: T.t("Токен Musixmatch (личный)");
+        vertical-alignment: center;
+        font-size: 14px;
+        color: Theme.controls-color-secondary-on-outline-enabled-variant;
+    }
+    field := Field {
+        x: 12px;
+        width: parent.width - 24px;
+        text <=> App.musixmatch-token;
+        input-type: InputType.password;
+        font-size: 14px;
+        color: Theme.controls-color-primary-text-enabled-variant;
+        vertical-alignment: center;
+        accepted => { App.setting("mxm-token:" + self.text); }
+    }
+    property <bool> focused: field.has-focus;
+    changed focused => {
+        if !self.focused {
+            App.setting("mxm-token:" + field.text);
+        }
     }
 }
 
@@ -607,10 +638,22 @@ export component SettingsPage inherits Rectangle {
             }
             SettingItem {
                 title: T.t("Искать тексты на других сервисах");
-                desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB, Genius и NetEase");
+                desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB, Genius и NetEase, а с токеном — и на Musixmatch");
                 toggle: true;
                 on: App.lyrics-ext;
                 clicked => { App.setting("lyrics-ext"); }
+            }
+            if App.lyrics-ext: VerticalLayout {
+                spacing: 6px;
+                TokenField {}
+                Label {
+                    width: parent.width;
+                    wrap: word-wrap;
+                    text: T.t("Необязательно. Токен пользователя из десктопного приложения Musixmatch — под вашу ответственность: это неофициальный доступ, он может нарушать условия сервиса");
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
             }
             SettingItem {
                 title: T.t("Меньше ИИ");

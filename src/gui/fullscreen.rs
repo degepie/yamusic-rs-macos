@@ -10,7 +10,7 @@ use yamusic_core::player::Cmd;
 use super::{with_ctx, App, Ctx, LyricLine};
 
 /// Сторонние источники текста (`Lyrics.source` у них — имя сервиса, а не правообладатель).
-const EXTERNAL_LYRICS: &[&str] = &["LRCLIB", "Genius", "NetEase"];
+const EXTERNAL_LYRICS: &[&str] = &["LRCLIB", "Genius", "NetEase", "Musixmatch"];
 
 impl Ctx {
     // ---------- полноэкранный плеер ----------

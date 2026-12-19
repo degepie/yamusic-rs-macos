@@ -58,7 +58,13 @@ pub struct Config {
     pub download_dir: String,
     /// Скачивать FLAC, если он есть у трека.
     pub download_flac: bool,
-    /// Искать текст песни на других сервисах (LRCLIB, Genius, NetEase), если у Яндекса его нет.
+    /// Личный токен Musixmatch в памяти. На диске только в защищённом хранилище (`musixmatch_sealed`),
+    /// открытым текстом в config.json не попадает никогда.
+    #[serde(skip)]
+    pub musixmatch_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    musixmatch_sealed: Option<String>,
+    /// Искать текст песни на других сервисах (LRCLIB, Genius, NetEase, а с токеном и Musixmatch), если у Яндекса его нет.
     pub lyrics_ext: bool,
     /// Громкость в децибелах, а не квадратом положения ползунка.
     pub log_volume: bool,
@@ -107,6 +113,8 @@ impl Default for Config {
             token: None,
             refresh_token: None,
             token_sealed: None,
+            musixmatch_token: None,
+            musixmatch_sealed: None,
             refresh_sealed: None,
             token_plain: None,
             token_expires: None,
@@ -253,6 +261,7 @@ impl Config {
         let sec = secrets();
         c.token = c.token_sealed.as_deref().and_then(sec.open);
         c.refresh_token = c.refresh_sealed.as_deref().and_then(sec.open);
+        c.musixmatch_token = c.musixmatch_sealed.as_deref().and_then(sec.open);
         if c.token.is_none() && c.token_sealed.is_some() {
             log("сохранённый токен не прочитался (другая учётная запись, связка ключей заперта или в ней нет записи?) — нужно войти заново");
         }
@@ -302,6 +311,10 @@ impl Config {
         if let Some(t) = &self.refresh_token {
             disk.refresh_sealed = (sec.seal)("refresh", t);
         }
+        // Токен Musixmatch открытым текстом на диск не пишется: нет защищённого места — живёт до выхода.
+        if let Some(t) = &self.musixmatch_token {
+            disk.musixmatch_sealed = (sec.seal)("musixmatch", t);
+        }
         // Спрятать некуда (Linux без связки ключей) — открытым текстом, в файле только для владельца.
         disk.token_plain = if disk.token_sealed.is_none() { self.token.clone() } else { None };
         if let Ok(s) = serde_json::to_string_pretty(&disk) {
@@ -318,6 +331,18 @@ impl Config {
         self.token = None;
         self.token_sealed = None;
         (secrets().forget)("token");
+    }
+
+    /// Новый токен Musixmatch; пустой — удалить и из памяти, и из хранилища.
+    pub fn set_musixmatch_token(&mut self, t: &str) {
+        let t = t.trim();
+        if t.is_empty() {
+            self.musixmatch_token = None;
+            self.musixmatch_sealed = None;
+            (secrets().forget)("musixmatch");
+        } else {
+            self.musixmatch_token = Some(t.to_string());
+        }
     }
 
     pub fn forget_refresh(&mut self) {

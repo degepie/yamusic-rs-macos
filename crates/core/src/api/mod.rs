@@ -8,6 +8,7 @@ pub mod drift;
 pub mod history;
 pub mod landing;
 pub mod genius;
+pub mod musixmatch;
 pub mod netease;
 pub mod links;
 pub mod lyrics_ext;

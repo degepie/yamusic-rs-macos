@@ -181,6 +181,25 @@ impl Ctx {
             st.cfg.save();
             return;
         }
+        if let Some(t) = id.strip_prefix("mxm-token:") {
+            // Токен не пишем в лог и никуда, кроме защищённого хранилища и запросов к Musixmatch.
+            let t = t.trim();
+            {
+                let mut st = self.st.borrow_mut();
+                if st.cfg.musixmatch_token.as_deref().unwrap_or("") == t {
+                    return;
+                }
+                st.cfg.set_musixmatch_token(t);
+                st.cfg.save();
+            }
+            yamusic_core::api::musixmatch::set_token(t);
+            // Номер токена входит в ключ текста: открытый текст перечитается с новым токеном.
+            if let Some(tr) = self.player.with_state(|s| s.track.clone()) {
+                app.set_has_lyrics(tr.lyrics_available());
+            }
+            self.sync_lyrics();
+            return;
+        }
         if let Some(mode) = id.strip_prefix("theme:") {
             let dark = match mode {
                 "dark" => true,

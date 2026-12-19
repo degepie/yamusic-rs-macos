@@ -248,6 +248,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_download_flac(cfg.download_flac);
     app.set_lyrics_ext(cfg.lyrics_ext);
     yamusic_core::api::LYRICS_EXT.store(cfg.lyrics_ext, Ordering::Relaxed);
+    yamusic_core::api::musixmatch::set_token(cfg.musixmatch_token.as_deref().unwrap_or(""));
+    app.set_musixmatch_token(cfg.musixmatch_token.clone().unwrap_or_default().into());
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);

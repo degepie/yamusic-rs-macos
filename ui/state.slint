@@ -506,6 +506,8 @@ export global App {
     in property <string> download-dir;
     in property <bool> download-flac;
     in property <bool> lyrics-ext;
+    // Личный токен Musixmatch: показывается только маской в поле настроек.
+    in-out property <string> musixmatch-token;
     in property <bool> log-volume;
     in property <bool> wave-motion;
     // «Отрисовка на видеокарте»: есть только на Linux и macOS, применяется после перезапуска.
