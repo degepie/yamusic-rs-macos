@@ -94,6 +94,8 @@ pub fn init_process() {
     smtc::register_app_id();
     #[cfg(target_os = "linux")]
     sys::audio_identity();
+    #[cfg(target_os = "macos")]
+    sys::destroy_window_on_hide();
 }
 
 /// Убрать значок из трея перед выходом.

@@ -229,9 +229,17 @@ pub fn raise(w: &slint::Window) {
     });
 }
 
-/// Спрятать окно (закрытие): Slint считает его показанным, цикл событий живёт дальше.
+/// Спрятать окно (закрытие). Настоящий `hide()` Slint: с `SLINT_DESTROY_WINDOW_ON_HIDE` он гасит
+/// рендерер и удаляет окно winit, и CAMetalLayer с кэшами Skia (~30 МБ) возвращаются системе.
+/// Цикл событий живёт дальше (`run_event_loop_until_quit`), показ создаёт окно заново (`reveal`).
 pub fn hide(w: &slint::Window) {
-    w.with_winit_window(|w| w.set_visible(false));
+    let _ = w.hide();
+}
+
+/// Включить удаление окна при `hide()`: Slint читает переменную в момент скрытия.
+/// Вызывать в начале `main`, пока нет других потоков.
+pub fn destroy_window_on_hide() {
+    std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1");
 }
 
 thread_local! {
