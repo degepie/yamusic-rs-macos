@@ -60,6 +60,7 @@ fn worker(http: Client, queue: Queue, on_done: OnDone) {
         let src = key.rsplit_once('#').map_or(key.as_str(), |(u, _)| u);
         let img = http
             .get(src)
+            .timeout(Duration::from_secs(30))
             .send()
             .and_then(|r| r.error_for_status())
             .and_then(|r| r.bytes())
@@ -79,7 +80,7 @@ pub struct Loader {
 impl Loader {
     /// Запустить пул воркеров; `on_done` вызывается из рабочего потока.
     pub fn new(on_done: impl Fn(String, Option<RgbaImage>) + Send + Sync + 'static) -> Loader {
-        let http = Client::builder().timeout(Duration::from_secs(30)).build().expect("http client");
+        let http = crate::net::http();
         let queue: Queue = Default::default();
         let on_done: OnDone = Arc::new(on_done);
         for i in 0..WORKERS {

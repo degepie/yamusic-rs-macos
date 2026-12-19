@@ -213,13 +213,14 @@ fn effective_duration(s: &Shared) -> f32 {
 fn fetch_cover(t: &Track, tx: mpsc::Sender<(String, Vec<u8>)>) {
     let Some(url) = t.cover_url(600) else { return };
     let id = t.id.clone();
-    // Один клиент на все обложки.
-    static HTTP: std::sync::LazyLock<reqwest::Result<reqwest::blocking::Client>> =
-        std::sync::LazyLock::new(|| reqwest::blocking::Client::builder().timeout(Duration::from_secs(15)).build());
     std::thread::spawn(move || {
-        let bytes = HTTP.as_ref().map_err(|e| e.to_string()).and_then(|c| {
-            c.get(&url).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes()).map_err(|e| e.to_string())
-        });
+        let bytes = yamusic_core::net::http()
+            .get(&url)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.bytes())
+            .map_err(|e| e.to_string());
         match bytes {
             Ok(b) => {
                 let _ = tx.send((id, b.to_vec()));

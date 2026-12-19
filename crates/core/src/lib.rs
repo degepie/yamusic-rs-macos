@@ -5,5 +5,6 @@ pub mod audio;
 pub mod config;
 pub mod data;
 pub mod fmt;
+pub mod net;
 pub mod player;
 pub mod update;

@@ -33,6 +33,11 @@ const DESKTOP_VERSION_FALLBACK: &str = "5.126.1";
 /// Ошибка `download_to`, когда загрузку остановили.
 pub const STOPPED: &str = "остановлено";
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+/// Общий таймаут запроса к API: клиент процесса его не знает, ставится на каждом запросе.
+pub(super) const API_TIMEOUT: Duration = Duration::from_secs(120);
+/// User-Agent запросов к API и CDN Яндекс Музыки. У общего клиента его нет: страницы
+/// веб-версии (ассеты, шейдер, Яндекс ID) запрашиваются, как раньше, без него.
+const USER_AGENT: &str = "Yandex-Music-API";
 
 /// Качество звука из настроек: 0 превосходное, 1 оптимальное, 2 экономичное.
 pub static QUALITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -241,15 +246,8 @@ pub struct Api {
 
 impl Api {
     pub fn new(token: &str) -> Self {
-        let http = Client::builder()
-            .timeout(Duration::from_secs(120))
-            .connect_timeout(Duration::from_secs(10))
-            .user_agent("Yandex-Music-API")
-            .gzip(true)
-            .build()
-            .expect("http client");
         Api {
-            http,
+            http: crate::net::http(),
             token: token.trim().to_string(),
             #[cfg(test)]
             test_base: None,
@@ -294,12 +292,19 @@ impl Api {
         let mut rb = self
             .http
             .request(method, url)
+            .timeout(API_TIMEOUT)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
             .header("X-Yandex-Music-Client", client)
             .header("Accept-Language", lang());
         if trusted && !self.token.is_empty() {
             rb = rb.header("Authorization", format!("OAuth {}", self.token));
         }
         rb
+    }
+
+    /// GET по готовой ссылке (файл, текст песни) с UA и таймаутом API, без токена.
+    pub(super) fn get_url(&self, url: &str) -> RequestBuilder {
+        self.http.get(url).timeout(API_TIMEOUT).header(reqwest::header::USER_AGENT, USER_AGENT)
     }
 
     pub(super) fn send_text(&self, rb: RequestBuilder) -> Res<(reqwest::StatusCode, String)> {
@@ -506,7 +511,7 @@ impl Api {
     /// Скачать файл потоком на диск; поднятый `stop` прерывает загрузку на следующем куске.
     pub fn download_to(&self, url: &str, path: &std::path::Path, stop: &std::sync::atomic::AtomicBool) -> Res<u64> {
         use std::io::{Read as _, Write as _};
-        let mut resp = self.http.get(url).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
+        let mut resp = self.get_url(url).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status()));
         }
@@ -534,7 +539,7 @@ impl Api {
 
     /// Открыть аудио с байта `from` с таймаутом `STREAM_TIMEOUT`.
     pub fn open_from(&self, url: &str, from: u64) -> Res<reqwest::blocking::Response> {
-        let mut req = self.http.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity").timeout(STREAM_TIMEOUT);
+        let mut req = self.get_url(url).header(reqwest::header::ACCEPT_ENCODING, "identity").timeout(STREAM_TIMEOUT);
         if from > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
         }
@@ -549,7 +554,7 @@ impl Api {
     }
 
     pub fn fetch_bytes(&self, url: &str) -> Res<Vec<u8>> {
-        let resp = self.http.get(url).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
+        let resp = self.get_url(url).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status()));
         }

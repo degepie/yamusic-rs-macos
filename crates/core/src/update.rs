@@ -34,14 +34,9 @@ pub fn changes_url(app: AppInfo<'_>, version: &str) -> String {
     format!("{}/releases/tag/v{version}", app.repository)
 }
 
-/// HTTP-клиент с обязательным для GitHub API заголовком User-Agent.
-pub fn http_client(app: AppInfo<'_>) -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .user_agent(format!("{}/{}", app.name, app.version))
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())
+/// GET на общем клиенте процесса с обязательным для GitHub API заголовком User-Agent.
+pub fn get(app: AppInfo<'_>, url: &str) -> reqwest::blocking::RequestBuilder {
+    crate::net::http().get(url).header(reqwest::header::USER_AGENT, format!("{}/{}", app.name, app.version)).timeout(Duration::from_secs(30))
 }
 
 /// «v1.2.3» / «1.2.3» → (1, 2, 3). Пре-релизы (`/releases/latest` их и так не отдаёт) не нужны.
@@ -88,7 +83,7 @@ pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
         return Err(limited(at));
     }
     let api = app.repository.replace("https://github.com/", "https://api.github.com/repos/");
-    let resp = http_client(app)?.get(format!("{api}/releases/latest")).send().map_err(|e| crate::config::chain(&e))?;
+    let resp = get(app, &format!("{api}/releases/latest")).send().map_err(|e| crate::config::chain(&e))?;
     // 404 — релизов ещё нет.
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);

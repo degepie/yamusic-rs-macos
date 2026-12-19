@@ -128,14 +128,8 @@ impl WebCache {
                 return Some(b);
             }
         }
-        let http = self.http.get_or_insert_with(|| {
-            reqwest::blocking::Client::builder()
-                .timeout(std::time::Duration::from_secs(15))
-                .connect_timeout(std::time::Duration::from_secs(5))
-                .build()
-                .expect("http client")
-        });
-        let resp = match http.get(format!("{WEB_ORIGIN}/{rel}")).send() {
+        let http = self.http.get_or_insert_with(crate::net::http);
+        let resp = match http.get(format!("{WEB_ORIGIN}/{rel}")).timeout(std::time::Duration::from_secs(15)).send() {
             Ok(r) => r,
             Err(e) => {
                 log(format!("ассет {rel}: {e}"));

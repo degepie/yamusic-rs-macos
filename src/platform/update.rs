@@ -1,6 +1,6 @@
 //! Самообновление exe на Windows поверх `yamusic_core::update`.
 
-use yamusic_core::update::{http_client, AppInfo, Release};
+use yamusic_core::update::{get, AppInfo, Release};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -23,8 +23,9 @@ fn old_path(exe: &Path) -> PathBuf {
 pub fn install(r: &Release) -> Result<PathBuf, String> {
     let (url, size, sha) = r.exe.as_ref().ok_or("у релиза нет exe")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bytes = http_client(APP)?
-        .get(url)
+    // Сумма и размер считаются по исходному файлу: сжатие на лету для него ни к чему.
+    let bytes = get(APP, url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
         .timeout(Duration::from_secs(600))
         .send()
         .and_then(|r| r.error_for_status())

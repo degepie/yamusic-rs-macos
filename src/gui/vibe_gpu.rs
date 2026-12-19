@@ -473,13 +473,9 @@ mod original {
 
     /// Веб-версия: страница → рантайм webpack → его подгружаемые чанки; воркер в одном из них.
     fn from_web() -> Option<String> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .ok()?;
+        let http = yamusic_core::net::http();
         let get = |url: &str| -> Option<String> {
-            let r = http.get(url).send().ok()?;
+            let r = http.get(url).timeout(Duration::from_secs(15)).send().ok()?;
             r.status().is_success().then(|| r.text().ok()).flatten()
         };
         let page = get(WEB)?;

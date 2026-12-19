@@ -50,13 +50,9 @@ pub fn cached() -> Option<Svgs> {
 
 /// Скачать код Яндекс ID и собрать иконки. Долго: звать из фонового потока.
 pub fn download() -> Result<Svgs, String> {
-    let http = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let http = yamusic_core::net::http();
     let get = |url: &str| -> Result<String, String> {
-        let r = http.get(url).send().map_err(|e| format!("{url}: {}", yamusic_core::config::chain(&e)))?;
+        let r = http.get(url).timeout(Duration::from_secs(20)).send().map_err(|e| format!("{url}: {}", yamusic_core::config::chain(&e)))?;
         if !r.status().is_success() {
             return Err(format!("{url}: HTTP {}", r.status()));
         }
