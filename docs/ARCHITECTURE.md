@@ -59,7 +59,7 @@ platform/       всё, что зависит от ОС, за PlatformHandles
   secret.rs     токен: DPAPI на Windows, связка ключей на Linux, Keychain на macOS
   smtc.rs, thumbbar.rs, tray.rs   медиапанель, кнопки на миниатюре и трей Windows
   mpris.rs      медиаклавиши Linux
-  nowplaying.rs, statusbar.rs   «Сейчас играет» и меню в строке меню macOS
+  nowplaying.rs «Сейчас играет» macOS
   discord.rs    Rich Presence
   update.rs     замена exe на лету
 gui/            связь Slint с ядром

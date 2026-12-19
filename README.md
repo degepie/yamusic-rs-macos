@@ -10,7 +10,7 @@
 **Русский** · [English](README.en.md)
 
 Форк [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) для Apple Silicon и Intel.
-На Маке своё окно со светофором, меню в строке меню, медиаклавиши и «Сейчас играет», вход помнится в Связке ключей.
+На Маке своё окно со светофором, медиаклавиши и «Сейчас играет», вход помнится в Связке ключей.
 На Linux окно больше не зависает на Wayland. Всё остальное как в оригинале, каждую ночь сверяемся с ним.
 
 [![сборка](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/dev.yml?branch=dev&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/dev.yml)
@@ -154,7 +154,6 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 ```
 
 Кнопки окна родные, заголовок прозрачный. Закрытие прячет окно, значок в Dock возвращает его, ⌘Q выходит.
-В строке меню видны трек, обложка и кнопки, значок меняется, когда музыка играет и когда стоит.
 Медиаклавиши и «Сейчас играет» в пункте управления работают. Вход остаётся в Связке ключей.
 
 На MacBook Air M1 с macOS 27.2 приложение занимает 28 МБ на диске. Через семь минут на главной

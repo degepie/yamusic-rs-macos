@@ -84,7 +84,7 @@ tools/ui.py tree | find ТЕКСТ | click ТЕКСТ | key ТЕКСТ
 | `crates/core` | Ядро без интерфейса: API Яндекса, звук, плеер, кэш, настройки. Логика и расчёты — сюда и с тестом. |
 | `src/gui` | Связь окна с ядром. `vibe_gpu.rs` и `vibe.wgsl` — пятно «Моей волны» на видеокарте. |
 | `src/vibe.rs` | Состояние пятна «Моей волны» по формулам оригинала. |
-| `src/platform` | Системный слой. `sys/macos.rs` — окно, Dock и пути на macOS; `secret.rs` — токены (Keychain, Secret Service, DPAPI); `nowplaying.rs`, `statusbar.rs` — «Сейчас играет» и меню в строке меню macOS; `mpris.rs` — Linux. |
+| `src/platform` | Системный слой. `sys/macos.rs` — окно, Dock и пути на macOS; `secret.rs` — токены (Keychain, Secret Service, DPAPI); `nowplaying.rs` — «Сейчас играет» macOS (своего значка в строке меню нет: плеер показывает сама система); `mpris.rs` — Linux. |
 | `ui` | Интерфейс на Slint, `classic*.slint` — классическое оформление. |
 | `vendor` | Slint 1.19.1 с нашими правками. Правка здесь — и в `vendor/slint-1.19.1.patch`, и в `vendor/README.md`. |
 | `tools` | Сборка `.app`, `.dmg`, AppImage и APK, стенд, снятие темы и палитры с оригинала. |

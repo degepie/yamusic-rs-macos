@@ -29,8 +29,6 @@ use yamusic_core::player::{Player, Shared};
 
 type Handler = Arc<dyn Fn(MediaEvent) + Send + Sync>;
 
-/// Последняя скачанная обложка: id трека и байты картинки (её показывает и меню в строке меню).
-pub static COVER: std::sync::Mutex<Option<(String, Vec<u8>)>> = std::sync::Mutex::new(None);
 
 /// Подписаться на команды системы и запустить поток, который ведёт карточку «Сейчас играет».
 /// Вызывать из главного потока: обработчики команд macOS зовёт в главном потоке.
@@ -127,9 +125,6 @@ fn run(player: Player) {
         while let Ok((art_id, bytes)) = art_rx.try_recv() {
             if let Some(m) = meta.as_mut().filter(|m| m.id == art_id) {
                 m.art = artwork(&bytes);
-                if let Ok(mut c) = COVER.lock() {
-                    *c = Some((art_id, bytes));
-                }
                 dirty = true;
             }
         }

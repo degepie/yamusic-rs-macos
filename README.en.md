@@ -10,7 +10,7 @@ only this is a normal program: one 28 MB .app, about 76 MB in Activity Monitor.
 [Русский](README.md) · **English**
 
 A fork of [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) for Apple Silicon.
-On the Mac it has its own window with the traffic lights, a menu-bar extra, media keys and Now Playing,
+On the Mac it has its own window with the traffic lights, media keys and Now Playing,
 and the login stays in Keychain. On Linux the window no longer freezes on Wayland.
 Everything else follows upstream, checked against it every night.
 
@@ -154,7 +154,6 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 ```
 
 The window buttons are the native ones, and the title bar is transparent. Closing hides the window, the Dock icon brings it back, ⌘Q quits.
-The menu bar shows the track, the cover and the buttons, and the icon changes when the music is playing and when it is paused.
 Media keys and Now Playing in Control Center work. The login stays in Keychain.
 
 On a MacBook Air M1 running macOS 27.2 the app takes 28 MB on disk. After seven minutes on the home page, Activity Monitor shows 76 MB.

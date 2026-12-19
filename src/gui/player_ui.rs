@@ -127,8 +127,6 @@ impl Ctx {
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
         super::shell::retime_tick(s.playing || s.loading);
-        #[cfg(target_os = "macos")]
-        crate::platform::statusbar::set_playing(s.playing);
         app.set_position(s.position);
         app.set_track_format(s.format.as_str().into());
         app.set_duration(s.duration);

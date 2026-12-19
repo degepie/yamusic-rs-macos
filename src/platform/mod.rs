@@ -7,8 +7,6 @@ pub mod kwin;
 pub mod mpris;
 #[cfg(target_os = "macos")]
 pub mod nowplaying;
-#[cfg(target_os = "macos")]
-pub mod statusbar;
 pub mod secret;
 #[cfg(windows)]
 pub mod smtc;
@@ -104,8 +102,6 @@ pub fn init_process() {
 pub fn cleanup_tray() {
     #[cfg(windows)]
     tray::remove();
-    #[cfg(target_os = "macos")]
-    statusbar::remove();
 }
 
 /// Подписаться на команды системного медиаплеера (SMTC на Windows, MPRIS на Linux,
