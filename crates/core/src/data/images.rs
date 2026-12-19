@@ -58,15 +58,26 @@ fn worker(http: Client, queue: Queue, on_done: OnDone) {
             (key, px)
         };
         let src = key.rsplit_once('#').map_or(key.as_str(), |(u, _)| u);
-        let img = http
-            .get(src)
-            .timeout(Duration::from_secs(30))
-            .send()
-            .and_then(|r| r.error_for_status())
-            .and_then(|r| r.bytes())
-            .map_err(|e| log(format!("обложка {key}: {}", crate::config::chain(&e))))
-            .ok()
-            .and_then(|b| decode(&b, px));
+        let cache = super::disk_cache::DiskCache::global();
+        let img = match cache.and_then(|c| c.get(src)).and_then(|b| decode(&b, px)) {
+            Some(img) => Some(img),
+            None => http
+                .get(src)
+                .timeout(Duration::from_secs(30))
+                .send()
+                .and_then(|r| r.error_for_status())
+                .and_then(|r| r.bytes())
+                .map_err(|e| log(format!("обложка {key}: {}", crate::config::chain(&e))))
+                .ok()
+                .and_then(|b| {
+                    let img = decode(&b, px)?;
+                    // Кэшируем только то, что декодировалось.
+                    if let Some(c) = cache {
+                        c.put(src, &b);
+                    }
+                    Some(img)
+                }),
+        };
         on_done(key, img);
     }
 }
