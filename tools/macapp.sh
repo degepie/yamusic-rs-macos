@@ -54,7 +54,11 @@ IDENTITY=${MACOS_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/de
 if [ -n "$IDENTITY" ]; then
   codesign --force --sign "$IDENTITY" --identifier io.github.yamusic-rs --timestamp=none "$APP"
   echo "подписано: $IDENTITY"
-else
+elif codesign -d "$APP/Contents/MacOS/yamusic-rs" 2>/dev/null; then
   echo "сертификата Apple Development нет — ad-hoc-подпись компоновщика"
+else
+  # Компоновщик подписывает сам только arm64; x86_64 подписываем так же, ad-hoc и один бинарник.
+  codesign --sign - "$APP/Contents/MacOS/yamusic-rs"
+  echo "сертификата Apple Development нет — ad-hoc-подпись бинарника"
 fi
 echo "$APP"
