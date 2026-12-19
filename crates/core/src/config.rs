@@ -385,15 +385,244 @@ pub fn now_secs() -> u64 {
 
 
 #[cfg(test)]
-#[test]
-fn bad_value_resets_only_itself() {
-    let s = r#"{"volume": null, "theme": "dark", "crossfade_secs": 6, "eq_gains": [1.0]}"#;
-    assert!(Config::parse(s).is_none());
-    let (c, mut bad) = Config::parse_by_field(s);
-    bad.sort();
-    assert_eq!(bad, ["eq_gains", "volume"]);
-    assert_eq!(c.theme, "dark");
-    assert_eq!(c.crossfade_secs, 6);
-    assert_eq!(c.volume, Config::default().volume);
-    assert_eq!(c.eq_gains, Config::default().eq_gains);
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn bad_value_resets_only_itself() {
+        let s = r#"{"volume": null, "theme": "dark", "crossfade_secs": 6, "eq_gains": [1.0]}"#;
+        assert!(Config::parse(s).is_none());
+        let (c, mut bad) = Config::parse_by_field(s);
+        bad.sort();
+        assert_eq!(bad, ["eq_gains", "volume"]);
+        assert_eq!(c.theme, "dark");
+        assert_eq!(c.crossfade_secs, 6);
+        assert_eq!(c.volume, Config::default().volume);
+        assert_eq!(c.eq_gains, Config::default().eq_gains);
+    }
+
+    /// Уникальная временная папка: тесты идут параллельно, свои папки не должны пересекаться.
+    fn temp_base() -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("yamusic-config-test-{}-{}-{}", std::process::id(), n, t));
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn crossfade_secs_becomes_duration() {
+        assert_eq!(Config::default().crossfade(), std::time::Duration::ZERO);
+        let c = Config { crossfade_secs: 6, ..Config::default() };
+        assert_eq!(c.crossfade(), std::time::Duration::from_secs(6));
+    }
+
+    #[test]
+    fn crossfade_len_clamped_to_range() {
+        let c = Config { crossfade_len: 5, ..Config::default() };
+        assert_eq!(c.crossfade_len(), 5);
+        let c = Config { crossfade_len: 0, ..Config::default() };
+        assert_eq!(c.crossfade_len(), *CROSSFADE_RANGE.start());
+        let c = Config { crossfade_len: 99, ..Config::default() };
+        assert_eq!(c.crossfade_len(), *CROSSFADE_RANGE.end());
+    }
+
+    #[test]
+    fn empty_object_parses_to_defaults() {
+        let c = Config::parse("{}").unwrap();
+        let d = Config::default();
+        assert_eq!(c.volume, d.volume);
+        assert_eq!(c.theme, d.theme);
+        assert_eq!(c.mode, d.mode);
+        assert!(c.gpu_render == d.gpu_render);
+        assert_eq!(c.crossfade_len, d.crossfade_len);
+        assert!(c.hotkeys.is_empty());
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored() {
+        let c = Config::parse(r#"{"theme": "dark", "future_setting": {"a": 1}}"#).unwrap();
+        assert_eq!(c.theme, "dark");
+    }
+
+    #[test]
+    fn wrong_type_fails_whole_parse() {
+        assert!(Config::parse(r#"{"volume": "громко"}"#).is_none());
+    }
+
+    #[test]
+    fn bad_json_resets_everything() {
+        for s in ["не json", "[1, 2]", "42", "null", r#""строка""#] {
+            let (c, bad) = Config::parse_by_field(s);
+            assert_eq!(bad, ["всё"], "для {s:?}");
+            assert_eq!(c.volume, Config::default().volume);
+            assert_eq!(c.theme, Config::default().theme);
+        }
+    }
+
+    #[test]
+    fn empty_object_resets_nothing() {
+        let (c, bad) = Config::parse_by_field("{}");
+        assert!(bad.is_empty());
+        let d = Config::default();
+        assert_eq!(c.volume, d.volume);
+        assert_eq!(c.theme, d.theme);
+        assert_eq!(c.eq_gains, d.eq_gains);
+        assert!(c.hotkeys.is_empty());
+    }
+
+    #[test]
+    fn good_fields_survive_bad_ones() {
+        let s = r#"{"theme": 42, "quality": 2, "volume": null, "lang": "en", "check_updates": false}"#;
+        let (c, mut bad) = Config::parse_by_field(s);
+        bad.sort();
+        assert_eq!(bad, ["theme", "volume"]);
+        assert_eq!(c.quality, 2);
+        assert_eq!(c.lang, "en");
+        assert!(!c.check_updates);
+        assert_eq!(c.theme, Config::default().theme);
+        assert_eq!(c.volume, Config::default().volume);
+    }
+
+    #[test]
+    fn plain_tokens_never_reach_json() {
+        let c = Config { token: Some("fake-token".into()), refresh_token: Some("fake-refresh".into()), ..Config::default() };
+        let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        let m = v.as_object().unwrap();
+        assert!(!m.contains_key("token"));
+        assert!(!m.contains_key("refresh_token"));
+    }
+
+    #[test]
+    fn sealed_and_plain_tokens_skipped_when_none() {
+        let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&Config::default()).unwrap()).unwrap();
+        let m = v.as_object().unwrap();
+        assert!(!m.contains_key("token"));
+        assert!(!m.contains_key("token_sealed"));
+        assert!(!m.contains_key("refresh_sealed"));
+        let mut c = Config { token_sealed: Some("fake-sealed".into()), ..Config::default() };
+        c.refresh_sealed = Some("fake-refresh-sealed".into());
+        let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        let m = v.as_object().unwrap();
+        assert_eq!(m["token_sealed"], "fake-sealed");
+        assert_eq!(m["refresh_sealed"], "fake-refresh-sealed");
+        assert!(!m.contains_key("token"));
+    }
+
+    #[test]
+    fn old_plain_token_key_reads_into_token_plain() {
+        let c = Config::parse(r#"{"token": "fake-token"}"#).unwrap();
+        assert_eq!(c.token_plain.as_deref(), Some("fake-token"));
+        assert!(c.token.is_none());
+    }
+
+    #[test]
+    fn resolve_app_dir_finds_nothing_and_creates_nothing() {
+        let base = temp_base();
+        let dir = resolve_app_dir(&base);
+        assert_eq!(dir, base.join("yamusic-rs"));
+        assert!(!dir.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn resolve_app_dir_renames_yamusic_lite() {
+        let base = temp_base();
+        let old = base.join("yamusic-lite");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("config.json"), "старый").unwrap();
+        let dir = resolve_app_dir(&base);
+        assert_eq!(dir, base.join("yamusic-rs"));
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(dir.join("config.json")).unwrap(), "старый");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn resolve_app_dir_renames_yawave() {
+        let base = temp_base();
+        let old = base.join("yawave");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("log.txt"), "старый").unwrap();
+        let dir = resolve_app_dir(&base);
+        assert_eq!(dir, base.join("yamusic-rs"));
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(dir.join("log.txt")).unwrap(), "старый");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn resolve_app_dir_prefers_existing_yamusic_rs() {
+        let base = temp_base();
+        let dir = base.join("yamusic-rs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), "новая").unwrap();
+        let old = base.join("yamusic-lite");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("config.json"), "старая").unwrap();
+        assert_eq!(resolve_app_dir(&base), dir);
+        assert_eq!(std::fs::read_to_string(dir.join("config.json")).unwrap(), "новая");
+        assert_eq!(std::fs::read_to_string(old.join("config.json")).unwrap(), "старая");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn write_private_writes_data_with_owner_only_rights() {
+        let base = temp_base();
+        let path = base.join("config.json.tmp");
+        write_private(&path, b"dan-nye").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"dan-nye");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+            // Старый файл с другими правами перезаписывается и получает свои 0o600.
+            std::fs::write(&path, b"starye").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            write_private(&path, b"novye").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"novye");
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Ошибка с одной причиной через source() — как у reqwest. Причину держим боксом
+    /// с динамическим типом, чтобы цепочку строить из уже созданных ошибок без перемещений.
+    struct WrapError {
+        msg: &'static str,
+        source: Option<Box<dyn std::error::Error>>,
+    }
+
+    impl std::fmt::Debug for WrapError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.msg)
+        }
+    }
+
+    impl std::fmt::Display for WrapError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.msg)
+        }
+    }
+
+    impl std::error::Error for WrapError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.source.as_deref()
+        }
+    }
+
+    #[test]
+    fn chain_joins_all_sources() {
+        let low = WrapError { msg: "низ", source: None };
+        let mid = WrapError { msg: "середина", source: Some(Box::new(low)) };
+        assert_eq!(chain(&mid), "середина: низ");
+        let top = WrapError { msg: "верх", source: Some(Box::new(mid)) };
+        assert_eq!(chain(&top), "верх: середина: низ");
+        let solo = WrapError { msg: "просто текст", source: None };
+        assert_eq!(chain(&solo), "просто текст");
+    }
 }
