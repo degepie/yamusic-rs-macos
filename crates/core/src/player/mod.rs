@@ -11,7 +11,7 @@ use crate::audio::eq::EqParams;
 use crate::audio::stream::Buf;
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -193,12 +193,22 @@ pub type LikeCompleted = Box<dyn FnOnce(&Track, bool, &Res<()>) + Send>;
 type Job = Box<dyn FnOnce() + Send>;
 pub type Likes = Arc<Mutex<HashSet<String>>>;
 
+/// Счётчик изменений состояния: растёт при каждом уведомлении движка (команда, сообщение
+/// фоновой задачи, конец трека, смена «играет»). Движение позиции во время игры его не трогает.
+/// Медиапанели ждут на нём, а не опрашивают состояние по таймеру.
+#[derive(Default)]
+struct Changes {
+    rev: Mutex<u64>,
+    cv: Condvar,
+}
+
 #[derive(Clone)]
 pub struct Player {
     tx: Sender<Msg>,
     shared: Arc<Mutex<Shared>>,
     likes: Likes,
     dislikes: Likes,
+    changes: Arc<Changes>,
     pub eq: Arc<EqParams>,
 }
 
@@ -209,7 +219,16 @@ impl Player {
         let likes: Likes = Default::default();
         let eq: Arc<EqParams> = Default::default();
         let dislikes: Likes = Default::default();
-        let p = Player { tx: tx.clone(), shared: shared.clone(), likes: likes.clone(), dislikes: dislikes.clone(), eq: eq.clone() };
+        let changes: Arc<Changes> = Default::default();
+        let notify: Notify = {
+            let changes = changes.clone();
+            Arc::new(move || {
+                *changes.rev.lock().unwrap() += 1;
+                changes.cv.notify_all();
+                notify();
+            })
+        };
+        let p = Player { tx: tx.clone(), shared: shared.clone(), likes: likes.clone(), dislikes: dislikes.clone(), changes, eq: eq.clone() };
         thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
@@ -248,6 +267,25 @@ impl Player {
 
     pub fn state(&self) -> Shared {
         self.shared.lock().unwrap().clone()
+    }
+
+    /// Прочитать нужные поля без копии всего состояния (в нём очередь из 30 треков).
+    /// Замыкание держит блокировку движка: только чтение, без ожиданий и вызовов плеера.
+    pub fn with_state<R>(&self, f: impl FnOnce(&Shared) -> R) -> R {
+        f(&self.shared.lock().unwrap())
+    }
+
+    /// Номер последнего изменения состояния (см. [`Player::wait_change`]).
+    pub fn revision(&self) -> u64 {
+        *self.changes.rev.lock().unwrap()
+    }
+
+    /// Ждать, пока номер изменения уйдёт от `seen`, но не дольше `timeout`. Возвращает текущий
+    /// номер: равен `seen` — вышло время. Позиция во время игры номер не меняет, перемотка меняет.
+    pub fn wait_change(&self, seen: u64, timeout: Duration) -> u64 {
+        let rev = self.changes.rev.lock().unwrap();
+        let (rev, _) = self.changes.cv.wait_timeout_while(rev, timeout, |r| *r == seen).unwrap();
+        *rev
     }
 
     pub fn is_liked(&self, id: &str) -> bool {
