@@ -9,7 +9,7 @@
 
 **Русский** · [English](README.en.md)
 
-Форк [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) для Apple Silicon.
+Форк [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) для Apple Silicon и Intel.
 На Маке своё окно со светофором, меню в строке меню, медиаклавиши и «Сейчас играет», вход помнится в Связке ключей.
 На Linux окно больше не зависает на Wayland. Всё остальное как в оригинале, каждую ночь сверяемся с ним.
 
@@ -145,8 +145,8 @@ Windows 11, Core i3-13100, 2560×1440 с масштабом 125%, окно 1280�
 
 ### macOS
 
-Скачайте [`yamusic-rs-macos-arm64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg) — это Mac на Apple Silicon, macOS 11 или новее.
-Откройте образ и перетащите «Яндекс Музыка RS» в «Программы». Рядом есть [zip](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip), если так удобнее.
+Скачайте [`yamusic-rs-macos-arm64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg) — это Mac на Apple Silicon, macOS 11 или новее. Для Mac на Intel — [`yamusic-rs-macos-x86_64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-x86_64.dmg).
+Откройте образ и перетащите «Яндекс Музыка RS» в «Программы». Рядом есть zip ([Apple Silicon](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip), [Intel](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-x86_64.zip)), если так удобнее.
 Apple эту сборку не проверяла, подпись стоит своя, поэтому перед первым запуском снимите карантин:
 
 ```bash
@@ -174,7 +174,7 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 | Аврора ОС | Неофициальная сборка от [danilvoe](https://github.com/danilvoe/yamusic-rs/releases), мы её не проверяем. |
 | Windows на ARM | Должна работать через эмуляцию x64, не проверялась. |
 | Windows 7 и 8.1 | Не поддерживается: текущий Rust под них не собирает. |
-| macOS | 11+ на Apple Silicon — сборка этого форка, см. [macOS](#macos). |
+| macOS | 11+ на Apple Silicon и Intel — сборка этого форка, см. [macOS](#macos). |
 
 Шрифты и иконки берутся из установленной официальной Яндекс Музыки. Если её на компьютере нет,
 один раз скачиваются с music.yandex.ru.

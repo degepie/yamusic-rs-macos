@@ -81,7 +81,7 @@ sudo pacman -S --needed base-devel alsa-lib fontconfig freetype2 wayland libxkbc
 
 <br>
 
-Нужны Mac на Apple Silicon с macOS 11 или новее и Xcode Command Line Tools (`xcode-select --install`): из них
+Нужны Mac (Apple Silicon или Intel) с macOS 11 или новее и Xcode Command Line Tools (`xcode-select --install`): из них
 берутся компилятор, SDK и `codesign`. Код — из ветки `plus` форка:
 
 ```bash
@@ -97,8 +97,9 @@ sh tools/macdmg.sh                       # .dmg из уже собранного
 Accounts), `tools/macapp.sh` подпишет им сам, и пароль больше не понадобится. Другой сертификат задаётся через
 `MACOS_SIGN_IDENTITY`.
 
-Релизную сборку (`PROFILE=release`, с LTO) делает CI, локально она не нужна. На Intel-Mac сборка под Apple
-Silicon — как в CI: `rustup target add aarch64-apple-darwin` и `CARGO_BUILD_TARGET=aarch64-apple-darwin sh tools/macapp.sh`.
+Релизную сборку (`PROFILE=release`, с LTO) делает CI, локально она не нужна. Собирается под архитектуру
+своего Mac. Под другую — как в CI: `rustup target add aarch64-apple-darwin` (или `x86_64-apple-darwin`) и
+`CARGO_BUILD_TARGET=aarch64-apple-darwin sh tools/macapp.sh`.
 
 </details>
 
