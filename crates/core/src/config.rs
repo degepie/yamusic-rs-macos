@@ -486,13 +486,31 @@ mod tests {
         assert_eq!(c.volume, Config::default().volume);
     }
 
+    /// Поля token и refresh_token живут только в памяти (serde skip) и в JSON не попадают.
+    /// Под ключом "token" сериализуется уже token_plain (см. круглый тест ниже) — здесь же
+    /// проверяем, что значение из памяти нигде в строке не встречается.
     #[test]
     fn plain_tokens_never_reach_json() {
         let c = Config { token: Some("fake-token".into()), refresh_token: Some("fake-refresh".into()), ..Config::default() };
-        let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        let s = serde_json::to_string(&c).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         let m = v.as_object().unwrap();
-        assert!(!m.contains_key("token"));
         assert!(!m.contains_key("refresh_token"));
+        assert!(!s.contains("fake-token"));
+        assert!(!s.contains("fake-refresh"));
+    }
+
+    /// Открытый токен (старый формат или Linux без связки ключей) лежит в файле под ключом
+    /// "token": save() кладёт его в token_plain, а serde читает то же имя обратно.
+    #[test]
+    fn plain_token_round_trips_under_token_key() {
+        let c = Config { token_plain: Some("fake-plain".into()), ..Config::default() };
+        let s = serde_json::to_string(&c).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v["token"], "fake-plain");
+        let back = Config::parse(&s).unwrap();
+        assert_eq!(back.token_plain.as_deref(), Some("fake-plain"));
+        assert!(back.token.is_none());
     }
 
     #[test]
