@@ -1,5 +1,5 @@
 //! macOS: окно через winit с родными кнопками окна, папки ~/Library, один экземпляр через
-//! unix-сокет, диалоги через osascript. Закрытие окна его прячет, как у «Музыки»: приложение
+//! unix-сокет, диалоги выбора файлов через NSOpenPanel. Закрытие окна его прячет, как у «Музыки»: приложение
 //! остаётся в Dock и строке меню, клик по значку в Dock возвращает окно.
 
 use slint::winit_030::WinitWindowAccessor;
@@ -324,46 +324,49 @@ pub fn work_area(w: &slint::Window) -> (i32, i32, i32, i32) {
     })
 }
 
-/// Строка AppleScript в кавычках.
-fn as_str(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
+/// Системная панель выбора файлов. Модальна и крутит цикл событий сама, так что окно
+/// приложения перерисовывается, пока она открыта. Вне главного потока — пустой результат.
+fn open_panel(title: &str, types: &[&str], dir: bool, multiple: bool, start: &str) -> Vec<String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSArray, NSString, NSURL};
 
-/// Выполнить AppleScript и вернуть строки вывода; отмена диалога — пустой список.
-fn osascript(script: &str) -> Vec<String> {
-    let Ok(out) = Command::new("osascript").args(["-e", script]).stderr(Stdio::null()).output() else { return Vec::new() };
-    if !out.status.success() {
+    let Some(mtm) = MainThreadMarker::new() else { return Vec::new() };
+    let panel = NSOpenPanel::openPanel(mtm);
+    let title = NSString::from_str(title);
+    panel.setMessage(Some(&title));
+    panel.setTitle(Some(&title));
+    panel.setCanChooseFiles(!dir);
+    panel.setCanChooseDirectories(dir);
+    panel.setCanCreateDirectories(dir);
+    panel.setAllowsMultipleSelection(multiple);
+    if !types.is_empty() {
+        // Принимает и UTI. Замена `allowedContentTypes` требует UTType, то есть отдельного
+        // крейта objc2-uniform-type-identifiers ради трёх строк.
+        #[allow(deprecated)]
+        panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(
+            &types.iter().map(|t| NSString::from_str(t)).collect::<Vec<_>>(),
+        )));
+    }
+    if std::path::Path::new(start).is_dir() {
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(start))));
+    }
+    if panel.runModal() != NSModalResponseOK {
         return Vec::new();
     }
-    String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+    panel.URLs().iter().filter_map(|u| u.path()).map(|p| p.to_string()).collect()
 }
 
 pub fn pick_image(_: &slint::Window, title: &str) -> Option<String> {
-    let script = format!(
-        "POSIX path of (choose file with prompt {} of type {{\"public.jpeg\", \"public.png\"}})",
-        as_str(title)
-    );
-    osascript(&script).into_iter().next()
+    open_panel(title, &["public.jpeg", "public.png"], false, false, "").into_iter().next()
 }
 
 pub fn pick_audio(_: &slint::Window, title: &str) -> Vec<String> {
-    let script = format!(
-        "set fs to choose file with prompt {} of type {{\"public.audio\"}} with multiple selections allowed\n\
-         set out to \"\"\n\
-         repeat with f in fs\n set out to out & POSIX path of f & linefeed\n end repeat\n\
-         return out",
-        as_str(title)
-    );
-    osascript(&script)
+    open_panel(title, &["public.audio"], false, true, "")
 }
 
 pub fn pick_folder(_: &slint::Window, title: &str, start: &str) -> Option<String> {
-    let mut script = format!("POSIX path of (choose folder with prompt {}", as_str(title));
-    if std::path::Path::new(start).is_dir() {
-        script.push_str(&format!(" default location (POSIX file {})", as_str(start)));
-    }
-    script.push(')');
-    osascript(&script).into_iter().next().map(|p| {
+    open_panel(title, &[], true, false, start).into_iter().next().map(|p| {
         let t = p.trim_end_matches('/');
         if t.is_empty() { p } else { t.to_string() }
     })

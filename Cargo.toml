@@ -89,8 +89,8 @@ security-framework-sys = { version = "2.17", features = ["OSX_10_15"] }
 # Медиаклавиши и «Сейчас играет» (MPRemoteCommandCenter, MPNowPlayingInfoCenter).
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSUserDefaults", "NSDictionary", "NSValue", "NSObject", "NSData", "NSProcessInfo"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSEvent", "NSImage", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder", "NSMenu", "NSMenuItem", "NSCell", "NSButtonCell", "NSActionCell", "NSTextField", "NSImageView", "NSColor", "NSFont", "NSParagraphStyle", "NSText", "NSWindow", "NSApplication", "NSVisualEffectView", "NSGraphics", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSUserDefaults", "NSDictionary", "NSValue", "NSObject", "NSData", "NSProcessInfo", "NSArray", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSEvent", "NSImage", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder", "NSMenu", "NSMenuItem", "NSCell", "NSButtonCell", "NSActionCell", "NSTextField", "NSImageView", "NSColor", "NSFont", "NSParagraphStyle", "NSText", "NSWindow", "NSApplication", "NSVisualEffectView", "NSGraphics", "NSOpenPanel", "NSSavePanel", "NSPanel", "objc2-core-foundation"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "MPRemoteCommandCenter", "MPRemoteCommand", "MPRemoteCommandEvent", "MPNowPlayingInfoCenter", "MPMediaItem", "MPMediaEntity"] }
 
