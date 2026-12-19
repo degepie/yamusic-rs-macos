@@ -5,7 +5,7 @@
 [issues](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
 
 > **Это форк** [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) с приложением для macOS
-> и фиксом Wayland. Ошибки и идеи, которые касаются и оригинала, несите туда. Сюда — pull request в ветку `plus`
+> и фиксом Wayland. Ошибки и идеи, которые касаются и оригинала, несите туда. Сюда — pull request в ветку `dev`
 > про macOS, Wayland и сборки форка. Issues в форке выключены: вопрос или находку опишите прямо в PR.
 > Правила для ИИ-агентов — в [AGENTS.md](AGENTS.md).
 
@@ -82,10 +82,10 @@ sudo pacman -S --needed base-devel alsa-lib fontconfig freetype2 wayland libxkbc
 <br>
 
 Нужны Mac (Apple Silicon или Intel) с macOS 11 или новее и Xcode Command Line Tools (`xcode-select --install`): из них
-берутся компилятор, SDK и `codesign`. Код — из ветки `plus` форка:
+берутся компилятор, SDK и `codesign`. Код — из ветки `dev` форка:
 
 ```bash
-git clone -b plus https://github.com/degepie/yamusic-rs-macos
+git clone -b dev https://github.com/degepie/yamusic-rs-macos
 cd yamusic-rs-macos
 sh tools/macapp.sh                       # target/macos/Яндекс Музыка RS.app, профиль fast
 open "target/macos/Яндекс Музыка RS.app"
@@ -133,7 +133,7 @@ cargo tests      # тесты ядра и десктопа
 
 Перед pull request `cargo lint` и `cargo tests` должны проходить без ошибок. CI потом прогоняет то же
 самое в `--release` на Windows и Linux и собирает все пакеты и APK, их можно скачать из артефактов
-прогона. В форке на каждый push в `plus` CI ([`plus.yml`](.github/workflows/plus.yml)) собирает `.app`
+прогона. В форке на каждый push в `dev` CI ([`dev.yml`](.github/workflows/dev.yml)) собирает `.app`
 и `.dmg` для macOS и AppImage для Linux и выкладывает их в пререлиз nightly.
 
 Лог приложения пишется в `%APPDATA%\yamusic-rs\log.txt` (на Linux `~/.config/yamusic-rs/log.txt`, на macOS
@@ -203,8 +203,8 @@ cargo tests      # тесты ядра и десктопа
 ## Коммиты и pull request
 
 - **Одна правка — один pull request.** Исправление бага и рефакторинг соседнего кода — это два PR.
-- **Ветка** — от свежего `main`, название любое понятное: `fix-wave-pause`. В форке — от свежего `plus`,
-  и pull request тоже в `plus`.
+- **Ветка** — от свежего `main`, название любое понятное: `fix-wave-pause`. В форке — от свежего `dev`,
+  и pull request тоже в `dev`.
 - **Описание PR** — по-русски. PR вливается одним коммитом, его заголовок поставит мейнтейнер.
 - **Если правка закрывает issue**, напишите в описании PR `Closes #N`.
 - Промежуточные коммиты внутри PR можно не причёсывать.
@@ -235,8 +235,8 @@ cd android
 в теге должна совпадать с `Cargo.toml`. Встроенное обновление ищет в релизе файл с именем ровно
 `yamusic-rs.exe`, поэтому переименовывать его нельзя.
 
-В форке версий с тегами не выпускают: каждый push в `plus` пересобирает пререлиз nightly
-([`plus.yml`](.github/workflows/plus.yml)).
+В форке версий с тегами не выпускают: каждый push в `dev` пересобирает пререлиз nightly
+([`dev.yml`](.github/workflows/dev.yml)).
 
 ---
 

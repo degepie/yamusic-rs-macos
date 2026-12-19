@@ -15,7 +15,7 @@
 
 Чего у нас нет (проверено по нашему дереву): нативного светофора (окно сейчас с `no-frame` и своими кнопками, см. `own-frame` в `ui/app.slint`),
 Metal (в `src/main.rs` жёстко `skia-software`), обработки Dock/Cmd+Q, Cmd-шорткатов, самообновления на macOS
-(`src/platform/update.rs` только Windows), universal-сборки (CI `plus.yml` собирает arm64 на intel-раннере), popover-плеера
+(`src/platform/update.rs` только Windows), universal-сборки (CI `dev.yml` собирает arm64 на intel-раннере), popover-плеера
 (у нас NSMenu), App Nap. Уже есть и совпадает с форками: Now Playing с обложкой и `positionTime`, медиаклавиши,
 шаблонный значок статусбара, Discord по Unix-сокету, таймауты Ynison, LaunchAgent, один экземпляр.
 

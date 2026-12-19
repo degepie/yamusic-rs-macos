@@ -13,8 +13,8 @@
 На Маке своё окно со светофором, меню в строке меню, медиаклавиши и «Сейчас играет», вход помнится в Связке ключей.
 На Linux окно больше не зависает на Wayland. Всё остальное как в оригинале, каждую ночь сверяемся с ним.
 
-[![сборка](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/plus.yml?branch=plus&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/plus.yml)
-[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/compare/plus...SpolzerMod:yamusic-rs:main)
+[![сборка](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/dev.yml?branch=dev&label=%D1%81%D0%B1%D0%BE%D1%80%D0%BA%D0%B0&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/dev.yml)
+[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/compare/dev...SpolzerMod:yamusic-rs:main)
 [![fresh](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fbuild.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly)
 [![оригинал](https://img.shields.io/badge/%D0%BE%D1%80%D0%B8%D0%B3%D0%B8%D0%BD%D0%B0%D0%BB-SpolzerMod%2Fyamusic--rs-2b2b30?labelColor=1c1c1f&logo=github)](https://github.com/SpolzerMod/yamusic-rs)
 
@@ -158,7 +158,7 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 Медиаклавиши и «Сейчас играет» в пункте управления работают. Вход остаётся в Связке ключей.
 
 На MacBook Air M1 с macOS 27.2 приложение занимает 28 МБ на диске. Через семь минут на главной
-Мониторинг системы показывает 76 МБ. Свежая сборка каждого коммита ветки `plus` лежит в
+Мониторинг системы показывает 76 МБ. Свежая сборка каждого коммита ветки `dev` лежит в
 [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).
 Собрать у себя: `PROFILE=release sh tools/macapp.sh`. Без `PROFILE` получится быстрая пробная сборка.
 Готовое приложение окажется в `target/macos/Яндекс Музыка RS.app`.
@@ -224,7 +224,7 @@ RS — обычная программа: интерфейс на [Slint](https:
 
 Если ошибка есть и в оригинале, её лучше отнести [туда](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
 Сюда — то, что ломается в сборке для Mac или в починке окна на Wayland. Такие правки присылайте
-pull request в ветку `plus`.
+pull request в ветку `dev`.
 
 Оригинал бесплатный и без рекламы. Автора можно поддержать по ссылке в [его README](https://github.com/SpolzerMod/yamusic-rs#как-помочь).
 
