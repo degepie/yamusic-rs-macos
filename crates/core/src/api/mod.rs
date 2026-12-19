@@ -10,6 +10,7 @@ pub mod landing;
 pub mod genius;
 pub mod links;
 pub mod lyrics_ext;
+pub mod lyrics_translate;
 pub mod target;
 pub mod types;
 pub mod wave;

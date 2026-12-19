@@ -264,6 +264,11 @@ export global App {
     in property <bool> lyrics-loading;
     in property <string> lyrics-writers;
     in property <string> lyrics-source;
+    // Перевод текста (Genius): найден ли, включён ли (на сеанс, при смене трека не сбрасывается), «Genius, русский».
+    in property <bool> lyrics-tr-available;
+    in-out property <bool> lyrics-tr-on;
+    in property <string> lyrics-tr-source;
+    callback toggle-lyrics-tr();
     // Стадия текста, как SyncLyricsScroller: 0 вступление, 1 отсчёт перед первой строкой, 2 строки, 3 финал.
     in property <int> lyric-state: 2;
     in property <int> lyric-counter;

@@ -4,7 +4,7 @@ import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
 import { T, App } from "state.slint";
 import { TrackItem } from "models.slint";
-import { SyncLyrics } from "lyrics.slint";
+import { SyncLyrics, TranslateButton } from "lyrics.slint";
 
 component RoundButton inherits Rectangle {
     in property <image> icon;
@@ -405,6 +405,11 @@ export component FullscreenPlayer inherits Rectangle {
         height: root.height * 0.91;
         window-height: root.height;
         window-width: root.width;
+    }
+
+    if App.fs-mode == 2: TranslateButton {
+        x: root.width - 93px - self.width - 12px;
+        y: 53px;
     }
 
     Rectangle {

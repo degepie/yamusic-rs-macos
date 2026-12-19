@@ -74,6 +74,7 @@ impl Ctx {
             Some(res) => {
                 app.set_lyrics_loading(false);
                 if self.st.borrow().lyrics.for_key.as_deref() == Some(key.as_str()) {
+                    self.sync_translation();
                     return;
                 }
                 self.st.borrow_mut().lyrics.for_key = Some(key);
@@ -90,17 +91,23 @@ impl Ctx {
                 app.set_lyrics_writers(writers.into());
                 app.set_lyrics_source(source.into());
                 app.set_lyrics(ModelRc::from(Rc::new(VecModel::from(
-                    lines.iter().map(|l| LyricLine { text: l.text.clone().into(), time: l.from }).collect::<Vec<_>>(),
+                    lines.iter().map(|l| LyricLine { text: l.text.clone().into(), time: l.from, tr: "".into() }).collect::<Vec<_>>(),
                 ))));
                 {
                     let mut st = self.st.borrow_mut();
                     st.lyrics.lines = lines;
                     st.lyrics.is_static = !synced;
+                    st.lyrics.orig_static = !synced;
+                    st.lyrics.replaced = false;
+                    st.lyrics.tr_key = None;
+                    st.lyrics.tr = None;
                     st.lyrics.target = -1;
                 }
+                app.set_lyrics_tr_available(false);
                 app.set_lyrics_scrolled(!synced);
                 app.set_lyrics_epoch(app.get_lyrics_epoch() + 1);
                 self.update_lyric_current(self.player.with_state(|s| s.position));
+                self.sync_translation();
             }
         }
     }
@@ -113,10 +120,14 @@ impl Ctx {
             st.lyrics.is_static = false;
             st.lyrics.target = -1;
             st.lyrics.wheel_timer = None;
+            st.lyrics.tr_key = None;
+            st.lyrics.tr = None;
+            st.lyrics.replaced = false;
         }
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_lyrics(ModelRc::default());
+        app.set_lyrics_tr_available(false);
         app.set_lyric_current(-1);
         app.set_lyric_target(-1);
         app.set_lyrics_scrolled(false);
@@ -218,6 +229,9 @@ pub(super) fn bind(app: &App) {
     });
     app.on_seek_lyric(|i| {
         with_ctx(|c| {
+            if c.st.borrow().lyrics.replaced {
+                return;
+            }
             let t = c.st.borrow().lyrics.lines.get(i.max(0) as usize).map(|l| l.from);
             if let Some(t) = t.filter(|t| *t >= 0.0) {
                 c.player.send(Cmd::Seek(t + 0.01));

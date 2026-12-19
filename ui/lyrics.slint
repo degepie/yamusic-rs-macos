@@ -30,13 +30,14 @@ component LyricsLoader inherits Rectangle {
 
 component LyricRow inherits Rectangle {
     in property <string> text;
+    in property <string> tr;
     in property <length> font-size;
     in property <float> shade;
     in property <bool> active;
     in property <bool> clickable;
     in property <float> fade: 1;
     callback clicked;
-    height: text == "" ? 0 : label.preferred-height;
+    height: text == "" ? 0 : col.preferred-height;
     // Прозрачность через цвет текста: opacity на элементе с детьми рисуется отдельным
     // слоем во всю область отрисовки, и в программном Skia каждая строка стоит кадр.
     property <float> alpha: shade;
@@ -46,25 +47,58 @@ component LyricRow inherits Rectangle {
     Rectangle {
         x: parent.width * 0.1;
         width: parent.width * 0.8;
-        height: label.preferred-height;
+        height: col.preferred-height;
         transform-scale: 1 + root.grow * 0.2;
-        label := Label {
-            // Масштабируем кэш снаружи, чтобы промежуточные размеры не создавали новые глифы.
-            cache-rendering-hint: App.motion && root.grow > 0 && root.grow < 1;
-            width: parent.width;
-            text: root.text;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-            font-family: "YS Music Headline";
-            font-size: root.font-size;
-            font-weight: 700;
-            color: #e6e6e6.with-alpha(root.alpha * root.fade);
+        col := VerticalLayout {
+            spacing: root.font-size * 0.25;
+            label := Label {
+                // Масштабируем кэш снаружи, чтобы промежуточные размеры не создавали новые глифы.
+                cache-rendering-hint: App.motion && root.grow > 0 && root.grow < 1;
+                text: root.text;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                font-family: "YS Music Headline";
+                font-size: root.font-size;
+                font-weight: 700;
+                color: #e6e6e6.with-alpha(root.alpha * root.fade);
+            }
+            if root.tr != "": Label {
+                text: root.tr;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                font-family: "YS Music Headline";
+                font-size: root.font-size * 0.62;
+                font-weight: 500;
+                color: #e6e6e6.with-alpha(root.alpha * root.fade * 0.6);
+            }
         }
     }
     TouchArea {
         enabled: root.clickable;
         mouse-cursor: root.clickable ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
+    }
+}
+
+// Кнопка «Перевод»: видна, только когда готовый перевод нашёлся; включённая подсвечена.
+export component TranslateButton inherits Rectangle {
+    visible: App.lyrics-tr-available;
+    height: 32px;
+    width: self.visible ? tl.preferred-width + 24px : 0px;
+    border-radius: 16px;
+    background: App.lyrics-tr-on ? #ffffff40 : ta.has-hover ? #ffffff29 : #ffffff14;
+    animate background { duration: App.motion ? 150ms : 0ms; }
+    tl := Label {
+        text: T.t("Перевод");
+        font-size: 14px;
+        font-weight: 600;
+        color: App.lyrics-tr-on ? #ffffff : #ffffffb3;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { App.toggle-lyrics-tr(); }
     }
 }
 
@@ -161,6 +195,7 @@ export component SyncLyrics inherits Rectangle {
         for l[i] in App.lyrics: LyricRow {
             property <bool> target: i + 1 == root.slide;
             text: l.text;
+            tr: l.tr;
             font-size: root.font;
             fade: root.appear;
             active: i == root.cur;
@@ -182,6 +217,14 @@ export component SyncLyrics inherits Rectangle {
             padding-top: root.tail-pad;
             if App.lyrics-writers != "": Label {
                 text: T.t("Авторы: ") + App.lyrics-writers;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                font-size: root.meta-font;
+                font-weight: 500;
+                color: #ffffff.with-alpha(0.5 * root.appear);
+            }
+            if App.lyrics-tr-on && App.lyrics-tr-available: Label {
+                text: T.t("Перевод: ") + App.lyrics-tr-source;
                 wrap: word-wrap;
                 horizontal-alignment: center;
                 font-size: root.meta-font;
@@ -231,7 +274,7 @@ export component LyricsPanel inherits Rectangle {
     Label {
         x: 20px;
         y: 0;
-        width: parent.width - 20px - 56px;
+        width: parent.width - 20px - 56px - tr-btn.width - 8px;
         height: 52px;
         text: T.t("Текст песни");
         overflow: elide;
@@ -240,6 +283,10 @@ export component LyricsPanel inherits Rectangle {
         font-size: 16px;
         font-weight: 600;
         color: #ffffffe6;
+    }
+    tr-btn := TranslateButton {
+        x: parent.width - 48px - self.width - 8px;
+        y: 10px;
     }
     Rectangle {
         x: parent.width - 48px;

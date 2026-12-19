@@ -6,6 +6,7 @@ mod album_about;
 mod classic;
 mod covers;
 mod fullscreen;
+mod lyrics_tr;
 mod keys;
 mod menus;
 mod modals;
@@ -292,6 +293,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     player_ui::bind(&app, &player);
     nav::bind(&app);
     fullscreen::bind(&app);
+    lyrics_tr::bind(&app);
     menus::bind(&app);
     modals::bind(&app);
     pages::bind(&app);

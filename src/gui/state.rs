@@ -158,6 +158,11 @@ pub(super) struct LyricsState {
     pub target: i32,
     pub wheel_timer: Option<Timer>,
     pub mouse_timer: Option<Timer>,
+    /// Перевод (Genius): для какого ключа получен, он сам, а также «вместо оригинала» и is_static оригинала.
+    pub tr_key: Option<String>,
+    pub tr: Option<yamusic_core::api::lyrics_translate::Translation>,
+    pub replaced: bool,
+    pub orig_static: bool,
 }
 
 impl Default for LyricsState {
@@ -170,6 +175,10 @@ impl Default for LyricsState {
             target: -1,
             wheel_timer: None,
             mouse_timer: None,
+            tr_key: None,
+            tr: None,
+            replaced: false,
+            orig_static: false,
         }
     }
 }
