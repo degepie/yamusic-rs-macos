@@ -350,7 +350,7 @@ export component MiniPlayer inherits Rectangle {
         Rectangle {
             x: parent.width - 144px;
             y: 2px;
-            width: 64px;
+            width: 80px;
             height: 24px;
             visible: ta.has-hover || vol-ta.pressed;
             property <float> v: max(0, min(1, App.volume));
@@ -378,40 +378,9 @@ export component MiniPlayer inherits Rectangle {
                 }
             }
         }
-        // Текст песни: из плашки в обычное окно с открытой панелью текста.
-        if ta.has-hover: BarButton { x: mac ? parent.width - 28px : parent.width - 76px; y: 2px; width: 24px; height: 24px; icon: Icons.lyrics; icon-size: 16px; tip: T.t("Текст песни"); enabled: on && App.has-lyrics; clicked => { App.tip = ""; App.toggle-mini(); App.set-lyrics-panel(true); } }
-        if ta.has-hover && !mac: BarButton { x: parent.width - 52px; y: 2px; width: 24px; height: 24px; icon: Icons.fullscreen; icon-size: 16px; clicked => { App.toggle-mini(); } }
-        if ta.has-hover && !mac: BarButton { x: parent.width - 28px; y: 2px; width: 24px; height: 24px; icon: Icons.close-xs; icon-size: 16px; clicked => { App.close(); } }
-        // macOS: светофор при наведении, как у мини-плеера «Музыки» — закрыть и развернуть.
-        if ta.has-hover && mac: HorizontalLayout {
-            x: 8px;
-            y: 8px;
-            spacing: 8px;
-            lights := TouchArea {
-                width: 12px;
-                height: 12px;
-                clicked => { App.close(); }
-                Rectangle {
-                    border-radius: 6px;
-                    background: #ff5f57;
-                    border-width: 0.5px;
-                    border-color: #00000033;
-                    if lights.has-hover || zoom.has-hover: Text { text: "×"; font-size: 11px; color: #4d0000; horizontal-alignment: center; vertical-alignment: center; }
-                }
-            }
-            zoom := TouchArea {
-                width: 12px;
-                height: 12px;
-                clicked => { App.toggle-mini(); }
-                Rectangle {
-                    border-radius: 6px;
-                    background: #28c840;
-                    border-width: 0.5px;
-                    border-color: #00000033;
-                    if lights.has-hover || zoom.has-hover: Icon { source: Icons.fullscreen; size: 8px; colorize: #0a4d0a; }
-                }
-            }
-        }
+        // Текст песни: из плашки в обычное окно с открытой панелью текста. Своих кнопок «развернуть» и «закрыть»
+        // у плашки нет: разворачивает двойной щелчок, закрывают ⌘W/⌘Q, Dock и трей.
+        if ta.has-hover: BarButton { x: parent.width - 28px; y: 2px; width: 24px; height: 24px; icon: Icons.lyrics; icon-size: 16px; tip: T.t("Текст песни"); enabled: on && App.has-lyrics; clicked => { App.tip = ""; App.toggle-mini(); App.set-lyrics-panel(true); } }
 
         seek := TouchArea {
             x: 0;
