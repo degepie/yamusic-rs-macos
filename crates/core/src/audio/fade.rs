@@ -141,22 +141,33 @@ mod tests {
 
     #[test]
     fn fade_out_before_reading_shortens_stream() {
-        // Команда дана до чтения: падение начинается не позже CHECK_EVERY сэмплов
-        // и поток кончается раньше входа, примерно через CHECK_EVERY + over·rate·каналы.
-        let out = Arc::new(FadeOut::default());
-        let fade = Fade::new(ones(1, 2000), Duration::ZERO, out.clone());
-        out.start(Duration::from_millis(10));
-        let items: Vec<f32> = fade.collect();
-        let drop = items.iter().position(|&v| v < 1.0 - 1e-6).expect("затухание не началось");
-        assert!(drop <= CHECK_EVERY as usize, "падение позже CHECK_EVERY: {drop}");
-        assert!(items[..drop].iter().all(|&v| v == 1.0));
-        for w in items[drop..].windows(2) {
-            assert!(w[1] < w[0], "громкость падает не монотонно: {w:?}");
+        // Команда дана до чтения: падение начинается не позже CHECK_EVERY сэмплов,
+        // монотонно, и поток кончается раньше входа.
+        // Моно: за 10 мс при 1000 Гц нужно 10 шагов, стерео — 20 (каналы входят в шаг).
+        for channels in [1u16, 2] {
+            let fade_n = (0.010f32 * RATE as f32 * channels as f32) as usize;
+            let out = Arc::new(FadeOut::default());
+            let fade = Fade::new(ones(channels, 2000), Duration::ZERO, out.clone());
+            out.start(Duration::from_millis(10));
+            let items: Vec<f32> = fade.collect();
+            let drop = items.iter().position(|&v| v < 1.0 - 1e-6).expect("затухание не началось");
+            assert!(drop <= CHECK_EVERY as usize, "падение позже CHECK_EVERY: {drop}");
+            assert!(items[..drop].iter().all(|&v| v == 1.0));
+            for w in items[drop..].windows(2) {
+                assert!(w[1] < w[0], "громкость падает не монотонно: {w:?}");
+            }
+            assert!(items.len() < 2000, "поток не кончился раньше входа");
+            // Точная длина: команда замечается на CHECK_EVERY-м вызове next(), и на этом же
+            // вызове громкость уже уменьшается на шаг. Дальше нужно ещё fade_n − 1 уменьшений,
+            // и вызов, на котором gain <= 0, возвращает None и сэмпла не даёт.
+            // Выходит CHECK_EVERY − 1 + fade_n − 1 = CHECK_EVERY + fade_n − 2 элементов.
+            let expect = CHECK_EVERY as usize + fade_n - 2;
+            assert!(
+                items.len() + 1 >= expect && items.len() <= expect + 1,
+                "длина {}: жду {expect}±1",
+                items.len()
+            );
         }
-        assert!(items.len() < 2000, "поток не кончился раньше входа");
-        let fade_n = (0.010f32 * RATE as f32) as usize; // 10 мс × 1000 Гц × 1 канал
-        let expect = CHECK_EVERY as usize + fade_n;
-        assert!(items.len() + 3 >= expect && items.len() <= expect + 1, "длина {}: жду ≈{expect}", items.len());
     }
 
     #[test]
@@ -175,12 +186,13 @@ mod tests {
         // Падение начинается только на проверке CHECK_EVERY и ниже уровня, дошедшего до неё.
         let fall = items.windows(2).position(|w| w[1] < w[0]).expect("затухание не началось");
         assert_eq!(fall, CHECK_EVERY as usize - 2, "падение не на проверке: {}", fall);
-        // На проверке (сэмпл 512) громкость ещё 511/512; падение видно с падения-1, индекс 510.
         assert!(items[fall + 1] <= items[fall], "громкость прыгнула вверх");
         for w in items[fall + 1..].windows(2) {
             assert!(w[1] < w[0], "после начала падения громкость растёт: {w:?}");
         }
-        // 0,998 — уровень нарастания на сэмпл 512 (шаг 1/512); падение идёт от него вниз.
+        // items[510] — последний сэмпл нарастания: шаг 1/512, после 511 increments gain = 511/512.
+        // items[511] — первый сэмпл падения: на вызове 512 (count дошёл до CHECK_EVERY)
+        // команда замечена, шаг стал отрицательным, и gain уменьшился до 510/512.
         assert!((items[fall] - 511.0 / 512.0).abs() < 1e-6, "уровень падения {}", items[fall]);
         assert!(items.len() < 2000, "поток не кончился раньше входа");
     }
