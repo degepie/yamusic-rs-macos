@@ -213,6 +213,15 @@ fn window_pos(w: &slint::Window) -> Option<slint::PhysicalPosition> {
     w.with_winit_window(|ww| ww.outer_position().ok()).flatten().map(|p| slint::PhysicalPosition::new(p.x, p.y))
 }
 
+/// Место плашки. На KDE Wayland его сообщает KWin (координаты KWin, см. platform::kwin).
+fn mini_pos(w: &slint::Window) -> Option<slint::PhysicalPosition> {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = crate::platform::kwin::mini_at(w) {
+        return Some(p);
+    }
+    window_pos(w)
+}
+
 
 pub(super) fn save_places(ui: &AppWindow, places: &Places) {
     let w = ui.window();
@@ -221,7 +230,7 @@ pub(super) fn save_places(ui: &AppWindow, places: &Places) {
     }
     let mini = ui.global::<App>().get_mini();
     if mini {
-        places.mini.set(window_pos(w).or(places.mini.get()));
+        places.mini.set(mini_pos(w).or(places.mini.get()));
         if ui.global::<App>().get_classic() {
             places.classic_mini.set(Some(w.size()));
         }
@@ -844,11 +853,11 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             let (l, t, r, b) = sys::work_area(w);
             let p = pl.mini.get().unwrap_or(slint::PhysicalPosition::new(r - mw - gap, b - mh - gap));
             w.set_position(slint::PhysicalPosition::new(p.x.min(r - mw).max(l), p.y.min(b - mh).max(t)));
-            // Wayland пропускает и set_position, и always-on-top: угол и «поверх всех» ставит KWin.
+            // Wayland пропускает и set_position, и always-on-top: место и «поверх всех» ставит KWin.
             #[cfg(target_os = "linux")]
-            crate::platform::kwin::place(w, crate::platform::kwin::Mode::Mini);
+            crate::platform::kwin::place(w, crate::platform::kwin::Mode::Mini { at: pl.mini.get().map(|p| (p.x as f64, p.y as f64)), size: (mini_w, mini_h) });
         } else {
-            pl.mini.set(window_pos(w).or(pl.mini.get()));
+            pl.mini.set(mini_pos(w).or(pl.mini.get()));
             if app.get_classic() {
                 pl.classic_mini.set(Some(w.size()));
             }
@@ -873,14 +882,14 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             }
             sync_titlebar(&ui);
             #[cfg(target_os = "linux")]
-            let mut restore = None;
+            let mut kwin = crate::platform::kwin::Mode::Normal { size: (1120.0, 720.0), maximized: false };
             match pl.normal.take() {
                 Some((pos, size, max)) => {
                     let unmax = if max { pl.restored.get().unwrap_or(size) } else { size };
                     #[cfg(target_os = "linux")]
-                    if max {
+                    {
                         let k = w.scale_factor();
-                        restore = Some((unmax.width as f32 / k, unmax.height as f32 / k));
+                        kwin = crate::platform::kwin::Mode::Normal { size: (unmax.width as f32 / k, unmax.height as f32 / k), maximized: max };
                     }
                     w.set_size(unmax);
                     if let Some(pos) = pos {
@@ -907,7 +916,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             // На Wayland прежнего места окна приложение не знает: KWin снимает «поверх всех»
             // и ставит окно по центру монитора, где была плашка.
             #[cfg(target_os = "linux")]
-            crate::platform::kwin::place(w, crate::platform::kwin::Mode::Normal { maximized: restore });
+            crate::platform::kwin::place(w, kwin);
         }
         after_window_mode_change(&ui);
     });

@@ -2,22 +2,24 @@
 // остальных, ни выбрать его место, поэтому это делает KWin по просьбе приложения
 // (src/platform/kwin.rs подставляет значения вместо __ИМЁН__ и грузит скрипт через D-Bus).
 //
-// mini   — поверх всех окон и в угол рабочей области (или туда, куда плашку перетащили
-//          в прошлый раз); куда её перетащат теперь, сообщить приложению.
+// mini   — поверх всех окон, на прежнее место плашки (SAVED) или в угол рабочей области;
+//          куда плашку перетащат теперь, сообщить приложению (оно хранит место в настройках).
 // normal — снять «поверх всех» и поставить окно по центру монитора, где была плашка.
 //          Развёрнутое окно KWin запоминает «до разворота» по плашке в углу, и кнопка
-//          «восстановить» увела бы его за край: подменяем это место на центр с RESTORE.
+//          «восстановить» увела бы его за край: подменяем это место на центр.
 //
-// Размер окно меняет само и чуть позже (ответ на configure), поэтому место пересчитывается
-// при каждой смене размера в первые SETTLE мс. Пока окно тянут мышью, его не трогаем.
+// Размер окно меняет само и позже (ответ на configure), поэтому место подстраивается при
+// каждой смене размера, пока содержимое не станет SIZE (логические пиксели) — или пока не
+// выйдет DEADLINE, если KWin размер не дал. Пока окно тянут мышью, его не трогаем.
 (function () {
     const PID = __PID__;
     const MODE = "__MODE__";
     const SAVED = __SAVED__;
-    const RESTORE = __RESTORE__;
+    const SIZE = __SIZE__;
+    const MAXIMIZED = __MAXIMIZED__;
     const BUS = "__BUS__";
     const GAP = 16;
-    const SETTLE = 1500;
+    const DEADLINE = 3000;
 
     let w = null;
     for (const c of workspace.windowList()) {
@@ -28,6 +30,10 @@
     }
     if (!w) {
         return;
+    }
+
+    function area(out) {
+        return workspace.clientArea(KWin.MaximizeArea, out, workspace.currentDesktop);
     }
 
     function outputAt(x, y) {
@@ -41,7 +47,7 @@
     }
 
     function moveTo(out, x, y) {
-        const a = workspace.clientArea(KWin.MaximizeArea, out, workspace.currentDesktop);
+        const a = area(out);
         const g = w.frameGeometry;
         x = Math.round(Math.max(a.x, Math.min(x, a.x + a.width - g.width)));
         y = Math.round(Math.max(a.y, Math.min(y, a.y + a.height - g.height)));
@@ -50,22 +56,30 @@
         }
     }
 
-    let settling = true;
-    const timer = new QTimer();
-    timer.singleShot = true;
-    timer.interval = SETTLE;
-    timer.timeout.connect(function () {
-        settling = false;
+    function sized() {
+        const c = w.clientGeometry;
+        return Math.abs(c.width - SIZE.width) <= 1 && Math.abs(c.height - SIZE.height) <= 1;
+    }
+
+    let following = true;
+    const deadline = new QTimer();
+    deadline.singleShot = true;
+    deadline.interval = DEADLINE;
+    deadline.timeout.connect(function () {
+        following = false;
     });
 
-    function follow(place) {
-        place();
-        w.frameGeometryChanged.connect(function () {
-            if (settling && !w.move && !w.resize) {
-                place();
+    // `step` зовётся сразу и при каждой смене геометрии, пока не вернёт true.
+    function follow(step) {
+        const tick = function () {
+            if (following && !w.move && !w.resize && step()) {
+                following = false;
             }
-        });
-        timer.start();
+        };
+        w.frameGeometryChanged.connect(tick);
+        w.maximizedChanged.connect(tick);
+        deadline.start();
+        tick();
     }
 
     if (MODE === "mini") {
@@ -75,54 +89,53 @@
         follow(function () {
             if (SAVED) {
                 moveTo(out, SAVED.x, SAVED.y);
-                return;
+            } else {
+                const a = area(out);
+                const g = w.frameGeometry;
+                moveTo(out, a.x + a.width - g.width - GAP, a.y + a.height - g.height - GAP);
             }
-            const a = workspace.clientArea(KWin.MaximizeArea, out, workspace.currentDesktop);
-            const g = w.frameGeometry;
-            moveTo(out, a.x + a.width - g.width - GAP, a.y + a.height - g.height - GAP);
+            return sized();
         });
         w.interactiveMoveResizeFinished.connect(function () {
-            settling = false;
+            following = false;
             if (BUS) {
                 const g = w.frameGeometry;
                 callDBus(BUS, "/io/github/yamusic_rs/KWin", "io.github.yamusic_rs.KWin", "MiniMoved", g.x + "," + g.y);
             }
         });
+    } else if (!MAXIMIZED) {
+        w.keepAbove = false;
+        const out = w.output;
+        follow(function () {
+            const a = area(out);
+            const g = w.frameGeometry;
+            moveTo(out, a.x + (a.width - g.width) / 2, a.y + (a.height - g.height) / 2);
+            return sized();
+        });
     } else {
         w.keepAbove = false;
         const out = w.output;
-        if (!RESTORE) {
-            follow(function () {
-                const a = workspace.clientArea(KWin.MaximizeArea, out, workspace.currentDesktop);
-                const g = w.frameGeometry;
-                moveTo(out, a.x + (a.width - g.width) / 2, a.y + (a.height - g.height) / 2);
-            });
-        } else {
-            let done = false;
-            const restore = function () {
-                if (done || !settling || w.maximizeMode !== 3) {
-                    return;
-                }
-                done = true;
-                const a = workspace.clientArea(KWin.MaximizeArea, out, workspace.currentDesktop);
-                // RESTORE — размер содержимого, а frameGeometry — вместе с рамкой KWin (системная
-                // рамка): прибавляем её, снятую с развёрнутого окна. Боковые рамки развёрнутому
-                // окну Breeze не рисует, поэтому тема с ними потеряет несколько пикселей ширины.
-                const fg = w.frameGeometry, cg = w.clientGeometry;
-                const width = Math.min(RESTORE.width + (fg.width - cg.width), a.width);
-                const height = Math.min(RESTORE.height + (fg.height - cg.height), a.height);
-                w.setMaximize(false, false);
-                w.frameGeometry = {
-                    x: Math.round(a.x + (a.width - width) / 2),
-                    y: Math.round(a.y + (a.height - height) / 2),
-                    width: width,
-                    height: height,
-                };
-                w.setMaximize(true, true);
+        follow(function () {
+            if (w.maximizeMode !== 3) {
+                return false;
+            }
+            // SIZE — содержимое, а frameGeometry — вместе с рамкой KWin (системная рамка):
+            // прибавляем её, снятую с развёрнутого окна. Боковые рамки развёрнутому окну
+            // Breeze не рисует, поэтому тема с ними потеряет несколько пикселей ширины.
+            const a = area(out);
+            const fg = w.frameGeometry, cg = w.clientGeometry;
+            const width = Math.min(SIZE.width + (fg.width - cg.width), a.width);
+            const height = Math.min(SIZE.height + (fg.height - cg.height), a.height);
+            following = false;
+            w.setMaximize(false, false);
+            w.frameGeometry = {
+                x: Math.round(a.x + (a.width - width) / 2),
+                y: Math.round(a.y + (a.height - height) / 2),
+                width: width,
+                height: height,
             };
-            w.maximizedChanged.connect(restore);
-            timer.start();
-            restore();
-        }
+            w.setMaximize(true, true);
+            return true;
+        });
     }
 })();

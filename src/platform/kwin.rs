@@ -7,7 +7,7 @@
 //! Не KDE, не Wayland или нет сессионной шины — ничего не делаем, как и раньше.
 //!
 //! Куда плашку перетащили, скрипт сообщает обратно вызовом `MiniMoved` на наш объект
-//! D-Bus; это место (в координатах KWin) живёт до выхода из приложения.
+//! D-Bus; приложение забирает это место (`mini_at`) и хранит в настройках, как на X11.
 
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -20,13 +20,15 @@ use zbus::blocking::{connection, Connection};
 const SCRIPT: &str = include_str!("kwin.js");
 const PATH: &str = "/io/github/yamusic_rs/KWin";
 
+/// Куда ставить окно. `size` — логический размер содержимого, который окно себе запросило:
+/// по нему скрипт понимает, что ресайз закончился.
 #[derive(Clone, Copy)]
 pub enum Mode {
-    /// Плашка: поверх всех окон, в угол или на прежнее место.
-    Mini,
-    /// Обычное окно: без «поверх всех», по центру монитора. У развёрнутого — логический
-    /// размер до разворота: с ним KWin поставит окно в центр, когда его восстановят.
-    Normal { maximized: Option<(f32, f32)> },
+    /// Плашка: поверх всех окон, на место `at` (координаты KWin) или в угол.
+    Mini { at: Option<(f64, f64)>, size: (f32, f32) },
+    /// Обычное окно: без «поверх всех», по центру монитора. Развёрнутое остаётся
+    /// развёрнутым, а `size` по центру KWin вернёт, когда окно восстановят.
+    Normal { size: (f32, f32), maximized: bool },
 }
 
 enum Job {
@@ -37,6 +39,15 @@ enum Job {
 
 /// Последнее место плашки, которое сообщил KWin.
 static MINI_AT: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+/// Куда плашку перетащили в последний раз (координаты KWin, округлённые). Только Wayland:
+/// на X11 место знает winit.
+pub fn mini_at(w: &slint::Window) -> Option<slint::PhysicalPosition> {
+    if !wayland(w) {
+        return None;
+    }
+    MINI_AT.lock().unwrap().map(|(x, y)| slint::PhysicalPosition::new(x.round() as i32, y.round() as i32))
+}
 static WORKER: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
 
 struct Places;
@@ -89,8 +100,8 @@ fn send(job: Job) {
                 }
             };
             let mut warned = false;
-            // Имя загруженного скрипта. Каждый раз новое: сразу после unloadScript KWin
-            // ещё считает скрипт с тем же именем загруженным и вместо нового отдаёт старый.
+            // Имя загруженного скрипта. Каждый раз новое: unloadScript удаляет скрипт через
+            // deleteLater, и пока этого не случилось, loadScript с тем же именем вернёт -1.
             // Время запуска в имени — на случай, если прошлый процесс с тем же PID упал
             // и оставил свой скрипт в KWin.
             let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
@@ -150,25 +161,28 @@ fn unload(conn: &Connection, name: &str) {
 }
 
 fn run(conn: &Connection, mode: Mode, script: &str) -> zbus::Result<()> {
-    let (name, saved, restore) = match mode {
-        Mode::Mini => ("mini", *MINI_AT.lock().unwrap(), None),
-        Mode::Normal { maximized } => ("normal", None, maximized),
+    let (name, saved, (width, height), maximized) = match mode {
+        Mode::Mini { at, size } => ("mini", at, size, false),
+        Mode::Normal { size, maximized } => ("normal", None, size, maximized),
     };
-    let saved = saved.map_or_else(|| "null".to_string(), |(x, y)| format!("{{ x: {x}, y: {y} }}"));
-    let restore = restore.map_or_else(|| "null".to_string(), |(w, h)| format!("{{ width: {}, height: {} }}", w.round(), h.round()));
+    let saved = saved.filter(|(x, y)| x.is_finite() && y.is_finite()).map_or_else(|| "null".to_string(), |(x, y)| format!("{{ x: {x}, y: {y} }}"));
+    let size = format!("{{ width: {}, height: {} }}", width.round(), height.round());
     let bus = conn.unique_name().map(|n| n.to_string()).unwrap_or_default();
     let js = SCRIPT
         .replace("__PID__", &std::process::id().to_string())
         .replace("__MODE__", name)
         .replace("__SAVED__", &saved)
-        .replace("__RESTORE__", &restore)
+        .replace("__SIZE__", &size)
+        .replace("__MAXIMIZED__", if maximized { "true" } else { "false" })
         .replace("__BUS__", &bus);
     let file = script_file(script);
     std::fs::write(&file, js).map_err(|e| zbus::Error::Failure(format!("{}: {e}", file.display())))?;
     let reply = conn.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "loadScript", &(file.to_string_lossy().as_ref(), script));
     let id = reply.and_then(|m| m.body().deserialize::<i32>());
-    // Не Script{id}.run: номер KWin берёт по числу скриптов, и выгруженный, но ещё не удалённый
-    // скрипт держит тот же путь D-Bus — run ушёл бы ему. start() запускает все незапущенные.
+    // Не Script{id}.run: номер в KWin — это scripts.size() при загрузке, и после любой выгрузки
+    // (хоть чужого скрипта) он совпадает с номером живого скрипта. Путь /Scripting/Script{id}
+    // остаётся за тем, и run уходит ему. start() — то же, что KWin делает при смене настроек:
+    // подгружает включённые скрипты и зовёт run у всех, а запущенные его пропускают.
     let ran = match id {
         Ok(id) if id >= 0 => conn.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), "start", &()).map(drop),
         Ok(id) => Err(zbus::Error::Failure(format!("loadScript вернул {id}"))),
