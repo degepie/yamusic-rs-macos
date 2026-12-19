@@ -152,6 +152,14 @@ jobs:
       - name: Пререлиз nightly
         run: |
           ls -l dist
+          # Пока шла сборка, в plus мог прийти новый коммит. Его сборка выпустит своё, а тег на
+          # старом коммите с другими файлами workflow токену создать нельзя (403): удалили бы
+          # nightly и остались без релиза. Поэтому выпускаем только голову ветки.
+          head=$(gh api "repos/$GH_REPO/commits/plus" -q .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "plus ушёл вперёд ($head), nightly выпустит его сборка"
+            exit 0
+          fi
           sha=$(echo "$GITHUB_SHA" | cut -c1-7)
           {
             echo "Сборка ветки plus, коммит $sha, $(date -u '+%Y-%m-%d %H:%M') UTC."
