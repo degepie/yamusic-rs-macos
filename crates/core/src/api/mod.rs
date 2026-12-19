@@ -8,6 +8,7 @@ pub mod drift;
 pub mod history;
 pub mod landing;
 pub mod genius;
+pub mod netease;
 pub mod links;
 pub mod lyrics_ext;
 pub mod lyrics_translate;
@@ -21,7 +22,7 @@ pub mod landing_classic;
 pub use catalog::genre_names;
 pub use client::{iso_now, set_lang, Api, StreamUrl, CLASSIC, LYRICS_EXT, QUALITY, STOPPED};
 
-/// Запросы к сторонним сервисам текстов (LRCLIB, Genius): клиент назван, как они просят; таймаут общий.
+/// Запросы к сторонним сервисам текстов (LRCLIB, Genius, NetEase): клиент назван, как они просят; таймаут общий.
 pub(crate) const EXT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 pub(crate) fn ext_user_agent() -> String {
     format!("yamusic-rs/{} (+https://github.com/degepie/yamusic-rs-macos)", env!("CARGO_PKG_VERSION"))

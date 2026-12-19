@@ -1,4 +1,4 @@
-//! Тексты песен со сторонних сервисов, когда у Яндекса текста нет: сначала LRCLIB, потом Genius.
+//! Тексты песен со сторонних сервисов, когда у Яндекса текста нет: LRCLIB, потом Genius, потом NetEase.
 //! Наружу уходят только название, исполнитель, альбом и длительность трека. Любая сетевая ошибка —
 //! «текста нет»: показ текста из-за неё не ломается.
 
@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::sync::atomic::Ordering;
 
 /// Насколько длительность записи LRCLIB может отличаться от длительности трека.
-const DURATION_TOLERANCE_S: f64 = 3.0;
+pub(super) const DURATION_TOLERANCE_S: f64 = 3.0;
 const FIELD: char = '\u{1f}';
 const ITEM: char = '\u{1e}';
 
@@ -53,7 +53,7 @@ impl Meta {
         Some(Meta { id, title, artists, album, duration_s })
     }
 
-    fn primary(&self) -> &str {
+    pub(super) fn primary(&self) -> &str {
         self.artists.first().map(String::as_str).unwrap_or("")
     }
 }
@@ -103,12 +103,12 @@ fn is_empty(l: &Lyrics) -> bool {
     l.synced.is_empty() && l.text.iter().all(|s| s.trim().is_empty())
 }
 
-/// LRCLIB, затем Genius.
+/// LRCLIB, затем Genius, затем NetEase.
 pub fn find(m: &Meta) -> Option<Lyrics> {
     if m.title.trim().is_empty() || m.primary().is_empty() {
         return None;
     }
-    lrclib(m).or_else(|| genius_lyrics(m))
+    lrclib(m).or_else(|| genius_lyrics(m)).or_else(|| super::netease::lyrics(m))
 }
 
 // ---------- LRCLIB ----------

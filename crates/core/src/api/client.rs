@@ -45,7 +45,7 @@ pub static QUALITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::n
 /// Включён классический интерфейс: «Моя музыка» грузится целиком, у исполнителя десять популярных треков.
 pub static CLASSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Искать текст песни на LRCLIB и Genius, если у Яндекса его нет (настройка).
+/// Искать текст песни на LRCLIB, Genius и NetEase, если у Яндекса его нет (настройка).
 pub static LYRICS_EXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 static LANG: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
