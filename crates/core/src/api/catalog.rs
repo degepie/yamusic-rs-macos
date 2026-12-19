@@ -357,7 +357,7 @@ impl Api {
                 Err(e) => return Err(e),
             };
             let url = v.get("downloadUrl").and_then(|u| u.as_str()).ok_or("нет ссылки на текст")?;
-            let (status, text) = self.send_text(self.http.get(url))?;
+            let (status, text) = self.send_text(self.get_url(url))?;
             if !status.is_success() {
                 return Err(format!("текст: HTTP {status}"));
             }
