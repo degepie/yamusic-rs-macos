@@ -43,11 +43,28 @@ impl Ctx {
         });
     }
 
+    /// Текст песни на экране: полноэкранный плеер в режиме текста (только современное оформление)
+    /// или панель в обычном окне; спрятанное и свёрнутое окно не считается. От этого зависят
+    /// загрузка текста и 50-мс тик строк.
+    pub(super) fn lyrics_visible(&self) -> bool {
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let w = ui.window();
+        if !w.is_visible() || w.is_minimized() {
+            return false;
+        }
+        if app.get_fullscreen() {
+            app.get_fs_mode() == 2 && !app.get_classic()
+        } else {
+            app.get_lyrics_panel() && !app.get_mini()
+        }
+    }
+
     /// Текст песни грузится, только когда его показывают.
     pub(super) fn sync_lyrics(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if !app.get_fullscreen() || app.get_fs_mode() != 2 {
+        if !self.lyrics_visible() {
             return;
         }
         let Some(tid) = self.player.with_state(|s| s.track.as_ref().map(|t| t.id.clone())) else { return };
@@ -191,6 +208,15 @@ impl Ctx {
 /// Привязать колбэки полноэкранного плеера и прокрутки текста.
 pub(super) fn bind(app: &App) {
     app.on_open_fullscreen(|m| with_ctx(|c| c.open_fullscreen(m)));
+    app.on_set_lyrics_panel(|on| {
+        with_ctx(|c| {
+            c.ui().global::<App>().set_lyrics_panel(on);
+            if on {
+                c.sync_lyrics();
+                c.update_lyric_current(c.player.with_state(|s| s.position));
+            }
+        })
+    });
     app.on_seek_lyric(|i| {
         with_ctx(|c| {
             let t = c.st.borrow().lyrics.lines.get(i.max(0) as usize).map(|l| l.from);

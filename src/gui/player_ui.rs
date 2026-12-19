@@ -172,9 +172,8 @@ impl Ctx {
             self.reset_lyrics();
         }
         self.update_lyric_current(s.position);
-        if app.get_fullscreen() && app.get_fs_mode() == 2 {
-            self.sync_lyrics();
-        }
+        // Внутри проверяет, что текст на экране (sync_lyrics → lyrics_visible).
+        self.sync_lyrics();
         let Some(t) = s.track.filter(|_| started) else {
             app.set_title(SharedString::new());
             app.set_artists(SharedString::new());

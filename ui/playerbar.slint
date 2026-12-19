@@ -186,7 +186,7 @@ export component PlayerBar inherits Rectangle {
                 font-weight: 500;
                 color: #ffffff66;
             }
-            BarButton { x: parent.width - 193px; y: 24px; icon: Icons.lyrics; tip: T.t("Текст песни"); enabled: on && App.has-lyrics; clicked => { App.open-fullscreen(2); } }
+            BarButton { x: parent.width - 193px; y: 24px; icon: Icons.lyrics; tip: T.t("Текст песни"); active: App.lyrics-panel; enabled: on && (App.has-lyrics || App.lyrics-panel); clicked => { App.set-lyrics-panel(!App.lyrics-panel); } }
             BarButton { x: parent.width - 145px; y: 24px; icon: Icons.queue; tip: T.t("Очередь"); enabled: on; clicked => { App.open-fullscreen(1); } }
             BarButton { x: parent.width - 97px; y: 24px; icon: Icons.settings; tip: T.t("Настройки звука"); active: App.eq-open; clicked => { App.eq-open = !App.eq-open; } }
             vol-btn := BarButton {
@@ -350,7 +350,7 @@ export component MiniPlayer inherits Rectangle {
         Rectangle {
             x: parent.width - 144px;
             y: 2px;
-            width: 80px;
+            width: 64px;
             height: 24px;
             visible: ta.has-hover || vol-ta.pressed;
             property <float> v: max(0, min(1, App.volume));
@@ -378,6 +378,8 @@ export component MiniPlayer inherits Rectangle {
                 }
             }
         }
+        // Текст песни: из плашки в обычное окно с открытой панелью текста.
+        if ta.has-hover: BarButton { x: mac ? parent.width - 28px : parent.width - 76px; y: 2px; width: 24px; height: 24px; icon: Icons.lyrics; icon-size: 16px; tip: T.t("Текст песни"); enabled: on && App.has-lyrics; clicked => { App.tip = ""; App.toggle-mini(); App.set-lyrics-panel(true); } }
         if ta.has-hover && !mac: BarButton { x: parent.width - 52px; y: 2px; width: 24px; height: 24px; icon: Icons.fullscreen; icon-size: 16px; clicked => { App.toggle-mini(); } }
         if ta.has-hover && !mac: BarButton { x: parent.width - 28px; y: 2px; width: 24px; height: 24px; icon: Icons.close-xs; icon-size: 16px; clicked => { App.close(); } }
         // macOS: светофор при наведении, как у мини-плеера «Музыки» — закрыть и развернуть.

@@ -1075,7 +1075,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         }
     });
 
-    // Строки текста переключаются точнее, чем раз в 250 мс, но только в караоке на воспроизведении:
+    // Строки текста переключаются точнее, чем раз в 250 мс, но только пока текст на экране (полный экран или панель) и играет музыка:
     // 50-мс таймер включается и гасится из 250-мс тика (задержка старта ≤250 мс).
     let lyric_tick = Timer::default();
     // Запуск (шрифты, иконки, первая страница, обложки) оставляет в куче много освобождённого.
@@ -1086,14 +1086,14 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             c.sync_player();
             let ui = c.ui();
             let app = ui.global::<App>();
-            let want = app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing();
+            let want = c.lyrics_visible() && app.get_playing();
             if want && !lyric_tick.running() {
                 c.update_lyric_current(c.player.with_state(|s| s.position));
                 lyric_tick.start(TimerMode::Repeated, Duration::from_millis(50), || {
                     with_ctx(|c| {
                         let ui = c.ui();
                         let app = ui.global::<App>();
-                        if app.get_fullscreen() && app.get_fs_mode() == 2 && app.get_playing() {
+                        if c.lyrics_visible() && app.get_playing() {
                             c.update_lyric_current(c.player.with_state(|s| s.position));
                         }
                     })

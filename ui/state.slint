@@ -277,6 +277,9 @@ export global App {
     in property <bool> lyrics-upper;
     callback lyrics-wheel();
     callback lyrics-mouse();
+    // Панель текста песни справа в окне (современное и классическое оформление); не хранится в настройках.
+    in-out property <bool> lyrics-panel;
+    callback set-lyrics-panel(bool);
 
     // Всплывающие окна: меню трека и громкость.
     in-out property <bool> menu-open;

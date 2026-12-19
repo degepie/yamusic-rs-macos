@@ -13,6 +13,7 @@ import { MyArtistsPage } from "artists.slint";
 import { GridPage } from "grid.slint";
 import { AccountMenu, SettingsPage, LoginScreen } from "account.slint";
 import { FullscreenPlayer } from "fullscreen.slint";
+import { LyricsPanel } from "lyrics.slint";
 import { TrackMenu, SoundSettings } from "popups.slint";
 import { ShortcutsModal, OverviewModal, AboutModal, VibeInviteModal } from "modals.slint";
 import { TrackAboutModal } from "track_about.slint";
@@ -332,6 +333,27 @@ export component AppWindow inherits Window {
         y: bar-y;
         width: content.width;
         height: bar-h;
+    }
+
+    // Текст песни: панель справа поверх области контента (по ширине не больше половины,
+    // на минимальном окне 960 остаётся 360, страница под ней не пересчитывается).
+    if App.lyrics-panel && !App.mini && !App.fullscreen && !App.classic && !glass: Fade {
+        property <length> w: max(240px, min(360px, content.width / 2));
+        x: content.x + content.width - self.w - Theme.spacer-size-s;
+        y: content.y + Theme.spacer-size-s;
+        width: self.w;
+        height: max(0px, content.height - 2 * Theme.spacer-size-s);
+        rise: 8px;
+        LyricsPanel { width: parent.width; height: parent.height; }
+    }
+    // Классика: панель у правого края над страницей, ниже строки поиска и выше плеера.
+    if App.lyrics-panel && !App.mini && !App.fullscreen && App.classic: Rectangle {
+        property <length> w: max(240px, min(360px, (parent.width - classic-pane) / 2));
+        x: parent.width - self.w;
+        y: Classic.top;
+        width: self.w;
+        height: max(0px, parent.height - self.y - Classic.player-h);
+        LyricsPanel { bg: #232323; radius: 0px; head-font: Classic.font; }
     }
 
     if App.fullscreen: Fade {

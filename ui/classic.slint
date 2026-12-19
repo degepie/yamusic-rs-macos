@@ -178,7 +178,7 @@ export component ClassicPlayer inherits Rectangle {
     if on: Rectangle {
         x: root.track-x;
         y: root.row-y;
-        width: max(0px, root.width - root.track-x - 244px);
+        width: max(0px, root.width - root.track-x - 297px);
         height: 50px;
         Cover {
             x: 0;
@@ -274,6 +274,20 @@ export component ClassicPlayer inherits Rectangle {
         }
     }
 
+    if on: PlayerButton {
+        x: root.width - (root.big ? 263.2px : 280px);
+        y: root.row-y;
+        ink: root.ink;
+        icon: CIcons.lyrics;
+        icon-size: root.btn-icon;
+        tip: T.t("Текст песни");
+        enabled: App.has-lyrics || App.lyrics-panel;
+        checked: App.lyrics-panel && !root.big;
+        clicked => {
+            if root.big { App.fullscreen = false; }
+            App.set-lyrics-panel(root.big || !App.lyrics-panel);
+        }
+    }
     if on && !App.is-wave: PlayerButton {
         x: root.width - (root.big ? 208.8px : 227.2px);
         y: root.row-y;
