@@ -1,6 +1,10 @@
 //! Самообновление поверх `yamusic_core::update`. Windows ставит exe последнего релиза,
-//! Linux и macOS — сборку пререлиза nightly ветки dev, если её коммит впереди запущенного:
-//! AppImage (запуск из AppImage), бинарник (запуск голого бинарника вне /usr) или .app.
+//! Linux — сборку пререлиза nightly ветки dev, если её коммит впереди запущенного:
+//! AppImage (запуск из AppImage) или бинарник (запуск голого бинарника вне /usr).
+//! macOS пока только уведомляет и открывает страницу nightly: CI подписывает .app ad-hoc,
+//! и после подмены местной сборки (подпись Apple Development) связка ключей снова спрашивала
+//! бы пароль к токену. Установка .app через ditto была в 79d4dbc — вернуть вместе с
+//! переподписью скачанного .app своим сертификатом на самом маке.
 //! Файл скачивается целиком, сверяется по размеру и SHA-256 из ответа GitHub и подменяет
 //! запущенный; новая версия стартует с `AFTER_UPDATE` и ждёт, пока закроется старая.
 
@@ -22,7 +26,7 @@ pub const APP: AppInfo<'static> = AppInfo {
 
 /// Что подменять при обновлении и каким файлом релиза.
 struct Target {
-    /// Exe, AppImage, бинарник или папка .app.
+    /// Exe, AppImage или бинарник.
     path: PathBuf,
     /// Имя файла в релизе.
     asset: String,
@@ -67,20 +71,7 @@ fn find_target() -> Option<Target> {
     Some(Target { path: exe, asset: "yamusic-rs-linux-x86_64".into() })
 }
 
-#[cfg(target_os = "macos")]
-fn find_target() -> Option<Target> {
-    // …/Имя.app/Contents/MacOS/yamusic-rs → …/Имя.app
-    let exe = std::env::current_exe().ok()?;
-    let app = exe.ancestors().nth(3)?.to_path_buf();
-    // Только настоящий бандл: старый .app при обновлении уходит в .old и потом удаляется целиком.
-    if app.extension().is_none_or(|e| e != "app") || !exe.parent()?.ends_with("Contents/MacOS") {
-        return None;
-    }
-    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
-    Some(Target { path: app, asset: format!("yamusic-rs-macos-{arch}.zip") })
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn find_target() -> Option<Target> {
     None
 }
@@ -138,6 +129,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 fn no_access(path: &Path, e: std::io::Error) -> String {
     format!("нет доступа к папке {}: {e}", path.parent().unwrap_or(path).display())
 }
@@ -184,69 +176,24 @@ fn replace(file: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// macOS: zip распаковывает `ditto` (как его и упаковал CI: права, симлинки, подпись бандла),
-/// старый .app уходит в `.Имя.app.old` (его уберёт `cleanup` при следующем запуске), новый
-/// встаёт на его место под тем же именем.
-#[cfg(target_os = "macos")]
-fn replace(app: &Path, bytes: &[u8]) -> Result<(), String> {
-    let zip = sibling(app, "update.zip");
-    let dir = sibling(app, "update");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::write(&zip, bytes).map_err(|e| no_access(app, e))?;
-    let res = (|| {
-        let ok = std::process::Command::new("/usr/bin/ditto")
-            .args(["-x", "-k"])
-            .arg(&zip)
-            .arg(&dir)
-            .status()
-            .is_ok_and(|s| s.success());
-        if !ok {
-            return Err("не удалось распаковать архив".to_string());
-        }
-        let new = std::fs::read_dir(&dir)
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| p.extension().is_some_and(|e| e == "app"))
-            .ok_or("в архиве нет .app")?;
-        let old = sibling(app, "old");
-        let _ = std::fs::remove_dir_all(&old);
-        std::fs::rename(app, &old).map_err(|e| format!("не удалось заменить приложение: {e}"))?;
-        if let Err(e) = std::fs::rename(&new, app) {
-            let _ = std::fs::rename(&old, app);
-            return Err(format!("не удалось заменить приложение: {e}"));
-        }
-        Ok(())
-    })();
-    let _ = std::fs::remove_file(&zip);
-    let _ = std::fs::remove_dir_all(&dir);
-    res
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn replace(_: &Path, _: &[u8]) -> Result<(), String> {
     Err("обновление ставится только вручную".into())
 }
 
 /// Запустить обновлённую версию. Она дождётся, пока этот процесс закроется.
 pub fn relaunch(path: &Path) -> Result<(), String> {
-    // `open -n` запускает второй экземпляр бандла, хотя этот ещё работает.
-    let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("/usr/bin/open");
-        c.arg("-n").arg(path).arg("--args");
-        c
-    } else {
-        std::process::Command::new(path)
-    };
-    cmd.arg(AFTER_UPDATE).spawn().map(|_| ()).map_err(|e| format!("новая версия не запустилась: {e}"))
+    std::process::Command::new(path)
+        .arg(AFTER_UPDATE)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("новая версия не запустилась: {e}"))
 }
 
-/// Убрать то, что осталось от прошлого обновления: старый exe (Windows), старый .app
-/// (macOS), недокачанный файл.
+/// Убрать то, что осталось от прошлого обновления: старый exe (Windows), недокачанный файл.
 pub fn cleanup() {
     let Some(t) = target() else { return };
-    let leftovers: Vec<PathBuf> =
-        ["old", "new", "update", "update.zip"].iter().map(|s| sibling(&t.path, s)).filter(|p| p.exists()).collect();
+    let leftovers: Vec<PathBuf> = ["old", "new"].iter().map(|s| sibling(&t.path, s)).filter(|p| p.exists()).collect();
     if leftovers.is_empty() {
         return;
     }
@@ -254,7 +201,7 @@ pub fn cleanup() {
         // На Windows старый exe занят, пока не закроется прошлая версия.
         for _ in 0..10 {
             for p in &leftovers {
-                let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+                let _ = std::fs::remove_file(p);
             }
             if leftovers.iter().all(|p| !p.exists()) {
                 return;
@@ -273,7 +220,7 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(sibling(Path::new(r"C:\a\yamusic-rs.exe"), "old"), Path::new(r"C:\a\yamusic-rs.old.exe"));
         } else {
-            assert_eq!(sibling(Path::new("/a/Яндекс Музыка RS.app"), "old"), Path::new("/a/.Яндекс Музыка RS.app.old"));
+            assert_eq!(sibling(Path::new("/a/yamusic-rs-x86_64.AppImage"), "new"), Path::new("/a/.yamusic-rs-x86_64.AppImage.new"));
             assert_eq!(sibling(Path::new("/home/u/.local/bin/yamusic-rs"), "new"), Path::new("/home/u/.local/bin/.yamusic-rs.new"));
         }
         assert_eq!(APP.name, "yamusic-rs");
