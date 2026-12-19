@@ -587,6 +587,13 @@ export component WavePage inherits Rectangle {
         image-fit: contain;
         opacity: 0.8;
     }
+    // Двойной щелчок по пятну вокруг обложки — плеер на весь экран (нижней панели плеера здесь нет).
+    // Лежит под надписями, обложкой и кнопками: их щелчки до него не доходят.
+    if App.has-track: TouchArea {
+        x: wheel-w;
+        width: root.width - wheel-w;
+        double-clicked => { App.open-fullscreen(0); }
+    }
 
     // Колесо вайбов: бесконечная лента, крутится колёсиком мыши.
     wheel := Rectangle {

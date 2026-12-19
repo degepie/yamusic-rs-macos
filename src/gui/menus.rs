@@ -121,10 +121,14 @@ impl Ctx {
         let repeat_icon = if s.repeat == Repeat::One { icons.get_m_repeat_one() } else { icons.get_m_repeat() };
         let repeat = MenuEntry { divider: !items.is_empty(), lit: s.repeat != Repeat::Off, ..self.menu_entry("wave-repeat", "Повторять", repeat_icon, false) };
         items.push(repeat);
-        if t.lyrics {
-            items.push(self.menu_entry("lyrics", "Показать текст песни", icons.get_m_sync_lyrics(), false));
+        // Нижней панели плеера на волне нет: текст (панелью справа) и полный экран — отсюда.
+        let panel = ui.global::<App>().get_lyrics_panel();
+        if t.lyrics || panel {
+            let lyrics = MenuEntry { lit: panel, ..self.menu_entry("wave-lyrics", "Показать текст песни", icons.get_m_sync_lyrics(), false) };
+            items.push(lyrics);
         }
         items.push(self.menu_entry("queue", "Открыть очередь", icons.get_m_queue(), false));
+        items.push(self.menu_entry("wave-fullscreen", "Развернуть", icons.get_fullscreen(), false));
         items.push(self.menu_entry("wave-sound", "Настройки звука", icons.get_m_settings(), false));
         items.push(MenuEntry { divider: true, ..self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true) });
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
@@ -403,6 +407,12 @@ impl Ctx {
             "wave-pin" => return self.wave_menu_action("pin"),
             "wave-repeat" => return self.ui().global::<App>().invoke_cycle_repeat(),
             "wave-sound" => return self.ui().global::<App>().set_eq_open(true),
+            "wave-lyrics" => {
+                let ui = self.ui();
+                let app = ui.global::<App>();
+                return app.invoke_set_lyrics_panel(!app.get_lyrics_panel());
+            }
+            "wave-fullscreen" => return self.open_fullscreen(0),
             _ => {}
         }
         if let Some(action) = id.strip_prefix("playlist-card-") {
