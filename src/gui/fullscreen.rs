@@ -67,9 +67,8 @@ impl Ctx {
         if !self.lyrics_visible() {
             return;
         }
-        let Some(tid) = self.player.with_state(|s| s.track.as_ref().map(|t| t.id.clone())) else { return };
+        let Some(key) = self.player.with_state(|s| s.track.as_ref().map(|t| t.lyrics_key())) else { return };
         let Some(net) = self.st.borrow().net.clone() else { return };
-        let key = format!("lyrics:{tid}");
         match net.get(&key) {
             None => app.set_lyrics_loading(true),
             Some(res) => {

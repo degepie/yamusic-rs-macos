@@ -606,6 +606,13 @@ export component SettingsPage inherits Rectangle {
                 clicked => { App.setting("hidden-blocks"); }
             }
             SettingItem {
+                title: T.t("Искать тексты на других сервисах");
+                desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB и Genius");
+                toggle: true;
+                on: App.lyrics-ext;
+                clicked => { App.setting("lyrics-ext"); }
+            }
+            SettingItem {
                 title: T.t("Меньше ИИ");
                 desc: T.t("В рекомендациях будет реже встречаться музыка, созданная с помощью ИИ");
                 toggle: true;

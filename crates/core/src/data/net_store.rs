@@ -154,7 +154,11 @@ fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
             }))
         }
         "playlists" => api.playlists(uid).map(Data::Playlists),
-        "lyrics" => api.lyrics(arg).map(Data::Lyrics),
+        "lyrics" => match crate::api::lyrics_ext::Meta::decode(arg) {
+            Some(m) => api.lyrics_for(&m),
+            None => api.lyrics(arg),
+        }
+        .map(Data::Lyrics),
         "collection" => {
             let count = if crate::api::CLASSIC.load(std::sync::atomic::Ordering::Relaxed) { 500 } else { 8 };
             api.collection(uid, count).map(Data::Collection)

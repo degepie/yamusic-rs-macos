@@ -58,6 +58,8 @@ pub struct Config {
     pub download_dir: String,
     /// Скачивать FLAC, если он есть у трека.
     pub download_flac: bool,
+    /// Искать текст песни на других сервисах (LRCLIB, Genius), если у Яндекса его нет.
+    pub lyrics_ext: bool,
     /// Громкость в децибелах, а не квадратом положения ползунка.
     pub log_volume: bool,
     /// Блоки главной и «Книг и подкастов», которые скрыл пользователь.
@@ -128,6 +130,7 @@ impl Default for Config {
             system_frame: false,
             download_dir: String::new(),
             download_flac: false,
+            lyrics_ext: true,
             log_volume: false,
             hidden_blocks: Vec::new(),
             check_updates: true,

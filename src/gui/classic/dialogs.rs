@@ -58,11 +58,11 @@ impl Ctx {
     }
 
     fn show_lyrics(&self) {
-        let (net, id) = (self.st.borrow().net.clone(), LYRICS.with_borrow(|l| l.as_ref().map(|t| t.id.clone())));
-        let (Some(net), Some(id)) = (net, id) else { return };
+        let (net, key) = (self.st.borrow().net.clone(), LYRICS.with_borrow(|l| l.as_ref().map(|t| t.lyrics_key())));
+        let (Some(net), Some(key)) = (net, key) else { return };
         let ui = self.ui();
         let d = ui.global::<Dialogs>();
-        let data = net.get(&format!("lyrics:{id}"));
+        let data = net.get(&key);
         d.set_lyrics_loading(data.is_none());
         let Some(Ok(data)) = data else { return };
         let Data::Lyrics(l) = &*data else { return };

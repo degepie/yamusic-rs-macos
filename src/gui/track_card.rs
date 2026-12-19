@@ -56,7 +56,7 @@ impl Ctx {
         let api = net.api.clone();
         std::thread::spawn(move || {
             let (lyrics, similar) = std::thread::scope(|s| {
-                let lyrics = t.lyrics.then(|| s.spawn(|| api.lyrics(&t.id)));
+                let lyrics = t.lyrics_available().then(|| s.spawn(|| api.lyrics_for_track(&t)));
                 let similar = api.similar_tracks(&t.id);
                 (lyrics.and_then(|h| h.join().ok()).and_then(Result::ok), similar.unwrap_or_default())
             });

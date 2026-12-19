@@ -303,6 +303,12 @@ export component ClassicSettings inherits Rectangle {
                         }
                     }
                     SwitchItem {
+                        title: T.t("Искать тексты на других сервисах");
+                        desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB и Genius");
+                        on: App.lyrics-ext;
+                        clicked => { App.setting("lyrics-ext"); }
+                    }
+                    SwitchItem {
                         title: T.t("Меньше ИИ");
                         desc: T.t("В рекомендациях будет реже встречаться музыка, созданная с помощью ИИ");
                         on: App.less-ai;

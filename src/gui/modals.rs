@@ -325,6 +325,21 @@ impl Ctx {
                 }
                 cfg.save();
             }
+            "lyrics-ext" => {
+                let on = !app.get_lyrics_ext();
+                app.set_lyrics_ext(on);
+                yamusic_core::api::LYRICS_EXT.store(on, std::sync::atomic::Ordering::Relaxed);
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.lyrics_ext = on;
+                    st.cfg.save();
+                }
+                // Кнопки текста зависят от выключателя; открытый текст перечитается по новому ключу.
+                if let Some(t) = self.player.with_state(|s| s.track.clone()) {
+                    app.set_has_lyrics(t.lyrics_available());
+                }
+                self.sync_lyrics();
+            }
             "download-flac" => {
                 let on = !app.get_download_flac();
                 app.set_download_flac(on);

@@ -70,7 +70,7 @@ impl Ctx {
             items.push(self.menu_entry("queue", "Открыть очередь", icons.get_m_queue(), false));
         }
         items.push(self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true));
-        if t.lyrics && (current || classic) {
+        if t.lyrics_available() && (current || classic) {
             items.push(self.menu_entry("lyrics", "Показать текст песни", icons.get_m_lyrics(), false));
         }
         items.push(self.menu_entry("share", "Поделиться", icons.get_m_share(), true));
@@ -123,7 +123,7 @@ impl Ctx {
         items.push(repeat);
         // Нижней панели плеера на волне нет: текст (панелью справа) и полный экран — отсюда.
         let panel = ui.global::<App>().get_lyrics_panel();
-        if t.lyrics || panel {
+        if t.lyrics_available() || panel {
             let lyrics = MenuEntry { lit: panel, ..self.menu_entry("wave-lyrics", "Показать текст песни", icons.get_m_sync_lyrics(), false) };
             items.push(lyrics);
         }
