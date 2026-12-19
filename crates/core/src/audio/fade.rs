@@ -97,3 +97,111 @@ impl<S: Source<Item = f32>> Source for Fade<S> {
         self.inner.try_seek(pos)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Частота тестов: маленькая, чтобы нарастание и затухание считались в десятках сэмплов.
+    const RATE: u32 = 1000;
+
+    /// Синтетический источник из постоянных единиц: выход `Fade` при нём равен громкости.
+    fn ones(channels: u16, items: usize) -> rodio::buffer::SamplesBuffer<f32> {
+        rodio::buffer::SamplesBuffer::new(channels, RATE, vec![1.0f32; items])
+    }
+
+    #[test]
+    fn fade_in_zero_passes_source_through() {
+        // Ноль нарастания: громкость сразу полная, выход совпадает со входом.
+        let fade = Fade::new(ones(1, 300), Duration::ZERO, Arc::new(FadeOut::default()));
+        let items: Vec<f32> = fade.collect();
+        assert_eq!(items.len(), 300);
+        assert!(items.iter().all(|&v| v == 1.0));
+    }
+
+    #[test]
+    fn fade_in_ramps_up_and_holds_one() {
+        // 16 мс при 1000 Гц: моно — 16 сэмплов нарастания, стерео — 32 (каналы входят в шаг).
+        for (channels, ramp) in [(1, 16usize), (2, 32)] {
+            let fade =
+                Fade::new(ones(channels, 400), Duration::from_millis(16), Arc::new(FadeOut::default()));
+            let items: Vec<f32> = fade.collect();
+            assert_eq!(items.len(), 400);
+            assert!(items.iter().all(|&v| (0.0..=1.0).contains(&v)), "громкость вне [0, 1]");
+            for w in items[..ramp].windows(2) {
+                assert!(w[1] >= w[0], "нарастание не монотонно: {w:?}");
+            }
+            // До полной громкости доходит через ramp сэмплов, допуск — пара сэмплов.
+            let full = items.iter().position(|&v| v >= 1.0 - 1e-4).expect("громкость не дошла до 1");
+            assert!((full as isize - ramp as isize).abs() <= 2, "{channels} кан.: {full} != {ramp}");
+            // Дальше держится на единице.
+            assert!(items[ramp + 2..].iter().all(|&v| v == 1.0));
+        }
+    }
+
+    #[test]
+    fn fade_out_before_reading_shortens_stream() {
+        // Команда дана до чтения: падение начинается не позже CHECK_EVERY сэмплов
+        // и поток кончается раньше входа, примерно через CHECK_EVERY + over·rate·каналы.
+        let out = Arc::new(FadeOut::default());
+        let fade = Fade::new(ones(1, 2000), Duration::ZERO, out.clone());
+        out.start(Duration::from_millis(10));
+        let items: Vec<f32> = fade.collect();
+        let drop = items.iter().position(|&v| v < 1.0 - 1e-6).expect("затухание не началось");
+        assert!(drop <= CHECK_EVERY as usize, "падение позже CHECK_EVERY: {drop}");
+        assert!(items[..drop].iter().all(|&v| v == 1.0));
+        for w in items[drop..].windows(2) {
+            assert!(w[1] < w[0], "громкость падает не монотонно: {w:?}");
+        }
+        assert!(items.len() < 2000, "поток не кончился раньше входа");
+        let fade_n = (0.010f32 * RATE as f32) as usize; // 10 мс × 1000 Гц × 1 канал
+        let expect = CHECK_EVERY as usize + fade_n;
+        assert!(items.len() + 3 >= expect && items.len() <= expect + 1, "длина {}: жду ≈{expect}", items.len());
+    }
+
+    #[test]
+    fn fade_out_mid_ramp_goes_down_from_current_level() {
+        // Команда посреди нарастания: громкость продолжает нарастать до следующей проверки
+        // CHECK_EVERY, а затем уходит вниз от набранного уровня, не прыгая вверх.
+        let out = Arc::new(FadeOut::default());
+        let mut fade = Fade::new(ones(1, 2000), Duration::from_millis(512), out.clone());
+        let mut items: Vec<f32> = (&mut fade).take(256).collect();
+        out.start(Duration::from_millis(128));
+        items.extend(fade);
+        assert!(items.iter().all(|&v| (0.0..=1.0).contains(&v)), "громкость вне [0, 1]");
+        for w in items[..256].windows(2) {
+            assert!(w[1] >= w[0], "нарастание до команды не монотонно: {w:?}");
+        }
+        // Падение начинается только на проверке CHECK_EVERY и ниже уровня, дошедшего до неё.
+        let fall = items.windows(2).position(|w| w[1] < w[0]).expect("затухание не началось");
+        assert_eq!(fall, CHECK_EVERY as usize - 2, "падение не на проверке: {}", fall);
+        // На проверке (сэмпл 512) громкость ещё 511/512; падение видно с падения-1, индекс 510.
+        assert!(items[fall + 1] <= items[fall], "громкость прыгнула вверх");
+        for w in items[fall + 1..].windows(2) {
+            assert!(w[1] < w[0], "после начала падения громкость растёт: {w:?}");
+        }
+        // 0,998 — уровень нарастания на сэмпл 512 (шаг 1/512); падение идёт от него вниз.
+        assert!((items[fall] - 511.0 / 512.0).abs() < 1e-6, "уровень падения {}", items[fall]);
+        assert!(items.len() < 2000, "поток не кончился раньше входа");
+    }
+
+    #[test]
+    fn without_fade_out_stream_ends_with_input() {
+        // Команды затухания нет: выход такой же длины, как вход, и держит единицу после нарастания.
+        let fade = Fade::new(ones(1, 1000), Duration::from_millis(16), Arc::new(FadeOut::default()));
+        let items: Vec<f32> = fade.collect();
+        assert_eq!(items.len(), 1000);
+        assert!(items[100..].iter().all(|&v| v == 1.0));
+    }
+
+    #[test]
+    fn source_props_pass_through() {
+        // channels, sample_rate и total_duration передаются от внутреннего источника.
+        let inner = ones(2, 100);
+        let fade = Fade::new(inner.clone(), Duration::ZERO, Arc::new(FadeOut::default()));
+        assert_eq!(fade.channels(), inner.channels());
+        assert_eq!(fade.sample_rate(), inner.sample_rate());
+        assert_eq!(fade.total_duration(), inner.total_duration());
+        assert_eq!(fade.current_frame_len(), inner.current_frame_len());
+    }
+}
