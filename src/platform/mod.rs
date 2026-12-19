@@ -2,6 +2,8 @@
 
 pub mod discord;
 #[cfg(target_os = "linux")]
+pub mod kwin;
+#[cfg(target_os = "linux")]
 pub mod mpris;
 #[cfg(target_os = "macos")]
 pub mod nowplaying;

@@ -844,6 +844,9 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             let (l, t, r, b) = sys::work_area(w);
             let p = pl.mini.get().unwrap_or(slint::PhysicalPosition::new(r - mw - gap, b - mh - gap));
             w.set_position(slint::PhysicalPosition::new(p.x.min(r - mw).max(l), p.y.min(b - mh).max(t)));
+            // Wayland пропускает и set_position, и always-on-top: угол и «поверх всех» ставит KWin.
+            #[cfg(target_os = "linux")]
+            crate::platform::kwin::place(w, crate::platform::kwin::Mode::Mini);
         } else {
             pl.mini.set(window_pos(w).or(pl.mini.get()));
             if app.get_classic() {
@@ -869,9 +872,17 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 sys::native_titlebar(w);
             }
             sync_titlebar(&ui);
+            #[cfg(target_os = "linux")]
+            let mut restore = None;
             match pl.normal.take() {
                 Some((pos, size, max)) => {
-                    w.set_size(if max { pl.restored.get().unwrap_or(size) } else { size });
+                    let unmax = if max { pl.restored.get().unwrap_or(size) } else { size };
+                    #[cfg(target_os = "linux")]
+                    if max {
+                        let k = w.scale_factor();
+                        restore = Some((unmax.width as f32 / k, unmax.height as f32 / k));
+                    }
+                    w.set_size(unmax);
                     if let Some(pos) = pos {
                         w.set_position(pos);
                         // Оконный менеджер X11 может сдвинуть окно, пока применяет новый размер.
@@ -893,6 +904,10 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 }
                 None => w.set_size(slint::LogicalSize::new(1120.0, 720.0)),
             }
+            // На Wayland прежнего места окна приложение не знает: KWin снимает «поверх всех»
+            // и ставит окно по центру монитора, где была плашка.
+            #[cfg(target_os = "linux")]
+            crate::platform::kwin::place(w, crate::platform::kwin::Mode::Normal { maximized: restore });
         }
         after_window_mode_change(&ui);
     });

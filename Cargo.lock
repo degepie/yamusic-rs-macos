@@ -7550,6 +7550,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.59.0",
  "yamusic-core",
+ "zbus",
 ]
 
 [[package]]

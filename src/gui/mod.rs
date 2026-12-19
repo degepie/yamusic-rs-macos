@@ -322,6 +322,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             // Вышли сами, а не упали: метка main::renderer() не должна выключить видеокарту.
             let _ = std::fs::remove_file(yamusic_core::config::dir().join("gpu-start"));
             sys::cleanup();
+            #[cfg(target_os = "linux")]
+            crate::platform::kwin::cleanup();
         }
     };
     #[cfg(target_os = "macos")]
