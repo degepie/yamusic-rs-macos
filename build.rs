@@ -19,8 +19,8 @@ fn main() {
     }
 }
 
-/// Версия для людей: версия пакета, «plus» форка и коммит сборки — `1.2.1 · plus 664a533`.
-/// В коде — `env!("BUILD_VERSION")`. Без git остаётся `1.2.1 · plus`.
+/// Версия для людей: версия пакета, «dev» форка и коммит сборки — `1.2.1 · dev 664a533`.
+/// В коде — `env!("BUILD_VERSION")`. Без git остаётся `1.2.1 · dev`.
 fn build_version() {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
@@ -32,8 +32,8 @@ fn build_version() {
     };
     let pkg = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let version = match git(&["rev-parse", "--short=7", "HEAD"]) {
-        Some(hash) => format!("{pkg} · plus {hash}"),
-        None => format!("{pkg} · plus"),
+        Some(hash) => format!("{pkg} · dev {hash}"),
+        None => format!("{pkg} · dev"),
     };
     println!("cargo:rustc-env=BUILD_VERSION={version}");
     // Новый коммит — новая версия: пересобрать, когда сдвинулся HEAD или ветка.

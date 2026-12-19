@@ -1,16 +1,16 @@
-# Сборки форка yamusic-rs-macos (ветка plus) и значки на главной.
+# Сборки форка yamusic-rs-macos (ветка dev) и значки на главной.
 #
-# push в plus и ручной запуск: .app для macOS (Apple Silicon и Intel, отдельные сборки) и AppImage для Linux x86_64,
+# push в dev и ручной запуск: .app для macOS (Apple Silicon и Intel, отдельные сборки) и AppImage для Linux x86_64,
 # затем пререлиз nightly с этими файлами — ссылки «скачать» в README ведут на него.
 # Каждую ночь и при каждом запуске: сверка с оригиналом (SpolzerMod/yamusic-rs, main) —
 # на сколько коммитов отстали и сливается ли без конфликтов. Значки пишутся JSON-файлами
 # в ветку badges, README показывает их через shields.io/endpoint.
 # Апстримный build.yml не трогаем: он срабатывает только на main и теги.
-name: plus
+name: dev
 
 on:
   push:
-    branches: [plus]
+    branches: [dev]
     # Правки только документации и мобильных каталогов сборку не запускают.
     paths-ignore: ['**.md', 'docs/**', 'plan/**', 'fastlane/**', 'android/**', 'LICENSE']
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: plus
+          ref: dev
           fetch-depth: 0
       - name: Сверка с оригиналом
         id: c
@@ -56,7 +56,7 @@ jobs:
     # Новый push отменяет сборку прошлого; отменяем только сборки, не выпуск и не значки:
     # отмена всего прогона убила бы nightly между delete и create.
     concurrency:
-      group: plus-build-macos-${{ matrix.arch }}-${{ github.ref }}
+      group: dev-build-macos-${{ matrix.arch }}-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
     strategy:
       matrix:
@@ -77,7 +77,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/plus' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
           key: ${{ matrix.target }}
       # Сертификата в CI нет — macapp.sh оставляет ad-hoc-подпись компоновщика.
       - run: PROFILE=release sh tools/macapp.sh
@@ -109,7 +109,7 @@ jobs:
     # Новый push отменяет сборку прошлого; отменяем только сборки, не выпуск и не значки:
     # отмена всего прогона убила бы nightly между delete и create.
     concurrency:
-      group: plus-build-linux-${{ github.ref }}
+      group: dev-build-linux-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-22.04
     steps:
@@ -123,7 +123,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/plus' }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
       - run: cargo build --release
       - run: PROFILE=release tools/appimage.sh
       - run: sha256sum target/appimage/yamusic-rs-x86_64.AppImage
@@ -139,7 +139,7 @@ jobs:
     runs-on: ubuntu-latest
     # Отмена между delete и create оставила бы без релиза: эту задачу не отменяем.
     concurrency:
-      group: plus-release
+      group: dev-release
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
@@ -152,17 +152,17 @@ jobs:
       - name: Пререлиз nightly
         run: |
           ls -l dist
-          # Пока шла сборка, в plus мог прийти новый коммит. Его сборка выпустит своё, а тег на
+          # Пока шла сборка, в dev мог прийти новый коммит. Его сборка выпустит своё, а тег на
           # старом коммите с другими файлами workflow токену создать нельзя (403): удалили бы
           # nightly и остались без релиза. Поэтому выпускаем только голову ветки.
-          head=$(gh api "repos/$GH_REPO/commits/plus" -q .sha)
+          head=$(gh api "repos/$GH_REPO/commits/dev" -q .sha)
           if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "plus ушёл вперёд ($head), nightly выпустит его сборка"
+            echo "dev ушёл вперёд ($head), nightly выпустит его сборка"
             exit 0
           fi
           sha=$(echo "$GITHUB_SHA" | cut -c1-7)
           {
-            echo "Сборка ветки plus, коммит $sha, $(date -u '+%Y-%m-%d %H:%M') UTC."
+            echo "Сборка ветки dev, коммит $sha, $(date -u '+%Y-%m-%d %H:%M') UTC."
             echo
             echo "- \`yamusic-rs-macos-arm64.dmg\` — образ для Mac на Apple Silicon (macOS 11+): открыть и перетащить приложение в «Программы»."
             echo "- \`yamusic-rs-macos-arm64.zip\` — «Яндекс Музыка RS.app» для Mac на Apple Silicon (macOS 11+), то же в zip."
@@ -175,14 +175,14 @@ jobs:
           } > notes.md
           gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
           gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" \
-            --title "nightly (plus, $sha)" --notes-file notes.md
+            --title "nightly (dev, $sha)" --notes-file notes.md
 
   badges:
     needs: [compat, nightly]
     if: always() && needs.compat.result == 'success'
     # Два прогона сразу толкали бы в ветку badges и мешали друг другу.
     concurrency:
-      group: plus-badges
+      group: dev-badges
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:

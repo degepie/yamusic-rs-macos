@@ -14,8 +14,8 @@ On the Mac it has its own window with the traffic lights, a menu-bar extra, medi
 and the login stays in Keychain. On Linux the window no longer freezes on Wayland.
 Everything else follows upstream, checked against it every night.
 
-[![build](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/plus.yml?branch=plus&label=build&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/plus.yml)
-[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/compare/plus...SpolzerMod:yamusic-rs:main)
+[![build](https://img.shields.io/github/actions/workflow/status/degepie/yamusic-rs-macos/dev.yml?branch=dev&label=build&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/actions/workflows/dev.yml)
+[![compat](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fcompat.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/compare/dev...SpolzerMod:yamusic-rs:main)
 [![fresh](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fyamusic-rs-macos%2Fbadges%2Fbuild.json&labelColor=1c1c1f)](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly)
 [![upstream](https://img.shields.io/badge/upstream-SpolzerMod%2Fyamusic--rs-2b2b30?labelColor=1c1c1f&logo=github)](https://github.com/SpolzerMod/yamusic-rs)
 
@@ -158,7 +158,7 @@ The menu bar shows the track, the cover and the buttons, and the icon changes wh
 Media keys and Now Playing in Control Center work. The login stays in Keychain.
 
 On a MacBook Air M1 running macOS 27.2 the app takes 28 MB on disk. After seven minutes on the home page, Activity Monitor shows 76 MB.
-A fresh build of every commit on `plus` is in [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).
+A fresh build of every commit on `dev` is in [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).
 Build it yourself with `PROFILE=release sh tools/macapp.sh`. Without `PROFILE` you get a quick test build.
 The finished app lands in `target/macos/Яндекс Музыка RS.app`.
 
@@ -224,7 +224,7 @@ the form tells you what to attach. Questions go to [discussions](https://github.
 
 If a bug is also upstream, take it [there](https://github.com/SpolzerMod/yamusic-rs/issues/new/choose).
 Here, report what breaks in the Mac build or in the Wayland window fix. Send those changes as a
-pull request to the `plus` branch.
+pull request to the `dev` branch.
 
 Upstream is free and has no ads. You can support its author via the link in [its README](https://github.com/SpolzerMod/yamusic-rs#contributing).
 
