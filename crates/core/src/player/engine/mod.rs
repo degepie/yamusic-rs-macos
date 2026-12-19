@@ -30,8 +30,10 @@ use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction
 
 use reactions::ReactionWrite;
 
-/// Как часто записывать позицию играющего трека в Ynison.
-const YNISON_EVERY: Duration = Duration::from_secs(60);
+/// Как часто записывать позицию играющего трека в Ynison. Смена трека, пауза, продолжение,
+/// перемотка и выход публикуются сразу (`publish_soon`, `Cmd::Leave`), каждая запись — два новых
+/// websocket; повтор нужен только длинным трекам и подкастам на случай падения.
+const YNISON_EVERY: Duration = Duration::from_secs(300);
 
 /// Сколько на паузе держать звуковое устройство открытым, потом отпустить (иначе оно не засыпает).
 const RELEASE_AFTER_PAUSE: Duration = Duration::from_secs(30);
