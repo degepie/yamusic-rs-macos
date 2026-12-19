@@ -1,5 +1,6 @@
 //! Тексты с Musixmatch: четвёртый источник после LRCLIB, Genius и NetEase. Работает только с личным
-//! токеном пользователя (usertoken десктопного клиента Musixmatch), который он сам ввёл в настройках;
+//! токеном пользователя (usertoken мобильного клиента `mxm-pro-android-v1.0` из куки сайта после входа),
+//! который он сам ввёл в настройках;
 //! без токена запросов нет вообще. Анонимный `token.get` не вызывается: он отдаёт правдоподобный
 //! мусор вместо текстов. Доступ неофициальный и может нарушать условия сервиса — риск на пользователе.
 //! Капчу не решаем, токены и адреса не меняем: капча или лимит — «текста нет» и пауза в памяти.
@@ -14,8 +15,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-const ENDPOINT: &str = "https://apic-desktop.musixmatch.com/ws/1.1/macro.subtitles.get";
-const APP_ID: &str = "web-desktop-app-v1.0";
+// Десктопный `apic-desktop` + `web-desktop-app-v1.0` с декабря 2026 отдаёт на любой токен заглушку
+// (чужой трек с бессмыслицей). Личный токен мобильного клиента на `apic` отвечает настоящими текстами.
+// При частых запросах и он временами отвечает заглушкой («Paradise — Coldplay») — её отсекает сверка
+// названия, исполнителя и длительности, трек остаётся без текста до перезапуска.
+const ENDPOINT: &str = "https://apic.musixmatch.com/ws/1.1/macro.subtitles.get";
+const APP_ID: &str = "mxm-pro-android-v1.0";
 /// Источник последний в цепочке: одна попытка с коротким таймаутом.
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Пауза после лимита запросов.
@@ -30,11 +35,43 @@ static PAUSED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// Токен отвергнут или признан анонимным: до смены токена запросов нет.
 static REJECTED: AtomicBool = AtomicBool::new(false);
 
+/// Из того, что вставил пользователь, — сам токен. Можно вставить значение куки сайта целиком
+/// (`{"tokens":{"mxm-pro-android-v1.0":"…",…}}`, в том числе в URL-кодировке): берётся токен нашего app_id.
+/// Не JSON — строка как есть.
+pub fn extract_token(input: &str) -> String {
+    let s = input.trim();
+    let decoded = if s.starts_with("%7B") || s.starts_with("%7b") { percent_decode(s) } else { s.to_string() };
+    if decoded.starts_with('{') {
+        if let Some(t) = serde_json::from_str::<Value>(&decoded).ok().as_ref().and_then(|v| v.get("tokens")?.get(APP_ID)?.as_str()) {
+            return t.to_string();
+        }
+    }
+    s.to_string()
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Задать токен пользователя. Пустая строка — токена нет. Сбрасывает паузу и отказ.
 pub fn set_token(t: &str) {
     let t = t.trim();
     // Токен из одних нулей — заглушка анонимного режима, не токен пользователя.
-    let ok = !t.is_empty() && !t.chars().any(char::is_whitespace) && !t.chars().all(|c| c == '0');
+    let ok = !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric()) && !t.chars().all(|c| c == '0');
     if !t.is_empty() && !ok {
         log("Musixmatch: введённое значение не похоже на токен, источник выключен");
     }
@@ -388,6 +425,20 @@ mod tests {
     }
 
     #[test]
+    fn token_from_cookie() {
+        let json = r#"{"tokens":{"mxm-com-v1.0":"aaa","mxm-pro-android-v1.0":"2612bbb"},"version":1}"#;
+        assert_eq!(extract_token(json), "2612bbb");
+        assert_eq!(extract_token("%7B%22tokens%22%3A%7B%22mxm-pro-android-v1.0%22%3A%222612ccc%22%7D%7D"), "2612ccc");
+        assert_eq!(extract_token("  2612ddd "), "2612ddd");
+        // Нужного токена в куке нет — строка остаётся как есть и токеном не признаётся.
+        let other = r#"{"tokens":{"mxm-com-v1.0":"aaa"}}"#;
+        assert_eq!(extract_token(other), other);
+        set_token(&extract_token(other));
+        assert!(!has_token());
+        set_token("");
+    }
+
+    #[test]
     fn token_state() {
         set_token("   ");
         assert!(!has_token());
@@ -414,7 +465,7 @@ mod tests {
             assert!(lyrics(&meta("Levels", &["Avicii"], 199)).is_none());
             return;
         }
-        for (name, m) in [("Delaitech", meta("Part of Me Part of You", &["Delaitech", "Seven24"], 253)), ("Avicii", meta("Levels", &["Avicii"], 199))] {
+        for (name, m) in [("Delaitech", meta("Part of Me Part of You", &["Delaitech", "Seven24"], 253)), ("Queen", meta("Bohemian Rhapsody", &["Queen"], 354))] {
             let l = lyrics(&m);
             let lines: Vec<String> = match &l {
                 Some(l) if !l.synced.is_empty() => l.synced.iter().filter(|s| !s.text.is_empty()).take(2).map(|s| s.text.clone()).collect(),

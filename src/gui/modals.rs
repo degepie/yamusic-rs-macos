@@ -183,7 +183,10 @@ impl Ctx {
         }
         if let Some(t) = id.strip_prefix("mxm-token:") {
             // Токен не пишем в лог и никуда, кроме защищённого хранилища и запросов к Musixmatch.
-            let t = t.trim();
+            // Можно вставить и значение куки сайта целиком: нужный токен достаётся из него.
+            let t = yamusic_core::api::musixmatch::extract_token(t);
+            let t = t.as_str();
+            app.set_musixmatch_token(t.into());
             {
                 let mut st = self.st.borrow_mut();
                 if st.cfg.musixmatch_token.as_deref().unwrap_or("") == t {
