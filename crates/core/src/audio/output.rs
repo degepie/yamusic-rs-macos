@@ -6,7 +6,10 @@ use rodio::cpal::{self, FromSample, SampleFormat, SizedSample, StreamConfig, Sup
 use rodio::dynamic_mixer::{self, DynamicMixer, DynamicMixerController};
 use rodio::{Sink, StreamError};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 /// Сколько последних сэмплов помнит [`Tap`]: окно анализатора пятна «Моей волны»
 /// (`analyser.fftSize = 32` у оригинала).
@@ -166,6 +169,36 @@ impl Output {
         Ok(Output { _stream: stream, mixer, sample_rate, broken })
     }
 
+    /// Оставить выход на этом потоке (Android): хэндл просто держит [`Output`].
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn into_handle(self) -> OutputHandle {
+        OutputHandle {
+            mixer: self.mixer.clone(),
+            sample_rate: self.sample_rate,
+            broken: self.broken.clone(),
+            keep: Keep::Local(self),
+        }
+    }
+}
+
+/// Выход, который можно передавать между потоками. Поток cpal (`!Send`) остаётся там, где открыт,
+/// а наружу идут только микшер и флаг поломки; закрывается поток вместе с хэндлом.
+pub struct OutputHandle {
+    mixer: Arc<DynamicMixerController<f32>>,
+    sample_rate: u32,
+    broken: Arc<AtomicBool>,
+    keep: Keep,
+}
+
+enum Keep {
+    /// Поток cpal лежит в самом хэндле (тот же поток, что открыл).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Local(#[allow(dead_code)] Output),
+    /// Поток cpal держит вспомогательный поток: он закрывает его, когда `stop` отпущен.
+    Thread { stop: Option<Sender<()>>, join: Option<JoinHandle<()>> },
+}
+
+impl OutputHandle {
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
@@ -181,6 +214,84 @@ impl Output {
     pub fn broken(&self) -> bool {
         self.broken.load(Ordering::Relaxed)
     }
+}
+
+impl Drop for OutputHandle {
+    fn drop(&mut self) {
+        // Устройство должно быть закрыто до возврата: следом может идти повторное открытие.
+        if let Keep::Thread { stop, join } = &mut self.keep {
+            drop(stop.take());
+            if let Some(join) = join.take() {
+                let _ = join.join();
+            }
+        }
+    }
+}
+
+/// То, что вспомогательный поток отдаёт движку, пока сам держит `cpal::Stream`.
+struct Opened {
+    mixer: Arc<DynamicMixerController<f32>>,
+    sample_rate: u32,
+    broken: Arc<AtomicBool>,
+    stop: Sender<()>,
+    took: Duration,
+}
+
+/// Выход, который открывается во вспомогательном потоке.
+pub struct PendingOutput {
+    rx: Receiver<Result<Opened, String>>,
+    join: JoinHandle<()>,
+}
+
+impl PendingOutput {
+    /// Открыть выход в отдельном потоке и сразу вернуться.
+    pub fn start(open: fn() -> Result<Output, StreamError>) -> PendingOutput {
+        let (tx, rx) = mpsc::channel();
+        let join = thread::Builder::new()
+            .name("audio-open".into())
+            .spawn(move || {
+                let at = Instant::now();
+                match open() {
+                    Ok(out) => {
+                        let (stop, stopped) = mpsc::channel::<()>();
+                        let opened = Opened { mixer: out.mixer.clone(), sample_rate: out.sample_rate, broken: out.broken.clone(), stop, took: at.elapsed() };
+                        if tx.send(Ok(opened)).is_err() {
+                            return;
+                        }
+                        // Поток живёт, пока жив хэндл: recv вернёт Err, когда отправитель отпущен.
+                        let _ = stopped.recv();
+                        drop(out);
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e.to_string()));
+                    }
+                }
+            })
+            .expect("audio-open thread");
+        PendingOutput { rx, join }
+    }
+
+    /// Дождаться открытия: хэндл и сколько реально длилось открытие.
+    pub fn wait(self) -> Result<(OutputHandle, Duration), String> {
+        match self.rx.recv() {
+            Ok(Ok(o)) => Ok((
+                OutputHandle {
+                    mixer: o.mixer,
+                    sample_rate: o.sample_rate,
+                    broken: o.broken,
+                    keep: Keep::Thread { stop: Some(o.stop), join: Some(self.join) },
+                },
+                o.took,
+            )),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("поток открытия завершился без ответа".into()),
+        }
+    }
+}
+
+/// Стоит ли писать в лог, что движок ждал устройство.
+pub fn waited_worth_logging(waited: Duration) -> bool {
+    waited >= Duration::from_millis(5)
 }
 
 fn build<T: SizedSample + FromSample<f32>>(
@@ -298,4 +409,11 @@ fn peak_hold_rounds_overs_instead_of_sitting_on_the_i16_rail() {
     let sample = |s: f32| (hold_peak(s) * 32768.0) as i16;
     assert!(sample(1.0) < sample(1.2));
     assert_eq!(sample(-1.2), -sample(1.2));
+}
+
+#[cfg(test)]
+#[test]
+fn short_waits_are_not_logged() {
+    assert!(!waited_worth_logging(Duration::from_millis(4)));
+    assert!(waited_worth_logging(Duration::from_millis(5)));
 }

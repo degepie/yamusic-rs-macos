@@ -9,7 +9,7 @@ use crate::audio::ahead::Ahead;
 use crate::audio::decode::Decoded;
 use crate::audio::eq::Eq;
 use crate::audio::fade::Fade;
-use crate::audio::output::Output;
+use crate::audio::output::{waited_worth_logging, Output, PendingOutput};
 use crate::config::log;
 use crate::player::{Loudness, Repeat};
 
@@ -51,7 +51,7 @@ fn open_surround() -> Option<Output> {
 }
 
 /// Только выход по умолчанию: `try_default` при неудаче молча берёт любое другое устройство (#53).
-fn open_output() -> Result<Output, rodio::StreamError> {
+pub(super) fn open_output() -> Result<Output, rodio::StreamError> {
     use rodio::cpal::traits::HostTrait;
     #[cfg(windows)]
     if let Some(out) = open_surround() {
@@ -59,6 +59,19 @@ fn open_output() -> Result<Output, rodio::StreamError> {
     }
     let dev = rodio::cpal::default_host().default_output_device().ok_or(rodio::StreamError::NoDevice)?;
     Output::open(&dev)
+}
+
+/// Открыть выход и дождаться: во вспомогательном потоке (там и остаётся `cpal::Stream`).
+#[cfg(not(target_os = "android"))]
+fn open_blocking() -> Result<(crate::audio::output::OutputHandle, Duration), String> {
+    PendingOutput::start(open_output).wait()
+}
+
+/// На Android выход остаётся на потоке движка, как и было.
+#[cfg(target_os = "android")]
+fn open_blocking() -> Result<(crate::audio::output::OutputHandle, Duration), String> {
+    let at = Instant::now();
+    open_output().map(|out| (out.into_handle(), at.elapsed())).map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -86,10 +99,21 @@ impl Engine {
 
     pub(super) fn ensure_audio(&mut self) -> bool {
         if self.audio.is_none() {
-            let at = Instant::now();
-            match open_output() {
-                Ok(out) => {
-                    log(format!("звук: устройство открыто за {} мс", at.elapsed().as_millis()));
+            let started = Instant::now();
+            // Заранее начатое открытие не повторяем: ждём его. Не вышло или не начиналось — открываем как раньше.
+            let mut res = self.prewarm.take().map(PendingOutput::wait);
+            let prewarmed = res.is_some();
+            if let Some(Err(e)) = &res {
+                log(format!("audio device: {e}"));
+                res = None;
+            }
+            let res = res.unwrap_or_else(open_blocking);
+            match res {
+                Ok((out, took)) => {
+                    log(format!("звук: устройство открыто за {} мс", took.as_millis()));
+                    if prewarmed && waited_worth_logging(started.elapsed()) {
+                        log(format!("звук: ждали устройство {} мс", started.elapsed().as_millis()));
+                    }
                     let sink = out.sink();
                     self.audio = Some((out, sink));
                     #[cfg(windows)]

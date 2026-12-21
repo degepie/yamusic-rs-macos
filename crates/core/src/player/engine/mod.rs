@@ -20,7 +20,7 @@ use crate::api::{Api, Track};
 use crate::audio::decode::Decoded;
 use crate::audio::eq::EqParams;
 use crate::audio::fade::FadeOut;
-use crate::audio::output::Output;
+use crate::audio::output::{OutputHandle, PendingOutput};
 use crate::audio::stream::Buf;
 use crate::config::log;
 
@@ -63,7 +63,9 @@ pub(super) struct Engine {
     pub(super) dislikes: Likes,
     notify: Notify,
     eq: Arc<EqParams>,
-    audio: Option<(Output, Sink)>,
+    audio: Option<(OutputHandle, Sink)>,
+    /// Выход, который открывается заранее (параллельно входу и Ynison); `ensure_audio` заберёт его вместо второго открытия.
+    prewarm: Option<PendingOutput>,
     fade_out: Arc<FadeOut>,
     fading: Option<Sink>,
     crossfade: Duration,
@@ -127,6 +129,7 @@ impl Engine {
             notify,
             eq,
             audio: None,
+            prewarm: None,
             #[cfg(windows)]
             out_name: None,
             #[cfg(windows)]
@@ -166,6 +169,11 @@ impl Engine {
     }
 
     pub(super) fn run(mut self, rx: Receiver<Msg>) {
+        // Android открывает выход позже, когда известна частота устройства (`set_device_rate`).
+        #[cfg(not(target_os = "android"))]
+        {
+            self.prewarm = Some(PendingOutput::start(output::open_output));
+        }
         loop {
             match rx.recv_timeout(self.tick_wait()) {
                 Ok(msg) => {
