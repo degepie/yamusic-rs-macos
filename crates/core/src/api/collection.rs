@@ -61,6 +61,7 @@ impl Api {
             album_tabs: tabs(&albums, "album", parse_album).into(),
             stash,
             vibe_rooms: self.vibe_rooms().unwrap_or_default().into(),
+            clips: self.liked_clips(uid).unwrap_or_default().into(),
         })
     }
 

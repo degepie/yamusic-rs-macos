@@ -104,6 +104,9 @@ pub struct Track {
     pub remember_position: bool,
     /// Где остановились в прошлый раз (`streamProgress.endPositionSec`), в секундах.
     pub stream_progress: Option<f32>,
+    /// Первый клип трека (`clipIds`): по нему в меню появляется «Перейти к клипу». Один id, а не список:
+    /// трек живёт в команде плеера, и большое поле раздувает её сверх порога clippy.
+    pub clip_id: Option<NonZeroU64>,
 }
 
 /// `trackParameters` из ответа API.
@@ -252,6 +255,7 @@ pub struct Collection {
     /// «Тайник»: забытые лайки, пустой сервер отдаёт как 204.
     pub stash: Option<Arc<super::landing::LBlock>>,
     pub vibe_rooms: Arc<[VibeRoom]>,
+    pub clips: Arc<[super::clips::Clip]>,
 }
 
 /// Комната «Моей волны на двоих».
@@ -470,6 +474,7 @@ pub struct ArtistFull {
     pub compilations: Vec<Card>,
     pub similar: Vec<Card>,
     pub release: Option<Card>,
+    pub clips: Vec<super::clips::Clip>,
 }
 
 /// Участники записи (`tracks/{id}/credits`): пары «роль — имя» в порядке ответа.
@@ -671,6 +676,7 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         pub_date: v.get("pubDate").and_then(Value::as_str).and_then(local_day),
         remember_position: v.get("rememberPosition").and_then(Value::as_bool).unwrap_or(false),
         stream_progress: v.pointer("/streamProgress/endPositionSec").and_then(Value::as_f64).map(|s| s as f32),
+        clip_id: v.get("clipIds").and_then(Value::as_array).into_iter().flatten().find_map(|id| s(Some(id))?.parse().ok()),
     })
 }
 

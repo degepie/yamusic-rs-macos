@@ -127,6 +127,8 @@ impl Api {
             compilations: block("artist-compilations"),
             similar: block("similar-artists"),
             release: self.get_raw(&format!("/artists/{id}/blocks/artist-release")).ok().and_then(|v| release_card(&v)),
+            // Ошибка клипов страницу не ломает: полка просто не показывается.
+            clips: self.artist_clips(id).unwrap_or_default(),
         })
     }
 
