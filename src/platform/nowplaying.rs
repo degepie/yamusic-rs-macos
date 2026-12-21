@@ -87,6 +87,11 @@ fn run(player: Player) {
     let mut last_playing: Option<bool> = None;
     let mut last_pos: Option<(Instant, f32)> = None;
     let mut awake: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>> = None;
+    // macOS отдаёт медиаклавиши приложению, которое последним сообщило «играет». Трек,
+    // восстановленный на паузе, таким не был, и Play с клавиатуры запускал Музыку (rcd:
+    // «Creating nowPlayingClient … com.apple.Music»). При первом треке один раз коротко
+    // сообщаем «играет», потом настоящее состояние.
+    let mut claimed = false;
 
     let mut seen = player.revision();
     loop {
@@ -151,6 +156,11 @@ fn run(player: Player) {
                 last_pos = Some((Instant::now(), position));
             } else if last_pos.is_none() {
                 last_pos = Some((Instant::now(), position));
+            }
+            if !std::mem::replace(&mut claimed, true) && !playing {
+                unsafe { center.setPlaybackState(MPNowPlayingPlaybackState::Playing) };
+                std::thread::sleep(Duration::from_millis(300));
+                unsafe { center.setPlaybackState(MPNowPlayingPlaybackState::Paused) };
             }
         }
 
