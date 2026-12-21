@@ -607,6 +607,18 @@ fn queue_edges_do_not_move_the_device() {
 }
 
 #[test]
+fn shuffle_repeat_and_enqueue_do_not_touch_the_local_queue_in_remote_mode() {
+    let mut r = Rig::controlling();
+    let (shuffle, queue) = (r.e.q.shuffle, r.e.q.queue.len());
+    let t = crate::api::parse_track(&serde_json::json!({"id": 10, "title": "x", "durationMs": 60_000})).unwrap();
+    r.cmd(Cmd::Shuffle(true));
+    r.cmd(Cmd::Repeat(Repeat::All));
+    r.cmd(Cmd::Enqueue { tracks: vec![t], next: true });
+    assert!(r.drain().is_empty(), "устройству ничего не ушло");
+    assert_eq!((r.e.q.shuffle, r.e.q.repeat, r.e.q.queue.len()), (shuffle, Repeat::Off, queue));
+}
+
+#[test]
 fn a_new_list_replaces_the_queue_on_the_device() {
     let mut r = Rig::controlling();
     let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 60_000})).unwrap();

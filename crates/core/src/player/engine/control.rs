@@ -406,6 +406,8 @@ impl Engine {
                 return Some(c);
             }
             Cmd::AllowExplicit(allow) => crate::api::ALLOW_EXPLICIT.store(allow, std::sync::atomic::Ordering::Relaxed),
+            // Порядок и очередь устройства отсюда не меняются: настройка осталась бы только здесь, а в пульте она выключена.
+            Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Enqueue { .. } => {}
             Cmd::Leave(done) => {
                 // Устройство играет дальше, наше состояние не публикуем.
                 let _ = done.send(());
