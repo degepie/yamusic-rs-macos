@@ -89,6 +89,8 @@ thread_local! {
     /// замирают: окно за полупрозрачным чужим система перекрытым не считает, и оно
     /// рисовало ~27 кадров/с впустую. Обновляется в `retime_tick`.
     pub(in crate::gui) static LIVE: Cell<bool> = const { Cell::new(true) };
+    /// Обычное окно уже показывали: на маленьком экране развёрнутым открывается только первое.
+    static OPENED: Cell<bool> = const { Cell::new(false) };
 }
 
 thread_local! {
@@ -355,8 +357,17 @@ fn restore_window_mode(ui: &AppWindow) {
         });
         sys::mini_corners(w, true);
         sys::mini_blur(w, true);
-    } else if app.get_maximized() && !w.is_maximized() {
-        w.set_maximized(true);
+    } else {
+        // Монитор с прошлого раза могли отключить: сначала вернуть окно на экран.
+        keep_on_screen(w);
+        // Первый показ. Не раньше: рамка уже снята и экран окна известен. Окно, развёрнутое
+        // с заголовком, при снятии рамки теряло сверху 32 точки.
+        if !OPENED.replace(true) && sys::small_screen(w) {
+            app.set_maximized(true);
+        }
+        if app.get_maximized() && !w.is_maximized() {
+            w.set_maximized(true);
+        }
     }
 }
 

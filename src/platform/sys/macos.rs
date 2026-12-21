@@ -386,10 +386,10 @@ pub fn reveal_file(path: &str) {
     }
 }
 
-/// Экран 13 дюймов и меньше (MacBook Air: 13,3″ и 13,6″). Обычное окно там и так почти во весь
+/// Экран окна — 13 дюймов и меньше (MacBook Air: 13,3″ и 13,6″). Обычное окно там и так почти во весь
 /// экран, поэтому оно открывается развёрнутым. Размер физический: в точках он зависит от
 /// выбранного масштаба (тот же 13,3″ бывает 1440 и 1680 в ширину).
-pub fn small_screen() -> bool {
+pub fn small_screen(w: &slint::Window) -> bool {
     use objc2::{msg_send, runtime::AnyObject, MainThreadMarker};
     use objc2_app_kit::NSScreen;
     use objc2_core_foundation::CGSize;
@@ -397,7 +397,8 @@ pub fn small_screen() -> bool {
     extern "C" {
         fn CGDisplayScreenSize(display: u32) -> CGSize;
     }
-    let Some(screen) = MainThreadMarker::new().and_then(NSScreen::mainScreen) else { return false };
+    let own = with_view(w, |view| view.window()?.screen()).flatten();
+    let Some(screen) = own.or_else(|| NSScreen::mainScreen(MainThreadMarker::new()?)) else { return false };
     let mm = unsafe {
         let info: *mut AnyObject = msg_send![&*screen, deviceDescription];
         let key = objc2_foundation::NSString::from_str("NSScreenNumber");
