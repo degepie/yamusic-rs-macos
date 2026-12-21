@@ -14,6 +14,7 @@ use yamusic_core::player::trailer::{Tick, Trailer};
 
 use super::{with_ctx, App, CTX, Ctx, Icons, Page};
 use super::shell::notifier;
+use crate::platform::haptic::{self, Haptic};
 
 thread_local! {
     static VOLUME_SAVE: Timer = Timer::default();
@@ -613,6 +614,9 @@ pub(super) fn bind(app: &App, player: &Player) {
             Some(false) => p.send(Cmd::Prev),
             None => {}
         }
+        if step.is_some() {
+            haptic::tap(Haptic::Step);
+        }
         consumed
     });
     app.on_seek(|seconds| with_ctx(|c| {
@@ -667,6 +671,14 @@ pub(super) fn bind(app: &App, player: &Player) {
     app.on_set_volume(move |v| {
         p.send(Cmd::Volume(v));
         with_ctx(|c| {
+            // Щелчок трекпада на каждых 10% и упор в 0/100% (только от интерфейса: колёсико, ползунок).
+            let old = c.ui().global::<App>().get_volume();
+            let tenth = |x: f32| (x * 1000.0).round() as i32 / 100;
+            if (v <= 0.0 && old > 0.0) || (v >= 1.0 && old < 1.0) {
+                haptic::tap(Haptic::Edge);
+            } else if tenth(old) != tenth(v) {
+                haptic::tap(Haptic::Step);
+            }
             // Сразу, а не со следующей сверкой с плеером: щелчок колёсика с плавной прокруткой
             // приходит десятками мелких шагов, и каждый прибавляет к уже новой громкости.
             c.ui().global::<App>().set_volume(v);

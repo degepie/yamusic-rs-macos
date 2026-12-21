@@ -535,9 +535,10 @@ export global App {
     in property <bool> wheel-smooth;
     in property <length> wheel-notch: 60px;
     // Громкость колёсиком: 2% за щелчок. Доля щелчка от плавной прокрутки даёт долю шага,
-    // чтобы за щелчок набралось те же 2%.
+    // чтобы за щелчок набралось те же 2%. Трекпад шлёт десятки мелких сдвигов в пикселях
+    // (меньше щелчка, 60px у Slint): шаг по ним пропорциональный, 2% на 60px, а не 2% на каждый.
     public pure function wheel-volume(dy: length) -> float {
-        return max(0, min(1, volume + (wheel-smooth ? 0.02 * dy / wheel-notch : (dy > 0 ? 0.02 : -0.02))));
+        return max(0, min(1, volume + (wheel-smooth ? 0.02 * dy / wheel-notch : abs(dy) < 60px ? 0.02 * dy / 60px : (dy > 0 ? 0.02 : -0.02))));
     }
     // Статус «Слушает» в профиле Discord и что с ним сейчас.
     in property <bool> discord-on;
