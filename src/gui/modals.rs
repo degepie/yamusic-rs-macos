@@ -19,7 +19,15 @@ use crate::platform::sys;
 use super::{keys, state, with_ctx, App, Ctx, Page, T, Theme};
 use super::shell::{apply_mode, check_updates_now, clear_update};
 
-const DONATE_URL: &str = "https://pay.cloudtips.ru/p/befb620d";
+/// Подпись под полем токена Musixmatch: принят ли он и переживёт ли перезапуск.
+pub(super) fn mxm_status(t: &str, stored: bool) -> &'static str {
+    match (t.is_empty(), yamusic_core::api::musixmatch::has_token(), stored) {
+        (true, _, _) => "",
+        (false, false, _) => "Не похоже на токен Musixmatch — проверьте, что вставлено",
+        (false, true, true) => "Токен сохранён",
+        (false, true, false) => "Токен принят, но сохранить его негде — до выхода из приложения",
+    }
+}
 
 /// Чат поддержки, как `createSupportChatUrl` оригинала.
 pub(super) const SUPPORT_CHAT: &str =
@@ -192,10 +200,11 @@ impl Ctx {
                 if st.cfg.musixmatch_token.as_deref().unwrap_or("") == t {
                     return;
                 }
-                st.cfg.set_musixmatch_token(t);
+                let stored = st.cfg.set_musixmatch_token(t);
                 st.cfg.save();
+                yamusic_core::api::musixmatch::set_token(t);
+                app.set_musixmatch_status(mxm_status(t, stored).into());
             }
-            yamusic_core::api::musixmatch::set_token(t);
             // Номер токена входит в ключ текста: открытый текст перечитается с новым токеном.
             if let Some(tr) = self.player.with_state(|s| s.track.clone()) {
                 app.set_has_lyrics(tr.lyrics_available());
@@ -380,13 +389,6 @@ impl Ctx {
             }
             "update-check" => check_updates_now(&ui),
             "releases" => sys::open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")),
-            "donate" => sys::open_url(DONATE_URL),
-            "donate-hide" => {
-                app.set_donate_shown(false);
-                let mut st = self.st.borrow_mut();
-                st.cfg.donate_hidden = env!("CARGO_PKG_VERSION").into();
-                st.cfg.save();
-            }
             "discord" => {
                 let on = !app.get_discord_on();
                 app.set_discord_on(on);

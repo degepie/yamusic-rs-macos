@@ -143,7 +143,8 @@ component SwitchItem inherits VerticalLayout {
     @children
 }
 
-// Поле личного токена Musixmatch: маска как у пароля, сохранение по Enter и при уходе фокуса.
+// Поле личного токена Musixmatch: маска как у пароля, сохранение через секунду после вставки или ввода,
+// по Enter и при уходе фокуса.
 component TokenField inherits Rectangle {
     width: 258px;
     height: 32px;
@@ -169,6 +170,16 @@ component TokenField inherits Rectangle {
         color: Classic.fg;
         vertical-alignment: center;
         accepted => { App.setting("mxm-token:" + self.text); }
+        edited => { save.running = true; }
+    }
+    // Вставили или перестали печатать — сохранить, не дожидаясь Enter.
+    save := Timer {
+        interval: 1s;
+        running: false;
+        triggered => {
+            self.running = false;
+            App.setting("mxm-token:" + field.text);
+        }
     }
     property <bool> focused: field.has-focus;
     changed focused => {
@@ -346,6 +357,11 @@ export component ClassicSettings inherits Rectangle {
                     if App.lyrics-ext: VerticalLayout {
                         padding-bottom: 32px;
                         TokenField {}
+                        if App.musixmatch-status != "": HorizontalLayout {
+                            alignment: start;
+                            padding-top: 6px;
+                            Note { text: T.t(App.musixmatch-status); }
+                        }
                         HorizontalLayout {
                             alignment: start;
                             padding-top: 10px;

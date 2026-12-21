@@ -265,7 +265,8 @@ component SettingItem inherits Rectangle {
     }
 }
 
-// Поле личного токена Musixmatch: маска как у пароля, сохранение по Enter и при уходе фокуса.
+// Поле личного токена Musixmatch: маска как у пароля, сохранение через секунду после вставки или ввода,
+// по Enter и при уходе фокуса.
 component TokenField inherits Rectangle {
     height: 32px;
     border-radius: 8px;
@@ -287,6 +288,16 @@ component TokenField inherits Rectangle {
         color: Theme.controls-color-primary-text-enabled-variant;
         vertical-alignment: center;
         accepted => { App.setting("mxm-token:" + self.text); }
+        edited => { save.running = true; }
+    }
+    // Вставили или перестали печатать — сохранить, не дожидаясь Enter.
+    save := Timer {
+        interval: 1s;
+        running: false;
+        triggered => {
+            self.running = false;
+            App.setting("mxm-token:" + field.text);
+        }
     }
     property <bool> focused: field.has-focus;
     changed focused => {
@@ -410,76 +421,6 @@ component ModeOption inherits Rectangle {
     }
 }
 
-// Карточка доната: градиент Плюса и белая кнопка, ведёт на CloudTips.
-component DonateCard inherits Rectangle {
-    callback clicked;
-    callback close;
-    height: 88px;
-    border-radius: 16px;
-    background: ta.has-hover ? Theme.controls-color-plus-default-hovered : Theme.controls-color-plus-default-enabled;
-    Image {
-        x: 20px;
-        y: (parent.height - self.height) / 2;
-        width: 32px;
-        height: 32px;
-        source: Icons.liked-m;
-        colorize: #fff;
-    }
-    Label {
-        x: 68px;
-        y: 22px;
-        width: button.x - self.x - 12px;
-        text: T.t("Поддержать проект");
-        font-size: 16px;
-        font-weight: 700;
-        color: #fff;
-    }
-    Label {
-        x: 68px;
-        y: 46px;
-        width: button.x - self.x - 12px;
-        text: T.t("RS бесплатный и без рекламы");
-        overflow: elide;
-        font-size: 12px;
-        font-weight: 500;
-        color: #ffffffcc;
-    }
-    button := Rectangle {
-        x: parent.width - self.width - 44px;
-        y: (parent.height - self.height) / 2;
-        width: label.preferred-width + 32px;
-        height: 36px;
-        border-radius: 18px;
-        background: #fff;
-        label := Label {
-            x: 16px;
-            y: (parent.height - self.height) / 2;
-            text: T.t("Поддержать");
-            font-size: 14px;
-            font-weight: 700;
-            color: #1a1a1a;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => { root.clicked(); }
-    }
-    // Крестик прячет карточку до следующей версии RS.
-    Rectangle {
-        x: parent.width - self.width - 6px;
-        y: 6px;
-        width: 24px;
-        height: 24px;
-        border-radius: 12px;
-        background: close-ta.has-hover ? #ffffff33 : transparent;
-        Icon { source: Icons.close-small; size: 16px; colorize: #ffffffcc; }
-        close-ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { root.close(); }
-        }
-    }
-}
-
 export component SettingsPage inherits Rectangle {
     flick := Flickable {
         mouse-drag-pan-enabled: false;
@@ -507,10 +448,6 @@ export component SettingsPage inherits Rectangle {
             width: 482px;
             spacing: 36px;
             alignment: start;
-            if App.donate-shown: DonateCard {
-                clicked => { App.setting("donate"); }
-                close => { App.setting("donate-hide"); }
-            }
             SettingItem { title: T.t("Очистить память"); clicked => { App.setting("clear"); } }
             SettingItem { title: T.t("Горячие клавиши"); clicked => { App.shortcuts-open = true; } }
             VerticalLayout {
@@ -646,6 +583,14 @@ export component SettingsPage inherits Rectangle {
             if App.lyrics-ext: VerticalLayout {
                 spacing: 6px;
                 TokenField {}
+                if App.musixmatch-status != "": Label {
+                    width: parent.width;
+                    wrap: word-wrap;
+                    text: T.t(App.musixmatch-status);
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
                 Label {
                     width: parent.width;
                     wrap: word-wrap;

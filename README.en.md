@@ -225,8 +225,6 @@ If a bug is also upstream, take it [there](https://github.com/SpolzerMod/yamusic
 Here, report what breaks in the Mac build or in the Wayland window fix. Send those changes as a
 pull request to the `dev` branch.
 
-Upstream is free and has no ads. You can support its author via the link in [its README](https://github.com/SpolzerMod/yamusic-rs#contributing).
-
 ## Development
 
 ```bash

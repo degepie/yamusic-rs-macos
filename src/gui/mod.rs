@@ -215,7 +215,6 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_tracks(ModelRc::from(tracks.clone()));
     // Номер пакета от основного проекта плюс коммит форка: по нему видно, какая это сборка.
     app.set_version(env!("BUILD_VERSION").into());
-    app.set_donate_shown(cfg.donate_hidden != env!("CARGO_PKG_VERSION"));
     app.set_app_name(env!("APP_NAME").into());
     app.set_repository(env!("CARGO_PKG_REPOSITORY").into());
     app.set_theme_mode(cfg.theme.clone().into());
@@ -250,6 +249,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     yamusic_core::api::LYRICS_EXT.store(cfg.lyrics_ext, Ordering::Relaxed);
     yamusic_core::api::musixmatch::set_token(cfg.musixmatch_token.as_deref().unwrap_or(""));
     app.set_musixmatch_token(cfg.musixmatch_token.clone().unwrap_or_default().into());
+    app.set_musixmatch_status(modals::mxm_status(cfg.musixmatch_token.as_deref().unwrap_or(""), cfg.musixmatch_stored()).into());
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);

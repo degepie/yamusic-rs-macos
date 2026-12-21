@@ -65,8 +65,6 @@ export global App {
     callback shortcuts-reset();
     // Окно «О приложении»; ссылки из него открываются в браузере.
     in-out property <bool> about-open;
-    // Карточка доната в настройках; крестик прячет её до следующей версии.
-    in property <bool> donate-shown: true;
     in property <string> repository;
     callback open-url(string);
     // У поля ввода (`Field`) фокус и где это поле: горячие клавиши в это время не работают,
@@ -521,6 +519,8 @@ export global App {
     in property <bool> lyrics-ext;
     // Личный токен Musixmatch: показывается только маской в поле настроек.
     in-out property <string> musixmatch-token;
+    // Под полем токена: «Токен сохранён», «Не похоже на токен…»; пусто — токена нет.
+    in property <string> musixmatch-status;
     in property <bool> log-volume;
     in property <bool> wave-motion;
     // «Отрисовка на видеокарте»: есть только на Linux и macOS, применяется после перезапуска.

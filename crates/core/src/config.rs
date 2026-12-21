@@ -32,8 +32,6 @@ pub struct Config {
     pub volume: f32,
     pub discord_enabled: bool,
     pub discord_app_id: String,
-    /// Версия RS, в которой спрятали карточку доната: в следующей она снова видна.
-    pub donate_hidden: String,
     /// system / light / dark
     pub theme: String,
     /// 0 превосходное, 1 оптимальное, 2 экономичное
@@ -121,7 +119,6 @@ impl Default for Config {
             volume: 0.6,
             discord_enabled: true,
             discord_app_id: String::new(),
-            donate_hidden: String::new(),
             theme: "system".into(),
             quality: 0,
             eq_on: false,
@@ -334,15 +331,24 @@ impl Config {
     }
 
     /// Новый токен Musixmatch; пустой — удалить и из памяти, и из хранилища.
-    pub fn set_musixmatch_token(&mut self, t: &str) {
+    /// Прячется сразу: true — лежит в защищённом хранилище и переживёт перезапуск.
+    pub fn set_musixmatch_token(&mut self, t: &str) -> bool {
         let t = t.trim();
         if t.is_empty() {
             self.musixmatch_token = None;
             self.musixmatch_sealed = None;
             (secrets().forget)("musixmatch");
+            false
         } else {
             self.musixmatch_token = Some(t.to_string());
+            self.musixmatch_sealed = (secrets().seal)("musixmatch", t);
+            self.musixmatch_sealed.is_some()
         }
+    }
+
+    /// Токен Musixmatch прочитан из защищённого хранилища (или только что туда положен).
+    pub fn musixmatch_stored(&self) -> bool {
+        self.musixmatch_token.is_some() && self.musixmatch_sealed.is_some()
     }
 
     pub fn forget_refresh(&mut self) {
