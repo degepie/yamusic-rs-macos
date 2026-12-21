@@ -41,7 +41,9 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     if !claimed {
         // Второй запуск просто показывает уже открытое окно.
-        platform::sys::wake_existing();
+        // Ссылка (yandexmusic://…) из аргументов уходит работающему экземпляру.
+        let link = std::env::args().skip(1).find(|a| yamusic_core::api::landing::link_target(a).is_some());
+        platform::sys::wake_existing(link.as_deref());
         return Ok(());
     }
     // Режим работы («Плавный» или «Лёгкий») меняет только анимации и кэши и переключается

@@ -294,6 +294,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         st: RefCell::new(State::new(cfg, dark)),
     });
     CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
+    // Первый запуск по ссылке (Linux): она в аргументах; ждёт, пока приложение будет готово.
+    if let Some(link) = std::env::args().skip(1).find(|a| yamusic_core::api::landing::link_target(a).is_some()) {
+        nav::open_link(&link);
+    }
     if ctx.st.borrow().cfg.token.is_none() {
         ctx.login_start();
     } else {

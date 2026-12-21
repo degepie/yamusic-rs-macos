@@ -515,7 +515,7 @@ pub fn claim_instance() -> bool {
 }
 
 /// Второй запуск: показать окно работающего экземпляра.
-pub fn wake_existing() {
+pub fn wake_existing(_link: Option<&str>) {
     if super::tray::wake_existing() {
         return;
     }

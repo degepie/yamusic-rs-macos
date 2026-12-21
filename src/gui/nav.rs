@@ -10,7 +10,32 @@ use crate::platform::sys;
 use super::{scroll_memory, with_ctx, App, Classic, Ctx, Page, Theme};
 use super::pages::search::SEARCH_TRACK_KIND;
 
+thread_local! {
+    /// Цель внешней ссылки, которую некуда открыть, пока нет входа в аккаунт: одна, последняя.
+    static PENDING_LINK: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Внешняя ссылка (`yandexmusic://…`) от системы или от второго запуска. Только главный поток.
+pub(super) fn open_link(link: &str) {
+    let Some(target) = yamusic_core::api::landing::link_target(link) else {
+        yamusic_core::config::log("внешняя ссылка не открывается");
+        return;
+    };
+    PENDING_LINK.with(|p| *p.borrow_mut() = Some(target));
+    with_ctx(|c| c.flush_link());
+}
+
 impl Ctx {
+    /// Открыть ждущую внешнюю ссылку, если вход выполнен и приложение готово (`on_ready`).
+    pub(super) fn flush_link(self: &Rc<Self>) {
+        if self.st.borrow().net.is_none() || self.ui().global::<App>().get_logged_out() {
+            return;
+        }
+        let Some(target) = PENDING_LINK.with(|p| p.borrow_mut().take()) else { return };
+        super::shell::reveal(&self.ui());
+        self.open_target(&target, "");
+    }
+
     pub(super) fn navigate(self: &Rc<Self>, page: Page, key: Option<String>, remember: bool) {
         self.open_page(page, key, remember, None);
     }

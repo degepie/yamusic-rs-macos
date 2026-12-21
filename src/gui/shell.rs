@@ -1039,14 +1039,18 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 reveal(&ui);
             }
         });
+        sys::on_open_url(|url| super::nav::open_link(&url));
     }
     #[cfg(not(windows))]
     {
         #[cfg(not(target_os = "macos"))]
         app.on_close(quit);
         let weak = ui.as_weak();
-        sys::on_wake(move || {
-            let _ = weak.upgrade_in_event_loop(|ui| reveal(&ui));
+        sys::on_wake(move |link| {
+            let _ = weak.upgrade_in_event_loop(move |ui| match link {
+                Some(link) => super::nav::open_link(&link),
+                None => reveal(&ui),
+            });
         });
     }
     install_media(ui, player);

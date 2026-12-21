@@ -3,7 +3,6 @@
 //! остаётся в Dock, клик по значку в Dock возвращает окно.
 
 use slint::winit_030::WinitWindowAccessor;
-use std::io::Read;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -235,9 +234,33 @@ pub fn destroy_window_on_hide() {
     std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1");
 }
 
+type UrlHandler = Box<dyn Fn(String)>;
+
 thread_local! {
     static REOPEN: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
     static TERMINATE: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+    static OPEN_URL: std::cell::RefCell<Option<UrlHandler>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Добавить методы классу делегата приложения и переставить делегат, чтобы AppKit заново узнал,
+/// что он умеет. У делегата winit этих методов нет. Главный поток после создания делегата
+/// (до `run_event_loop_until_quit` он уже есть). Возвращает делегата — цель для Apple Events.
+fn add_delegate_methods(methods: &[(objc2::runtime::Sel, objc2::runtime::Imp, &std::ffi::CStr)]) -> Option<*mut objc2::runtime::AnyObject> {
+    use objc2::runtime::AnyObject;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    let mtm = MainThreadMarker::new()?;
+    let app = NSApplication::sharedApplication(mtm);
+    let delegate = app.delegate()?;
+    let obj: &AnyObject = (*delegate).as_ref();
+    let cls = obj.class() as *const _ as *mut objc2::runtime::AnyClass;
+    for (sel, imp, types) in methods {
+        unsafe { objc2::ffi::class_addMethod(cls, *sel, *imp, types.as_ptr()) };
+    }
+    app.setDelegate(None);
+    app.setDelegate(Some(&delegate));
+    Some(obj as *const AnyObject as *mut AnyObject)
 }
 
 /// Выход через AppKit: ⌘Q и «Завершить» из меню, «Завершить» в Dock, выход из системы. Так
@@ -245,8 +268,7 @@ thread_local! {
 /// (сохранить окно и настройки) зовём из applicationShouldTerminate: и сразу разрешаем выход.
 pub fn on_terminate(f: impl Fn() + 'static) {
     use objc2::runtime::{AnyObject, Imp, Sel};
-    use objc2::{sel, MainThreadMarker};
-    use objc2_app_kit::NSApplication;
+    use objc2::sel;
 
     unsafe extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
         TERMINATE.with(|t| {
@@ -257,27 +279,18 @@ pub fn on_terminate(f: impl Fn() + 'static) {
         1 // NSTerminateNow
     }
 
-    let Some(mtm) = MainThreadMarker::new() else { return };
     TERMINATE.with(|t| *t.borrow_mut() = Some(Box::new(f)));
-    let app = NSApplication::sharedApplication(mtm);
-    let Some(delegate) = app.delegate() else { return };
-    let obj: &AnyObject = (*delegate).as_ref();
-    let cls = obj.class() as *const _ as *mut objc2::runtime::AnyClass;
     let imp: Imp = unsafe {
         std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize, Imp>(should_terminate)
     };
-    unsafe { objc2::ffi::class_addMethod(cls, sel!(applicationShouldTerminate:), imp, c"Q@:@".as_ptr()) };
-    app.setDelegate(None);
-    app.setDelegate(Some(&delegate));
+    add_delegate_methods(&[(sel!(applicationShouldTerminate:), imp, c"Q@:@")]);
 }
 
 /// Клик по значку в Dock, когда окно спрятано (applicationShouldHandleReopen:hasVisibleWindows:).
-/// У делегата приложения winit такого метода нет: добавляем его классу делегата и переставляем
-/// делегат, чтобы AppKit заново узнал, что он умеет. Вызывать из главного потока после старта цикла.
+/// Вызывать из главного потока после старта цикла.
 pub fn on_reopen(f: impl Fn() + 'static) {
     use objc2::runtime::{AnyObject, Bool, Imp, Sel};
-    use objc2::{sel, MainThreadMarker};
-    use objc2_app_kit::NSApplication;
+    use objc2::sel;
 
     unsafe extern "C-unwind" fn reopen(_: *mut AnyObject, _: Sel, _: *mut AnyObject, _: Bool) -> Bool {
         REOPEN.with(|r| {
@@ -288,20 +301,64 @@ pub fn on_reopen(f: impl Fn() + 'static) {
         Bool::YES
     }
 
-    let Some(mtm) = MainThreadMarker::new() else { return };
     REOPEN.with(|r| *r.borrow_mut() = Some(Box::new(f)));
-    let app = NSApplication::sharedApplication(mtm);
-    let Some(delegate) = app.delegate() else { return };
-    let obj: &AnyObject = (*delegate).as_ref();
-    let cls = obj.class() as *const _ as *mut objc2::runtime::AnyClass;
     // BOOL на arm64 — bool ('B'), на x86_64 — signed char ('c').
     let types: &std::ffi::CStr = if cfg!(target_arch = "aarch64") { c"B@:@B" } else { c"c@:@c" };
     let imp: Imp = unsafe {
         std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, Bool) -> Bool, Imp>(reopen)
     };
-    unsafe { objc2::ffi::class_addMethod(cls, sel!(applicationShouldHandleReopen:hasVisibleWindows:), imp, types.as_ptr()) };
-    app.setDelegate(None);
-    app.setDelegate(Some(&delegate));
+    add_delegate_methods(&[(sel!(applicationShouldHandleReopen:hasVisibleWindows:), imp, types)]);
+}
+
+/// Ссылка `yandexmusic://…` от системы (`open`, браузер, чат), на главном потоке.
+///
+/// Холодный старт: LaunchServices шлёт событие kAEGetURL сразу после запуска, а AppKit
+/// разбирает очередь в начале `run`, раньше applicationDidFinishLaunching. Поэтому обработчик
+/// ставим заранее — до цикла событий, когда делегат уже есть, — и берём два пути: свой
+/// обработчик Apple Events (его AppKit при запуске не затирает) и `application:openURLs:` на
+/// случай, если встроенный разбор перехватит событие. Один обработчик на событие — вдвое ссылка
+/// не придёт. Приложением по умолчанию для схемы себя не назначаем: там может стоять официальное.
+pub fn on_open_url(f: impl Fn(String) + 'static) {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{class, msg_send, sel};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+
+    fn deliver(url: String) {
+        OPEN_URL.with(|f| {
+            if let Some(f) = f.borrow().as_ref() {
+                f(url);
+            }
+        });
+    }
+
+    unsafe extern "C-unwind" fn open_urls(_: *mut AnyObject, _: Sel, _: *mut AnyObject, urls: *mut AnyObject) {
+        let Some(urls) = (unsafe { (urls as *const NSArray<NSURL>).as_ref() }) else { return };
+        for url in urls.iter() {
+            if let Some(s) = url.absoluteString() {
+                deliver(s.to_string());
+            }
+        }
+    }
+
+    unsafe extern "C-unwind" fn url_event(_: *mut AnyObject, _: Sel, event: *mut AnyObject, _: *mut AnyObject) {
+        // keyDirectObject — '----'.
+        let Some(event) = (unsafe { event.as_ref() }) else { return };
+        let desc: Option<Retained<AnyObject>> = unsafe { msg_send![event, paramDescriptorForKeyword: 0x2D2D2D2Du32] };
+        let s: Option<Retained<NSString>> = desc.and_then(|d| unsafe { msg_send![&*d, stringValue] });
+        if let Some(s) = s {
+            deliver(s.to_string());
+        }
+    }
+
+    OPEN_URL.with(|o| *o.borrow_mut() = Some(Box::new(f)));
+    let open_urls: Imp = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject), Imp>(open_urls) };
+    let url_event: Imp = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject), Imp>(url_event) };
+    let handle = sel!(handleURLEvent:withReplyEvent:);
+    let Some(delegate) = add_delegate_methods(&[(sel!(application:openURLs:), open_urls, c"v@:@@"), (handle, url_event, c"v@:@@")]) else { return };
+    // kInternetEventClass и kAEGetURL — оба 'GURL'.
+    let manager: Retained<AnyObject> = unsafe { msg_send![class!(NSAppleEventManager), sharedAppleEventManager] };
+    let _: () = unsafe { msg_send![&*manager, setEventHandler: delegate, andSelector: handle, forEventClass: 0x4755524Cu32, andEventID: 0x4755524Cu32] };
 }
 
 pub fn scale(w: &slint::Window) -> f32 {
@@ -594,23 +651,15 @@ pub fn claim_instance() -> bool {
     true
 }
 
-pub fn wake_existing() {
-    use std::io::Write;
-    if let Ok(mut s) = UnixStream::connect(socket_path()) {
-        let _ = s.write_all(b"show");
-    }
+pub fn wake_existing(link: Option<&str>) {
+    super::wake::send(&socket_path(), link);
 }
 
-pub fn on_wake(f: impl Fn() + Send + 'static) {
-    let Some(listener) = LISTENER.lock().unwrap().take() else { return };
-    std::thread::spawn(move || {
-        for mut s in listener.incoming().flatten() {
-            let mut buf = [0u8; 4];
-            if s.read(&mut buf).is_ok_and(|n| n > 0) {
-                f();
-            }
-        }
-    });
+/// Звать `f` из фонового потока, когда второй запуск просит показать окно (`None`) или открыть ссылку.
+pub fn on_wake(f: impl Fn(Option<String>) + Send + 'static) {
+    if let Some(listener) = LISTENER.lock().unwrap().take() {
+        super::wake::serve(listener, f);
+    }
 }
 
 pub fn cleanup() {

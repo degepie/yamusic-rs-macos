@@ -251,6 +251,8 @@ impl Ctx {
         if app.get_classic() && app.get_page() == Page::Wave && self.st.borrow().nav.history.is_empty() {
             self.navigate(Page::Trends, None, false);
         }
+        // Ссылка, пришедшая до входа или до готовности, открывается поверх стартовой страницы.
+        self.flush_link();
 
         let weak = self.ui.clone();
         let api = net.api.clone();

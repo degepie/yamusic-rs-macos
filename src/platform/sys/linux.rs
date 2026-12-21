@@ -2,7 +2,6 @@
 //! Трея пока нет, поэтому закрытие окна закрывает приложение.
 
 use slint::winit_030::{winit, WinitWindowAccessor};
-use std::io::Read;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -300,25 +299,15 @@ pub fn claim_instance() -> bool {
 }
 
 /// Второй запуск: попросить работающий экземпляр показать окно.
-pub fn wake_existing() {
-    use std::io::Write;
-    if let Ok(mut s) = UnixStream::connect(socket_path()) {
-        let _ = s.write_all(b"show");
-    }
+pub fn wake_existing(link: Option<&str>) {
+    super::wake::send(&socket_path(), link);
 }
 
-/// Звать `f` из фонового потока, когда второй запуск просит показать окно.
-/// Пустое соединение — это проверка из `claim_instance`, на неё не реагируем.
-pub fn on_wake(f: impl Fn() + Send + 'static) {
-    let Some(listener) = LISTENER.lock().unwrap().take() else { return };
-    std::thread::spawn(move || {
-        for mut s in listener.incoming().flatten() {
-            let mut buf = [0u8; 4];
-            if s.read(&mut buf).is_ok_and(|n| n > 0) {
-                f();
-            }
-        }
-    });
+/// Звать `f` из фонового потока, когда второй запуск просит показать окно (`None`) или открыть ссылку.
+pub fn on_wake(f: impl Fn(Option<String>) + Send + 'static) {
+    if let Some(listener) = LISTENER.lock().unwrap().take() {
+        super::wake::serve(listener, f);
+    }
 }
 
 pub fn cleanup() {

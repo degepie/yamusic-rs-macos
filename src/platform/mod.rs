@@ -20,6 +20,8 @@ pub mod thumbbar;
 #[cfg(windows)]
 pub mod tray;
 pub mod update;
+#[cfg(unix)]
+pub mod wake;
 
 use yamusic_core::player::{Player, Repeat};
 use std::sync::Arc;
