@@ -18,6 +18,19 @@ const NOTHING: usize = usize::MAX;
 
 const BLOB_URL: &str = "https://avatars.mds.yandex.net/get-music-misc/2419084/img.69c4e2a11982013a65e2121b/400x400";
 
+/// Окно видно и не свёрнуто. Под Wayland Slint может считать окно свёрнутым и после разворачивания
+/// из панели (см. `sys::minimize`), поэтому вне Windows смотрим на видимость и на winit: он там
+/// отдаёт None (не знает) — это «не свёрнуто».
+pub(in crate::gui) fn window_shown(w: &slint::Window) -> bool {
+    #[cfg(windows)]
+    return sys::is_shown(w) && !sys::is_minimized(w);
+    #[cfg(not(windows))]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        w.is_visible() && !w.with_winit_window(|ww| ww.is_minimized()).flatten().unwrap_or(false)
+    }
+}
+
 /// Тост закрепа волны (`NotificationPin` оригинала): с экспериментом `WebNextVibeDescription`
 /// — `notifications-info.entity-(un)pinned-in-menu` с описанием волны, без него —
 /// `notifications-info.my-vibe-(un)pinned-in-menu`.
@@ -534,16 +547,7 @@ impl Ctx {
         let on = gpu && app.get_wave_motion() && !app.get_classic() && !self.lite.get() && !self.st.borrow().wave.vibe.failed;
         let mounted = on && app.get_page() == Page::Wave && !app.get_logged_out();
         // За полноэкранным плеером, в мини-плеере, в трее и в свёрнутом окне пятна не видно.
-        // Под Wayland Slint может считать окно свёрнутым и после разворачивания из панели
-        // (см. `sys::minimize`), поэтому вне Windows смотрим на видимость и на winit: он там
-        // отдаёт None (не знает) — это «не свёрнуто».
-        #[cfg(windows)]
-        let shown = sys::is_shown(w) && !sys::is_minimized(w);
-        #[cfg(not(windows))]
-        let shown = w.is_visible() && !{
-            use slint::winit_030::WinitWindowAccessor;
-            w.with_winit_window(|ww| ww.is_minimized()).flatten().unwrap_or(false)
-        };
+        let shown = window_shown(w);
         // macOS: Occluded(true) приходит и при сворачивании, и при скрытии крестиком. Без фокуса
         // на том же мониторе пятно тоже замирает на последнем кадре (LIVE).
         #[cfg(target_os = "macos")]

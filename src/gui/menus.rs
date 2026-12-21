@@ -50,6 +50,7 @@ impl Ctx {
         let icons = ui.global::<Icons>();
         let liked = self.player.is_liked(&t.id);
         let current = self.player.state().track.is_some_and(|c| c.id == t.id);
+        let controlled = self.player.with_state(|s| s.remote.is_some());
         let classic = ui.global::<App>().get_classic();
         let mut items = vec![
             self.menu_entry("like", if liked { "Удалить из «Мне нравится»" } else { "Нравится" }, if liked { icons.get_m_liked() } else { icons.get_m_like() }, false),
@@ -59,6 +60,10 @@ impl Ctx {
             self.menu_entry("next", "Играть следующим", icons.get_m_play_next(), false),
             self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false),
         ];
+        // Трейлер и очередь собираются здесь и до устройства не доходят.
+        if controlled {
+            items.retain(|m| !matches!(m.id.as_str(), "trailer" | "next" | "last"));
+        }
         // Дизлайк снимается из меню любого трека, например в «Моих дизлайках» (#127).
         let disliked = if current { self.player.state().disliked } else { self.player.is_disliked(&t.id) };
         items.push(if disliked {
@@ -68,6 +73,7 @@ impl Ctx {
         });
         if current {
             items.push(self.menu_entry("queue", "Открыть очередь", icons.get_m_queue(), false));
+            items.push(self.devices_entry());
         }
         items.push(self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true));
         if t.clip_id.is_some() {
@@ -123,7 +129,10 @@ impl Ctx {
         }
         let repeat_icon = if s.repeat == Repeat::One { icons.get_m_repeat_one() } else { icons.get_m_repeat() };
         let repeat = MenuEntry { divider: !items.is_empty(), lit: s.repeat != Repeat::Off, ..self.menu_entry("wave-repeat", "Повторять", repeat_icon, false) };
-        items.push(repeat);
+        // Повтор — настройка локальной очереди, устройству её не передать.
+        if s.remote.is_none() {
+            items.push(repeat);
+        }
         // Нижней панели плеера на волне нет: текст (панелью справа) и полный экран — отсюда.
         let panel = ui.global::<App>().get_lyrics_panel();
         if t.lyrics_available() || panel {
@@ -131,6 +140,7 @@ impl Ctx {
             items.push(lyrics);
         }
         items.push(self.menu_entry("queue", "Открыть очередь", icons.get_m_queue(), false));
+        items.push(self.devices_entry());
         items.push(self.menu_entry("wave-fullscreen", "Развернуть", icons.get_fullscreen(), false));
         items.push(self.menu_entry("wave-sound", "Настройки звука", icons.get_m_settings(), false));
         items.push(MenuEntry { divider: true, ..self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true) });
@@ -215,7 +225,7 @@ impl Ctx {
                 false,
             ));
         }
-        if !likes {
+        if !likes && self.player.with_state(|s| s.remote.is_none()) {
             items.push(self.menu_entry("list-trailer", "Трейлер", icons.get_m_trailer(), false));
             let vibe = if l.album.is_some() { "Моя волна по альбому" } else { "Моя волна по плейлисту" };
             items.push(self.menu_entry("list-vibe", vibe, icons.get_m_vibe(), false));
@@ -223,7 +233,7 @@ impl Ctx {
         // Как у оригинала (модули 98390 и 23942): только когда что-то играет и это не волна —
         // в генеративный контекст список не вставить.
         let s = self.player.state();
-        if !l.tracks.is_empty() && s.track.is_some() && s.source.station().is_none() {
+        if !l.tracks.is_empty() && s.track.is_some() && s.source.station().is_none() && s.remote.is_none() {
             items.push(self.menu_entry("list-next", "Играть следующим", icons.get_m_play_next(), false));
             items.push(self.menu_entry("list-last", "Добавить в конец очереди", icons.get_m_play_last(), false));
         }
@@ -339,6 +349,7 @@ impl Ctx {
     }
 
     pub(super) fn show_menu(&self, items: Vec<MenuEntry>, x: f32, y: f32, below: bool) {
+        self.st.borrow_mut().remote.menu_shown((x, y, below));
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_menu_width(275.0);
@@ -404,6 +415,9 @@ impl Ctx {
     }
 
     fn menu_action(self: &Rc<Self>, id: &str) {
+        if self.device_action(id) {
+            return;
+        }
         match id {
             "copy-text" => return self.copy_selection(),
             "copy-image" => return self.copy_image(),

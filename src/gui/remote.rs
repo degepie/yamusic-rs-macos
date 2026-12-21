@@ -1,0 +1,344 @@
+//! Пульт в интерфейсе: список устройств в меню, подпись режима, громкость устройства и ошибки.
+
+use std::borrow::Cow;
+use std::rc::Rc;
+use std::time::Instant;
+
+use slint::{ComponentHandle, Image};
+use yamusic_core::player::{Cmd, DeviceKind, ListKind, RemoteLink, Shared, Source};
+
+use super::{with_ctx, App, Ctx, MenuEntry};
+
+const HERE: &str = "dev-here";
+const WAIT: &str = "dev-wait";
+const READY: &str = "dev:";
+const OFFLINE: &str = "dev-off:";
+const NONE: &str = "Устройств нет. Открой Яндекс Музыку на телефоне или колонке";
+
+/// Строка списка устройств.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Row {
+    pub id: String,
+    pub text: String,
+    pub kind: Option<DeviceKind>,
+    pub checked: bool,
+}
+
+impl Row {
+    fn new(id: impl Into<String>, text: String, kind: Option<DeviceKind>, checked: bool) -> Self {
+        Self { id: id.into(), text, kind, checked }
+    }
+}
+
+/// Строки списка: «Этот компьютер», подходящие устройства, недоступные в конце.
+pub(super) fn device_rows(s: &Shared, tr: &dyn Fn(&str) -> String) -> Vec<Row> {
+    let active = s.remote.as_ref().map(|r| r.id.as_str());
+    let mut rows = vec![Row::new(HERE, tr("Этот компьютер"), Some(DeviceKind::Computer), active.is_none())];
+    let (online, offline): (Vec<_>, Vec<_>) = s.devices.iter().filter(|d| d.can_play).partition(|d| !d.offline);
+    if online.is_empty() && offline.is_empty() {
+        // Пока соединение не поднялось, пустой список ещё ничего не значит.
+        rows.push(Row::new(WAIT, tr(if s.remote_link == RemoteLink::Online { NONE } else { "Ищем устройства…" }), None, false));
+    }
+    let title = |t: &str| if t.is_empty() { tr("Устройство") } else { t.to_owned() };
+    for d in online {
+        rows.push(Row::new(format!("{READY}{}", d.id), title(&d.title), Some(d.kind), active == Some(d.id.as_str())));
+    }
+    for d in offline {
+        rows.push(Row::new(format!("{OFFLINE}{}", d.id), format!("{} · {}", title(&d.title), tr("не в сети")), Some(d.kind), false));
+    }
+    rows
+}
+
+/// Подпись режима пульта; пусто, пока музыка играет здесь.
+pub(super) fn label(s: &Shared, tr: &dyn Fn(&str) -> String) -> String {
+    match (&s.remote, s.remote_link) {
+        (None, _) => String::new(),
+        (Some(r), RemoteLink::Retrying) => format!("{} {}…", tr("Связь с"), r.title),
+        (Some(r), _) => format!("{} {}", tr("Играет на"), r.title),
+    }
+}
+
+/// Устройство, которым управляем, не принимает громкость (так отвечает iPhone).
+pub(super) fn volume_locked(s: &Shared) -> bool {
+    let Some(r) = &s.remote else { return false };
+    s.devices.iter().find(|d| d.id == r.id).is_some_and(|d| !d.can_set_volume())
+}
+
+/// Источник для интерфейса: в режиме пульта локальная волна или список не показываются,
+/// а вместо них подпись устройства (как у списка, который не волна).
+pub(super) fn shown_source<'a>(s: &'a Shared, label: &str) -> Cow<'a, Source> {
+    if s.remote.is_none() {
+        return Cow::Borrowed(&s.source);
+    }
+    Cow::Owned(Source::List { kind: ListKind::Tracks, id: String::new(), title: label.to_owned() })
+}
+
+fn kind_icon(kind: DeviceKind) -> Image {
+    let svg: &[u8] = match kind {
+        DeviceKind::Computer => include_bytes!("../../icons/devices/computer.svg"),
+        DeviceKind::Phone => include_bytes!("../../icons/devices/phone.svg"),
+        DeviceKind::Speaker => include_bytes!("../../icons/devices/speaker.svg"),
+        DeviceKind::Tv => include_bytes!("../../icons/devices/tv.svg"),
+        DeviceKind::Watch => include_bytes!("../../icons/devices/watch.svg"),
+        DeviceKind::Other => include_bytes!("../../icons/devices/other.svg"),
+    };
+    Image::load_from_svg_data(svg).unwrap_or_default()
+}
+
+
+/// Что интерфейс помнит о пульте.
+#[derive(Default)]
+pub(super) struct RemoteUi {
+    /// Строки открытого списка устройств; `None` — он не показан.
+    shown: Option<Vec<Row>>,
+    /// Где открыто последнее меню: пункт «Играть на устройстве» открывает список на его месте.
+    at: (f32, f32, bool),
+    /// Соединению сообщено, что список открыт.
+    link_open: bool,
+    /// Устройство при прошлой сверке.
+    id: Option<String>,
+    /// Пульт или связь были при прошлой сверке: ошибка вслед за их концом тоже показывается.
+    active: bool,
+    /// Какую ошибку плеера уже разобрали.
+    error: Option<Instant>,
+}
+
+impl RemoteUi {
+    /// Открыто какое-то меню: списка устройств больше нет, если это не он сам.
+    pub(super) fn menu_shown(&mut self, at: (f32, f32, bool)) {
+        self.shown = None;
+        self.at = at;
+    }
+}
+
+impl Ctx {
+    /// Пульт в интерфейсе: подпись, громкость, ошибки и список устройств. Вызывается из `sync_player`.
+    pub(super) fn sync_remote(self: &Rc<Self>, s: &Shared) -> String {
+        let tr = |t: &str| crate::i18n::tr(t);
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let label = label(s, &tr);
+        app.set_remote_label(label.as_str().into());
+        app.set_volume_locked(volume_locked(s));
+
+        let busy = s.remote.is_some() || s.remote_link != RemoteLink::Off;
+        let (switched, error) = {
+            let mut st = self.st.borrow_mut();
+            let r = &mut st.remote;
+            let id = s.remote.as_ref().map(|d| d.id.as_str());
+            let switched = r.id.as_deref() != id;
+            if switched {
+                r.id = id.map(str::to_owned);
+            }
+            let fresh = s.error.as_ref().filter(|(_, at)| r.error != Some(*at));
+            // Ошибки обычной игры интерфейс не показывал и не показывает: только пульта.
+            let error = fresh.filter(|_| busy || r.active || r.link_open).map(|(e, _)| e.clone());
+            if let Some((_, at)) = fresh {
+                r.error = Some(*at);
+            }
+            r.active = busy;
+            (switched, error)
+        };
+        if switched {
+            // Очередь теперь другая, а подпись над ней — про устройство: пусть соберётся заново.
+            self.st.borrow_mut().playback.queue_ids = vec![String::new()];
+        }
+        if let Some(e) = error {
+            self.toast(e);
+        }
+        self.sync_devices(s, &app);
+        label
+    }
+
+    /// Список открыт — соединение живёт; закрыт чем угодно (выбор, клик мимо, прокрутка, Esc,
+    /// другое меню, скрытое окно) — закрывается. Сверка здесь, а не в каждом месте закрытия.
+    fn sync_devices(self: &Rc<Self>, s: &Shared, app: &App) {
+        let mut open = self.st.borrow().remote.shown.is_some();
+        if open {
+            let hidden = !super::pages::wave::window_shown(self.ui().window());
+            if hidden {
+                app.set_menu_open(false);
+            }
+            if hidden || !app.get_menu_open() {
+                self.st.borrow_mut().remote.shown = None;
+                open = false;
+            }
+        }
+        let was_open = std::mem::replace(&mut self.st.borrow_mut().remote.link_open, open);
+        if was_open != open {
+            self.player.send(Cmd::Devices(open));
+        }
+        if open {
+            let rows = device_rows(s, &|t| crate::i18n::tr(t));
+            if self.st.borrow().remote.shown.as_ref() != Some(&rows) {
+                let at = self.st.borrow().remote.at;
+                self.render_devices(rows, at);
+            }
+        }
+    }
+
+    /// Показать список в меню на месте `at` (или обновить его там, где он открыт).
+    fn render_devices(self: &Rc<Self>, rows: Vec<Row>, at: (f32, f32, bool)) {
+        let entries = rows
+            .iter()
+            .map(|r| MenuEntry {
+                id: r.id.as_str().into(),
+                text: r.text.as_str().into(),
+                icon: r.kind.map(kind_icon).unwrap_or_default(),
+                own_icon: true,
+                checked: r.checked,
+                ..Default::default()
+            })
+            .collect();
+        self.show_menu(entries, at.0, at.1, at.2);
+        // Строка без устройств длиннее обычной ширины меню.
+        if rows.iter().any(|r| r.id == WAIT && r.text.chars().count() > 30) {
+            self.ui().global::<App>().set_menu_width(480.0);
+        }
+        self.st.borrow_mut().remote.shown = Some(rows);
+    }
+
+    /// Открыть список устройств у точки.
+    pub(super) fn open_devices(self: &Rc<Self>, at: (f32, f32, bool)) {
+        let rows = device_rows(&self.player.state(), &|t| crate::i18n::tr(t));
+        self.render_devices(rows, at);
+        let was_open = std::mem::replace(&mut self.st.borrow_mut().remote.link_open, true);
+        self.st.borrow_mut().remote.active = true;
+        if !was_open {
+            self.player.send(Cmd::Devices(true));
+        }
+    }
+
+    /// Пункт «Играть на устройстве» в меню трека; значок свой и в классическом оформлении.
+    pub(super) fn devices_entry(&self) -> MenuEntry {
+        let icon = Image::load_from_svg_data(include_bytes!("../../icons/devices/cast.svg")).unwrap_or_default();
+        MenuEntry { icon, own_icon: true, ..self.menu_entry("devices", "Играть на устройстве", Image::default(), false) }
+    }
+
+    /// Выбранный пункт меню «Играть на устройстве» или списка; `false` — пункт не отсюда.
+    pub(super) fn device_action(self: &Rc<Self>, id: &str) -> bool {
+        match id {
+            "devices" => {
+                let at = self.st.borrow().remote.at;
+                self.open_devices(at);
+            }
+            HERE => self.player.send(Cmd::PlayOn(None)),
+            WAIT => {}
+            _ => {
+                if let Some(device) = id.strip_prefix(READY) {
+                    self.player.send(Cmd::PlayOn(Some(device.to_owned())));
+                } else if id.starts_with(OFFLINE) {
+                    self.toast("Открой Яндекс Музыку на этом устройстве");
+                } else {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Привязать колбэки пульта.
+pub(super) fn bind(app: &App) {
+    app.on_open_devices(|x, y, below| with_ctx(|c| c.open_devices((x, y, below))));
+    app.on_play_here(|| with_ctx(|c| c.player.send(Cmd::PlayOn(None))));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yamusic_core::player::{Device, RemoteDevice};
+
+    fn tr(s: &str) -> String {
+        s.to_owned()
+    }
+
+    fn device(id: &str, title: &str, kind: DeviceKind, can_play: bool, offline: bool) -> Device {
+        Device { id: id.into(), title: title.into(), kind, can_play, offline, volume: 0.5, volume_steps: 10 }
+    }
+
+    #[allow(clippy::field_reassign_with_default)]
+    fn shared(devices: Vec<Device>, remote: Option<&str>, link: RemoteLink) -> Shared {
+        let title = |id: &str| devices.iter().find(|d| d.id == id).map(|d| d.title.clone()).unwrap_or_default();
+        let mut s = Shared::default();
+        s.remote = remote.map(|id| RemoteDevice { id: id.into(), title: title(id) });
+        s.devices = devices.into();
+        s.remote_link = link;
+        s
+    }
+
+    fn view(rows: &[Row]) -> Vec<(&str, bool)> {
+        rows.iter().map(|r| (r.text.as_str(), r.checked)).collect()
+    }
+
+    #[test]
+    fn this_computer_is_first_and_checked_until_a_device_is_picked() {
+        let devices = vec![device("p", "Телефон", DeviceKind::Phone, true, false), device("s", "Колонка", DeviceKind::Speaker, true, false)];
+        let rows = device_rows(&shared(devices.clone(), None, RemoteLink::Online), &tr);
+        assert_eq!(view(&rows), [("Этот компьютер", true), ("Телефон", false), ("Колонка", false)]);
+        assert_eq!(rows[1].id, "dev:p");
+        assert_eq!(rows[1].kind, Some(DeviceKind::Phone));
+        let rows = device_rows(&shared(devices, Some("s"), RemoteLink::Online), &tr);
+        assert_eq!(view(&rows), [("Этот компьютер", false), ("Телефон", false), ("Колонка", true)]);
+    }
+
+    #[test]
+    fn devices_that_cannot_play_are_hidden_and_offline_ones_go_last() {
+        let devices = vec![
+            device("w", "Часы", DeviceKind::Watch, false, false),
+            device("o", "Старый телефон", DeviceKind::Phone, true, true),
+            device("t", "Телевизор", DeviceKind::Tv, true, false),
+        ];
+        let rows = device_rows(&shared(devices, None, RemoteLink::Online), &tr);
+        assert_eq!(view(&rows), [("Этот компьютер", true), ("Телевизор", false), ("Старый телефон · не в сети", false)]);
+        assert_eq!(rows[2].id, "dev-off:o", "нажатие на недоступное даёт подсказку, а не передачу");
+    }
+
+    #[test]
+    fn empty_list_explains_itself_depending_on_the_link() {
+        for link in [RemoteLink::Off, RemoteLink::Connecting, RemoteLink::Retrying] {
+            let rows = device_rows(&shared(Vec::new(), None, link), &tr);
+            assert_eq!(view(&rows), [("Этот компьютер", true), ("Ищем устройства…", false)], "{link:?}");
+        }
+        let rows = device_rows(&shared(Vec::new(), None, RemoteLink::Online), &tr);
+        assert_eq!(view(&rows)[1].0, "Устройств нет. Открой Яндекс Музыку на телефоне или колонке");
+        // Устройства, которые не умеют играть, — всё равно что никаких.
+        let rows = device_rows(&shared(vec![device("w", "Часы", DeviceKind::Watch, false, false)], None, RemoteLink::Online), &tr);
+        assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn unnamed_device_gets_a_placeholder_and_titles_are_translated() {
+        let rows = device_rows(&shared(vec![device("x", "", DeviceKind::Other, true, true)], None, RemoteLink::Online), &|t| format!("<{t}>"));
+        assert_eq!(rows[1].text, "<Устройство> · <не в сети>");
+        assert_eq!(rows[0].text, "<Этот компьютер>");
+    }
+
+    #[test]
+    fn label_follows_the_link() {
+        let devices = vec![device("p", "Телефон", DeviceKind::Phone, true, false)];
+        assert_eq!(label(&shared(devices.clone(), None, RemoteLink::Online), &tr), "");
+        assert_eq!(label(&shared(devices.clone(), Some("p"), RemoteLink::Online), &tr), "Играет на Телефон");
+        assert_eq!(label(&shared(devices, Some("p"), RemoteLink::Retrying), &tr), "Связь с Телефон…");
+    }
+
+    #[test]
+    fn volume_is_locked_only_for_a_device_without_steps() {
+        let mut phone = device("p", "iPhone", DeviceKind::Phone, true, false);
+        assert!(!volume_locked(&shared(vec![phone.clone()], Some("p"), RemoteLink::Online)));
+        phone.volume_steps = 0;
+        assert!(volume_locked(&shared(vec![phone.clone()], Some("p"), RemoteLink::Online)));
+        assert!(!volume_locked(&shared(vec![phone], None, RemoteLink::Online)), "здесь громкость своя");
+    }
+
+    #[test]
+    fn local_source_is_hidden_while_controlling_a_device() {
+        let devices = vec![device("p", "Телефон", DeviceKind::Phone, true, false)];
+        let here = shared(devices.clone(), None, RemoteLink::Online);
+        assert!(matches!(shown_source(&here, ""), Cow::Borrowed(Source::Wave)));
+        let there = shared(devices, Some("p"), RemoteLink::Online);
+        let source = shown_source(&there, "Играет на Телефон");
+        assert!(source.station().is_none(), "это не волна");
+        assert!(matches!(&*source, Source::List { title, .. } if title == "Играет на Телефон"));
+    }
+}

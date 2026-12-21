@@ -109,6 +109,9 @@ impl Ctx {
                 self.toast(e.clone());
             }
         }
+        // Пульт раньше остального: он решает, чей источник и какая очередь на экране.
+        let remote_label = self.sync_remote(&s);
+        let source = super::remote::shown_source(&s, &remote_label);
         if app.get_page() == Page::Settings {
             app.set_discord_status(self.platform.discord_status().into());
         }
@@ -124,7 +127,7 @@ impl Ctx {
         app.set_playing(s.playing);
         app.set_user_paused(s.paused);
         self.platform.update_taskbar(ui.window(), started && s.track.is_some(), s.playing);
-        self.update_source(&s.source);
+        self.update_source(&source);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
         super::shell::retime_tick(s.playing || s.loading, ui.window());
@@ -132,16 +135,19 @@ impl Ctx {
         app.set_track_format(s.format.as_str().into());
         app.set_duration(s.duration);
         app.set_volume(s.volume);
-        app.set_shuffle(s.shuffle);
+        // Порядок и повтор — настройки локальной очереди: у устройства их нет.
+        let local = s.remote.is_none();
+        app.set_shuffle(s.shuffle && local);
         app.set_repeat(match s.repeat {
+            _ if !local => 0,
             Repeat::Off => 0,
             Repeat::All => 1,
             Repeat::One => 2,
         });
-        app.set_is_wave(s.source.station().is_some());
+        app.set_is_wave(source.station().is_some());
         app.set_nonmusic(s.track.as_ref().is_some_and(Track::is_nonmusic));
         // Обычная «Моя волна» подписана просто; всё остальное — «челка» со сбросом.
-        let (source_title, context) = match &s.source {
+        let (source_title, context) = match &*source {
             Source::Wave => ("Моя волна".to_string(), false),
             Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), true),
             Source::Seed { header, title, .. } if header == "Моя волна" => (title.clone(), true),
@@ -150,9 +156,9 @@ impl Ctx {
         };
         app.set_source_title(source_title.into());
         app.set_wave_context(context);
-        self.sync_wave_menu(&s.source);
-        self.sync_wheel(&s.source);
-        self.sync_radio(&s.source);
+        self.sync_wave_menu(&source);
+        self.sync_wheel(&source);
+        self.sync_radio(&source);
 
         app.set_can_prev(s.track.is_some());
         let playing_now = started && s.playing;
@@ -160,7 +166,7 @@ impl Ctx {
         self.sync_vibe_anim(playing_now, s.track.as_ref().and_then(|t| t.color));
 
         self.sync_trailer(&s);
-        self.sync_queue(&s);
+        self.sync_queue(&s, &source);
         let plays_sent = std::mem::replace(&mut self.st.borrow_mut().playback.plays_sent, s.plays_sent) != s.plays_sent;
         if plays_sent && app.get_page() == Page::History {
             if let Some(net) = self.st.borrow().net.clone() {
@@ -365,7 +371,7 @@ impl Ctx {
         self.start();
     }
 
-    pub(super) fn sync_queue(self: &Rc<Self>, s: &yamusic_core::player::Shared) {
+    pub(super) fn sync_queue(self: &Rc<Self>, s: &yamusic_core::player::Shared, source: &Source) {
         let same = {
             let st = self.st.borrow();
             st.playback.queue_ids.len() == s.upcoming.len() && st.playback.queue_ids.iter().zip(s.upcoming.iter()).all(|(a, b)| *a == b.id)
@@ -377,7 +383,8 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_queue(self.track_model(&s.upcoming));
-        let (header, title) = match &s.source {
+        let (header, title) = match source {
+            _ if s.remote.is_some() => ("на устройстве".to_string(), s.remote.as_ref().map(|r| r.title.clone()).unwrap_or_default()),
             Source::Wave => (String::new(), "Моя волна".to_string()),
             Source::Seed { header, title, .. } => (header.clone(), title.clone()),
             Source::List { kind, title, .. } => (
@@ -508,6 +515,11 @@ impl Ctx {
     }
 
     pub(super) fn play_trailer(self: &Rc<Self>, path: String) {
+        // Трейлер идёт перемоткой по локальному звуку, устройству её не передать.
+        if self.player.with_state(|s| s.remote.is_some()) {
+            self.toast("Трейлер нельзя включить на устройстве");
+            return;
+        }
         let Some(net) = self.st.borrow().net.clone() else { return };
         let api = net.api.clone();
         std::thread::spawn(move || {
@@ -532,6 +544,11 @@ impl Ctx {
 
     /// Передать трейлеру состояние плеера и выполнить его шаг.
     pub(super) fn sync_trailer(self: &Rc<Self>, s: &yamusic_core::player::Shared) {
+        // Трейлер, начатый здесь, не должен перематывать и переключать чужое устройство.
+        if s.remote.is_some() {
+            self.st.borrow_mut().playback.trailer = None;
+            return;
+        }
         let Some(t) = &s.track else { return };
         let tick = match self.st.borrow_mut().playback.trailer.as_mut() {
             Some(tr) => tr.tick(&t.id, s, Instant::now()),
@@ -638,6 +655,10 @@ pub(super) fn bind(app: &App, player: &Player) {
     let p = player.clone();
     app.on_cycle_repeat(move || {
         let s = p.state();
+        // Повтор — настройка локальной очереди; в режиме пульта кнопка выключена, но есть клавиши.
+        if s.remote.is_some() {
+            return;
+        }
         // В волне повторять можно только трек, как у оригинала: «нет ↔ трек».
         let next = match (s.repeat, s.source.station().is_some()) {
             (Repeat::Off, true) => Repeat::One,
@@ -660,6 +681,9 @@ pub(super) fn bind(app: &App, player: &Player) {
     });
     let p = player.clone();
     app.on_toggle_shuffle(move || {
+        if p.with_state(|s| s.remote.is_some()) {
+            return;
+        }
         let on = !p.state().shuffle;
         p.send(Cmd::Shuffle(on));
         // Как у оригинала (3684-…js, notifications-info.shuffle-enabled/-disabled).
@@ -671,6 +695,13 @@ pub(super) fn bind(app: &App, player: &Player) {
     });
     let p = player.clone();
     app.on_set_volume(move |v| {
+        // В режиме пульта это громкость устройства: ей не пишем настройки этого компьютера, а если
+        // устройство громкость не принимает, ничего не шлём и ползунок возвращается на место.
+        let (remote, locked, shown) = p.with_state(|s| (s.remote.is_some(), super::remote::volume_locked(s), s.volume));
+        if locked {
+            with_ctx(|c| c.ui().global::<App>().set_volume(shown));
+            return;
+        }
         p.send(Cmd::Volume(v));
         with_ctx(|c| {
             // Щелчок трекпада на каждых 10% и упор в 0/100% (только от интерфейса: колёсико, ползунок).
@@ -684,8 +715,13 @@ pub(super) fn bind(app: &App, player: &Player) {
             // Сразу, а не со следующей сверкой с плеером: щелчок колёсика с плавной прокруткой
             // приходит десятками мелких шагов, и каждый прибавляет к уже новой громкости.
             c.ui().global::<App>().set_volume(v);
-            c.st.borrow_mut().cfg.volume = v;
+            if !remote {
+                c.st.borrow_mut().cfg.volume = v;
+            }
         });
+        if remote {
+            return;
+        }
         // На диск — когда громкость перестанет меняться, а не на каждый такой шаг.
         VOLUME_SAVE.with(|t| t.start(TimerMode::SingleShot, Duration::from_millis(500), || with_ctx(|c| c.st.borrow().cfg.save())));
     });

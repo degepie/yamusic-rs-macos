@@ -5,6 +5,7 @@ import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label, VolumeBar } from 
 import { T, App } from "state.slint";
 import { TrackItem } from "models.slint";
 import { ProviderLabel, SyncLyrics, TranslateButton } from "lyrics.slint";
+import { RemoteTag } from "remote.slint";
 
 component RoundButton inherits Rectangle {
     in property <image> icon;
@@ -162,6 +163,7 @@ component Poster inherits Rectangle {
                 size: 40px;
                 icon: Icons.shuffle-small;
                 icon-size: 20px;
+                enabled: !App.remote-on;
                 ink: App.shuffle ? Theme.controls-color-primary-default-enabled : #ffffff80;
                 clicked => { App.toggle-shuffle(); }
             }
@@ -201,6 +203,7 @@ component Poster inherits Rectangle {
                 size: 40px;
                 icon: App.repeat == 2 ? Icons.repeat-one-small : Icons.repeat-small;
                 icon-size: 20px;
+                enabled: !App.remote-on;
                 ink: App.repeat > 0 ? Theme.controls-color-primary-default-enabled : #ffffff80;
                 clicked => { App.cycle-repeat(); }
             }
@@ -282,6 +285,14 @@ component Poster inherits Rectangle {
         ink: #ffffff80;
         ink-hover: #ffffffe6;
         clicked(i) => { App.open-current-artist(i); }
+    }
+    // Музыка на другом устройстве: подпись под исполнителями, нажатие открывает список.
+    if App.remote-on: RemoteTag {
+        y: 470px;
+        height: 18px;
+        width: min(self.content-width, parent.width);
+        x: (parent.width - self.width) / 2;
+        font-size: Theme.font-size-label-m;
     }
 
     // Прогресс под обложкой, время слева и справа при наведении.

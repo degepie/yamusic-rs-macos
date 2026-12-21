@@ -304,8 +304,11 @@ component ContextPill inherits Rectangle {
     in property <string> text;
     in property <bool> menu;
     in property <bool> menu-open;
+    // Музыка на другом устройстве: нажатие открывает их список, крестик возвращает музыку сюда.
+    in property <bool> remote;
     callback reset;
     callback toggle;
+    callback pick(length, length);
     height: 48px;
     property <length> btn: 48px;
     property <length> arrow: root.menu ? 24px : 0px;
@@ -344,6 +347,8 @@ component ContextPill inherits Rectangle {
             clicked => {
                 if root.menu {
                     root.toggle();
+                } else if root.remote {
+                    root.pick(pill.x + pill.width / 2 + root.absolute-position.x, root.absolute-position.y + root.height);
                 } else {
                     root.reset();
                 }
@@ -798,7 +803,7 @@ export component WavePage inherits Rectangle {
                 glass: true;
             }
         }
-        GlassButton { y: 8px; icon: App.disliked ? Icons.disliked : Icons.dislike; enabled: App.is-wave; clicked => { App.dislike(); } }
+        GlassButton { y: 8px; icon: App.disliked ? Icons.disliked : Icons.dislike; enabled: App.is-wave || App.remote-on; clicked => { App.dislike(); } }
         // Плашка трека — она же полоса перемотки: закрашена слева по прогрессу.
         pill := Rectangle {
             width: min(346px, text-w - 4 * 52px);
@@ -948,9 +953,15 @@ export component WavePage inherits Rectangle {
         text: App.source-title;
         menu: App.wave-menu;
         menu-open: App.wave-menu-open;
+        remote: App.remote-on;
+        pick(x, y) => { App.open-devices(x, y, true); }
         reset => {
             App.wave-menu-open = false;
-            App.reset-wave();
+            if App.remote-on {
+                App.play-here();
+            } else {
+                App.reset-wave();
+            }
         }
         toggle => { App.wave-menu-open = !App.wave-menu-open; }
     }

@@ -353,6 +353,9 @@ export component VolumeBar inherits Rectangle {
     out property <bool> active: ta.has-hover || ta.pressed;
     out property <bool> pressed: ta.pressed;
     property <float> v: max(0, min(1, App.volume));
+    property <bool> hint: App.volume-locked && ta.has-hover;
+    changed hint => { App.volume-hint(self.hint, self.absolute-position.x + self.width / 2, self.absolute-position.y - 6px); }
+    opacity: App.volume-locked ? 0.4 : 1;
     height: 24px;
     Rectangle { y: 10px; height: 4px; border-radius: 2px; background: root.rail; }
     Rectangle { x: 0; y: 10px; width: parent.width * v; height: 4px; border-radius: 2px; background: root.fill; }
@@ -365,7 +368,7 @@ export component VolumeBar inherits Rectangle {
         background: root.active ? root.knob-active : root.knob;
     }
     ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+        mouse-cursor: App.volume-locked ? MouseCursor.default : MouseCursor.pointer;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 App.set-volume(max(0, min(1, self.mouse-x / self.width)));

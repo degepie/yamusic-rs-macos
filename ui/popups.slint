@@ -27,6 +27,8 @@ export component VolumePopup inherits Rectangle {
     property <length> rail-w: 8px;
     property <brush> thumb-color: glass ? #e6e6e6 : Theme.controls-color-primary-default-enabled;
     property <float> v: max(0, min(1, App.volume));
+    property <bool> hint: root.open && App.volume-locked;
+    changed hint => { App.volume-hint(self.hint, self.absolute-position.x + self.width / 2, self.absolute-position.y - 6px); }
 
     Rectangle {
         x: (parent.width - rail-w) / 2;
@@ -43,9 +45,9 @@ export component VolumePopup inherits Rectangle {
         height: rail-h * v;
         border-radius: rail-w / 2;
         // Плашка тёмная в обеих темах.
-        background: root.hovered ? root.thumb-color : #e6e6e6;
+        background: App.volume-locked ? #ffffff40 : root.hovered ? root.thumb-color : #e6e6e6;
     }
-    if root.hovered: Rectangle {
+    if root.hovered && !App.volume-locked: Rectangle {
         x: (parent.width - self.width) / 2;
         y: rail-y + rail-h * (1 - v) - self.height / 2;
         width: 16px;
@@ -55,7 +57,7 @@ export component VolumePopup inherits Rectangle {
     }
     ta := TouchArea {
         enabled: root.open;
-        mouse-cursor: MouseCursor.pointer;
+        mouse-cursor: App.volume-locked ? MouseCursor.default : MouseCursor.pointer;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 App.set-volume(max(0, min(1, 1 - (self.mouse-y - root.rail-y) / root.rail-h)));

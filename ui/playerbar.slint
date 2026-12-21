@@ -4,6 +4,7 @@ import { Theme } from "theme.slint";
 import { Icons, Icon, BarButton, VolumeBar, Cover, ArtistLinks, ExplicitMark, FadeOnKey, Label } from "widgets.slint";
 import { App, T } from "state.slint";
 import { VolumePopup } from "popups.slint";
+import { RemoteTag } from "remote.slint";
 
 component TransportButton inherits BarButton {
     grow-on-hover: true;
@@ -159,7 +160,8 @@ export component PlayerBar inherits Rectangle {
                 }
             }
             // Каждый исполнитель — отдельная ссылка.
-            if on: ArtistLinks {
+            artists := ArtistLinks {
+                visible: on;
                 x: 81px;
                 y: 40px;
                 width: min(self.content-width, c - 188px - self.x - 16px);
@@ -169,13 +171,21 @@ export component PlayerBar inherits Rectangle {
                 ink-hover: #ffffffe6;
                 clicked(i) => { App.open-current-artist(i); }
             }
+            // Музыка на другом устройстве: подпись за исполнителями, если в строке есть место.
+            if on && App.remote-on: RemoteTag {
+                x: artists.x + artists.width + 12px;
+                y: 40px;
+                width: min(self.content-width, c - 188px - 16px - self.x);
+                height: 20px;
+                visible: self.width >= 72px;
+            }
 
             BarButton { x: c - 188px; y: 18px; width: 44px; height: 44px; icon: App.disliked ? Icons.disliked : Icons.dislike; tip: T.t("Не нравится"); enabled: on; clicked => { App.dislike(); } }
-            TransportButton { x: c - 128px; y: 24px; icon: Icons.shuffle; tip: T.t("Перемешать"); enabled: on && !App.is-wave && !App.nonmusic; active: App.shuffle; ink-hover: self.ink; clicked => { App.toggle-shuffle(); } }
+            TransportButton { x: c - 128px; y: 24px; icon: Icons.shuffle; tip: T.t("Перемешать"); enabled: on && !App.is-wave && !App.nonmusic && !App.remote-on; active: App.shuffle; ink-hover: self.ink; clicked => { App.toggle-shuffle(); } }
             TransportButton { x: c - 80px; y: 18px; width: 44px; height: 44px; icon: Icons.prev-small; icon-size: 20px; tip: T.t("Предыдущая песня"); enabled: on && App.can-prev; clicked => { App.prev(); } }
             BarPlayButton { x: c - 32px; y: 20px; }
             TransportButton { x: c + 12px; y: 18px; width: 44px; height: 44px; icon: Icons.next-small; icon-size: 20px; tip: T.t("Следующая песня"); enabled: on; clicked => { App.next(); } }
-            TransportButton { x: c + 72px; y: 24px; icon: App.repeat == 2 ? Icons.repeat-one : Icons.repeat; tip: App.repeat == 2 ? T.t("Повтор трека") : T.t("Повтор"); enabled: on && !App.nonmusic; active: App.repeat > 0; ink-hover: self.ink; clicked => { App.cycle-repeat(); } }
+            TransportButton { x: c + 72px; y: 24px; icon: App.repeat == 2 ? Icons.repeat-one : Icons.repeat; tip: App.repeat == 2 ? T.t("Повтор трека") : T.t("Повтор"); enabled: on && !App.nonmusic && !App.remote-on; active: App.repeat > 0; ink-hover: self.ink; clicked => { App.cycle-repeat(); } }
             BarButton { x: c + 120px; y: 18px; width: 44px; height: 44px; icon: App.liked ? Icons.liked : Icons.like; tip: T.t("Нравится"); animate-like: true; enabled: on; clicked => { App.like(); } }
 
             // По высоте кнопок справа (y 24, 32 px), чтобы надпись стояла на их середине.
@@ -333,6 +343,14 @@ export component MiniPlayer inherits Rectangle {
                 overflow: elide;
                 font-size: Theme.font-size-label-m;
                 color: #ffffff80;
+            }
+            // Список устройств в плашке не поместился бы, поэтому подпись только показывает режим.
+            if on && App.remote-on: Text {
+                text: App.remote-label;
+                overflow: elide;
+                font-size: Theme.font-size-label-m;
+                font-weight: 600;
+                color: Theme.controls-color-primary-default-enabled;
             }
         }
 

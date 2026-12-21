@@ -15,6 +15,7 @@ mod nav;
 mod pages;
 mod player_ui;
 mod playlist_cards;
+mod remote;
 mod scroll_memory;
 mod shell;
 mod state;
@@ -322,6 +323,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     fullscreen::bind(&app);
     lyrics_tr::bind(&app);
     menus::bind(&app);
+    remote::bind(&app);
     modals::bind(&app);
     pages::bind(&app);
     playlist_cards::register(&app);

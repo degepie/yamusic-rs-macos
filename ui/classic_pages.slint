@@ -630,6 +630,7 @@ export component ClassicQueue inherits Rectangle {
             x: root.left + root.content-w - 80px;
             y: 72px;
             icon: App.repeat == 2 ? CIcons.repeat1 : CIcons.repeat;
+            enabled: !App.remote-on;
             checked: App.repeat > 0;
             clicked => { App.cycle-repeat(); }
         }
@@ -637,6 +638,7 @@ export component ClassicQueue inherits Rectangle {
             x: root.left + root.content-w - 36px;
             y: 72px;
             icon: CIcons.shuffle;
+            enabled: !App.remote-on;
             checked: App.shuffle;
             clicked => { App.toggle-shuffle(); }
         }

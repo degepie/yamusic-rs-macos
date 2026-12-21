@@ -1,0 +1,34 @@
+// Пульт: подпись «Играет на …».
+
+import { Theme } from "theme.slint";
+import { Label } from "widgets.slint";
+import { App } from "state.slint";
+
+// Подпись режима пульта; нажатие открывает список устройств там же, где стоит подпись.
+export component RemoteTag inherits Rectangle {
+    in property <string> text: App.remote-label;
+    in property <string> font-family: "YS Text";
+    in property <length> font-size: Theme.font-size-label-m;
+    in property <int> font-weight: 600;
+    in property <brush> ink: Theme.controls-color-primary-default-enabled;
+    // Список открывается под подписью (вверху окна) или над ней (внизу).
+    in property <bool> below;
+    out property <length> content-width: label.preferred-width;
+    clip: true;
+    label := Label {
+        width: parent.width;
+        text: root.text;
+        overflow: elide;
+        vertical-alignment: center;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: ta.has-hover ? root.ink.with-alpha(0.8) : root.ink;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            App.open-devices(root.absolute-position.x + min(root.width, label.preferred-width) / 2, root.absolute-position.y + (root.below ? root.height : 0px), root.below);
+        }
+    }
+}

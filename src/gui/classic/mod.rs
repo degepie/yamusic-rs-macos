@@ -297,8 +297,8 @@ pub(in crate::gui) fn register(app: &App) {
 }
 
 /// Пункты меню трека 4.54 в его порядке; у остальных меню порядок прежний.
-const TRACK_MENU: [&str; 13] =
-    ["like", "download", "vibe", "playlist", "album", "podcast", "artist", "artists", "lyrics", "share", "dislike", "unlike", "remove"];
+const TRACK_MENU: [&str; 14] =
+    ["like", "download", "vibe", "playlist", "album", "podcast", "artist", "artists", "lyrics", "devices", "share", "dislike", "unlike", "remove"];
 /// Пункты, которых в 4.54 нет или которые вынесены кнопками в шапку страницы.
 const ABSENT: [&str; 10] =
     ["trailer", "info", "complain", "list-trailer", "list-pin", "list-like", "list-next", "list-last", "list-download", "artist-vibe"];

@@ -79,6 +79,22 @@ export component ClassicMini inherits Rectangle {
         color: #ffffff;
     }
 
+    // Список устройств в мини-режиме не поместился бы: подпись только показывает, где играет музыка.
+    if with-text && App.remote-on: Text {
+        x: 12px;
+        y: root.mid - 36px;
+        width: parent.width - 24px;
+        height: 14px;
+        text: App.remote-label;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-family: Classic.font;
+        font-size: 11px;
+        font-weight: 600;
+        color: Classic.accent;
+    }
+
     if wide: PlayerButton {
         x: root.width / 2 - 2 * root.step - 20px;
         y: root.mid - 20px;

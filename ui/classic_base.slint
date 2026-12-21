@@ -287,14 +287,16 @@ export component CommandButton inherits Rectangle {
     in property <length> icon-size: 24px;
     in property <bool> checked;
     in property <color> ink: Classic.button-fg;
+    in property <bool> enabled: true;
     out property <bool> hovered: ta.has-hover;
     callback clicked;
     width: 36px;
     height: 36px;
     border-radius: 18px;
     background: ta.pressed ? Classic.button-press : ta.has-hover || checked ? Classic.command-hover : transparent;
-    Icon { size: root.icon-size; source: root.icon; colorize: root.ink; }
+    Icon { size: root.icon-size; source: root.icon; colorize: root.ink.with-alpha(root.enabled ? 1 : 0.3); }
     ta := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
