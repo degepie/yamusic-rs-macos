@@ -124,12 +124,17 @@ fn card(entity: &Value) -> Option<LCard> {
     }
 }
 
+/// Схема приложения; `yandexmusic://metatags/<дерево>` — дерево метатегов, остальное — как адрес сайта.
+pub const SCHEME: &str = "yandexmusic://";
+
+/// `yandexmusic://metatags/<дерево>` → страница дерева, иначе `None`.
+pub fn scheme_target(url_scheme: &str) -> Option<String> {
+    url_scheme.strip_prefix(SCHEME)?.strip_prefix("metatags/").filter(|t| !t.is_empty()).map(|t| format!("landing:classic-tags:{t}"))
+}
+
 /// «По жанру», «В настроение» и «Послушать фоном» ведут на дерево метатегов (`urlScheme`), остальные — по `url`.
 fn mix_target(d: &Value) -> String {
-    match str_of(d, "urlScheme").strip_prefix("yandexmusic://metatags/") {
-        Some(tree) if !tree.is_empty() => format!("landing:classic-tags:{tree}"),
-        _ => web_target(&str_of(d, "url")),
-    }
+    scheme_target(&str_of(d, "urlScheme")).unwrap_or_else(|| web_target(&str_of(d, "url")))
 }
 
 fn def(id: String, kind: &str, title: String, more: bool) -> BlockDef {
