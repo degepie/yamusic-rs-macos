@@ -604,8 +604,9 @@ pub fn web_target(link: &str) -> String {
 const LINK_KINDS: [&str; 10] = ["album", "playlist", "artist", "track", "tag", "post", "landing", "shelf", "nm-category", "new-episodes"];
 
 /// Идентификатор из внешней ссылки: разумные символы и длина, чтобы мусор не дошёл до запросов.
+/// Одни точки (`..`) в адресе запроса подняли бы его на уровень выше.
 fn link_id(s: &str) -> bool {
-    (1..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    (1..=64).contains(&s.len()) && s.chars().any(|c| c.is_ascii_alphanumeric()) && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 /// Внешняя ссылка (`yandexmusic://album/123`, `https://music.yandex.ru/…`) → цель вида `album:123`.
@@ -628,9 +629,10 @@ pub fn link_target(link: &str) -> Option<String> {
         return None;
     };
     let segs: Vec<&str> = path.split('?').next()?.trim_matches('/').split('/').collect();
+    // Трек в альбоме открывает страницу альбома (`web_target`): ссылку может подсунуть любой сайт,
+    // и сама включать музыку она не должна. У одиночного трека своей страницы нет.
     let t = match segs[..] {
         ["track", id] => format!("track:{id}"),
-        ["album", album, "track", id] => format!("track:{id}:{album}"),
         _ => web_target(&path),
     };
     Some(t).filter(|t| link_ok(t))
@@ -643,7 +645,7 @@ fn link_ok(target: &str) -> bool {
     let n = match kind {
         "shelf" | "new-episodes" => 0..=0,
         "playlist" => 2..=2,
-        "track" | "landing" => 1..=2,
+        "landing" => 1..=2,
         _ => 1..=1,
     };
     LINK_KINDS.contains(&kind) && n.contains(&args.len()) && args.iter().all(|a| link_id(a))
@@ -716,7 +718,7 @@ mod tests {
         assert_eq!(t("yandexmusic://album/123").as_deref(), Some("album:123"));
         assert_eq!(t("yandexmusic:///album/123").as_deref(), Some("album:123"));
         assert_eq!(t("YandexMusic://album/123?utm=1#x").as_deref(), Some("album:123"));
-        assert_eq!(t("yandexmusic://album/123/track/45").as_deref(), Some("track:45:123"));
+        assert_eq!(t("yandexmusic://album/123/track/45").as_deref(), Some("album:123"));
         assert_eq!(t("yandexmusic://track/45").as_deref(), Some("track:45"));
         assert_eq!(t("yandexmusic://artist/7?utm_source=a&utm_medium=b").as_deref(), Some("artist:7"));
         assert_eq!(t("yandexmusic://users/music-blog/playlists/2121").as_deref(), Some("playlist:music-blog:2121"));
@@ -724,7 +726,7 @@ mod tests {
         assert_eq!(t("yandexmusic://tag/autumn").as_deref(), Some("tag:autumn"));
         assert_eq!(t("yandexmusic://metatags/genres").as_deref(), Some("landing:classic-tags:genres"));
         assert_eq!(t("yandexmusic:///metatags/genres?x=1").as_deref(), Some("landing:classic-tags:genres"));
-        assert_eq!(t("https://music.yandex.ru/album/123/track/45?utm=1").as_deref(), Some("track:45:123"));
+        assert_eq!(t("https://music.yandex.ru/album/123/track/45?utm=1").as_deref(), Some("album:123"));
         assert_eq!(t("https://music.yandex.kz/artist/7").as_deref(), Some("artist:7"));
         assert_eq!(t("  https://music.yandex.com/users/a/playlists/3/ ").as_deref(), Some("playlist:a:3"));
         assert_eq!(t("yandexmusic://non-music/bookshelf").as_deref(), Some("shelf"));
@@ -739,6 +741,7 @@ mod tests {
         assert_eq!(t("yandexmusic://album/"), None);
         assert_eq!(t("yandexmusic://album/1%2F..%2F"), None);
         assert_eq!(t("yandexmusic://album/a b"), None);
+        assert_eq!(t("yandexmusic://album/.."), None);
         assert_eq!(t(&format!("yandexmusic://album/{}", "1".repeat(65))), None);
         assert_eq!(t(&format!("yandexmusic://album/{}", "1".repeat(600))), None);
         assert_eq!(t("yandexmusic://metatags/"), None);
