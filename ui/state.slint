@@ -639,6 +639,8 @@ export global App {
     callback play-pause();
     callback next();
     callback prev();
+    // Горизонтальный свайп двумя пальцами (dx, dy в px): true — жест горизонтальный и поглощён.
+    callback swipe-tracks(float, float) -> bool;
     callback seek(float);
     callback like();
     callback dislike();

@@ -203,6 +203,7 @@ export component SyncLyrics inherits Rectangle {
 
     TouchArea {
         scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
             if !root.scrolled {
                 root.free-y = root.slide-y;
             }

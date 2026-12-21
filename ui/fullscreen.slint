@@ -327,6 +327,10 @@ export component FullscreenPlayer inherits Rectangle {
 
     // Движение мыши показывает строки текста выше текущей.
     TouchArea {
+        scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
+            reject
+        }
         changed mouse-x => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
         changed mouse-y => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
     }

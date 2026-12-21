@@ -77,6 +77,13 @@ export component ClassicPlayer inherits Rectangle {
     property <bool> has-tune: App.is-wave && (!App.wave-context || App.wave-tunable);
     background: big ? transparent : Classic.player-bg;
 
+    // Фон под кнопками: ловит только горизонтальный свайп.
+    TouchArea {
+        scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
+            reject
+        }
+    }
     Rectangle {
         x: root.rail-x;
         y: root.rail-y;

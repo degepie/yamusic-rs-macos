@@ -69,6 +69,10 @@ export component PlayerBar inherits Rectangle {
 
         bar-ta := TouchArea {
             mouse-cursor: on ? MouseCursor.pointer : MouseCursor.default;
+            scroll-event(e) => {
+                if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
+                reject
+            }
             clicked => {
                 if on {
                     App.open-fullscreen(0);
@@ -288,6 +292,7 @@ export component MiniPlayer inherits Rectangle {
         double-clicked => { App.toggle-mini(); }
         // Колёсико над плашкой меняет громкость, как над ползунком в большом плеере.
         scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
             App.set-volume(App.wheel-volume(e.delta-y));
             accept
         }

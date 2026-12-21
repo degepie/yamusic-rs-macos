@@ -19,7 +19,12 @@ export component ClassicBigPlayer inherits Rectangle {
         source: App.cover-big.width > 0 ? App.cover-big : App.cover;
         shade: #222222c4;
     }
-    TouchArea { }
+    TouchArea {
+        scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
+            reject
+        }
+    }
     FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {

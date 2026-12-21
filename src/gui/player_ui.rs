@@ -548,6 +548,46 @@ impl Ctx {
     }
 }
 
+/// Распознавание горизонтального свайпа: один жест — одно переключение, инерция macOS не повторяет его.
+#[derive(Default)]
+struct Swipe {
+    acc: f32,
+    last: Option<Instant>,
+    fired: bool,
+}
+
+impl Swipe {
+    /// Пауза между событиями, после которой начинается новый жест.
+    const GAP: Duration = Duration::from_millis(300);
+    /// Накопленный сдвиг по горизонтали (px), с которого срабатывает переключение.
+    const THRESHOLD: f32 = 80.0;
+    /// Событие горизонтальное, если |dx| > RATIO·|dy|.
+    const RATIO: f32 = 1.5;
+
+    /// Возвращает (событие поглощено, переключение: Some(true) — вперёд, Some(false) — назад).
+    fn feed(&mut self, dx: f32, dy: f32, now: Instant) -> (bool, Option<bool>) {
+        if self.last.is_none_or(|t| now.duration_since(t) > Self::GAP) {
+            self.acc = 0.0;
+            self.fired = false;
+        }
+        if dx.abs() <= Self::RATIO * dy.abs() {
+            return (false, None);
+        }
+        self.last = Some(now);
+        if self.fired {
+            return (true, None);
+        }
+        self.acc += dx;
+        if self.acc.abs() < Self::THRESHOLD {
+            return (true, None);
+        }
+        self.fired = true;
+        // Знак: winit на macOS отдаёт PixelDelta из scrollingDeltaX, Slint передаёт его как есть
+        // (i-slint-backend-winit winitwindowadapter.rs, MouseWheel); при естественной прокрутке пальцы влево дают dx < 0.
+        (true, Some(self.acc < 0.0))
+    }
+}
+
 /// Привязать колбэки нижней панели, очереди, эквалайзера и переходов по треку.
 pub(super) fn bind(app: &App, player: &Player) {
     let p = player.clone();
@@ -563,6 +603,18 @@ pub(super) fn bind(app: &App, player: &Player) {
     app.on_next(move || p.send(Cmd::Next));
     let p = player.clone();
     app.on_prev(move || p.send(Cmd::Prev));
+    // Свайп трекпадом: пальцы влево — следующий трек, вправо — предыдущий.
+    let p = player.clone();
+    let swipe = std::cell::RefCell::new(Swipe::default());
+    app.on_swipe_tracks(move |dx, dy| {
+        let (consumed, step) = swipe.borrow_mut().feed(dx, dy, Instant::now());
+        match step {
+            Some(true) => p.send(Cmd::Next),
+            Some(false) => p.send(Cmd::Prev),
+            None => {}
+        }
+        consumed
+    });
     app.on_seek(|seconds| with_ctx(|c| {
         if let Some(position) = c.player.seek(seconds) {
             c.ui().global::<App>().set_position(position);
@@ -740,4 +792,51 @@ pub(super) fn bind(app: &App, player: &Player) {
         yamusic_core::audio::eq::PRESETS.iter().map(|p| SharedString::from(p.0)).collect::<Vec<_>>(),
     ))));
     with_ctx(|c| c.apply_eq_no_save());
+}
+
+#[cfg(test)]
+mod swipe_tests {
+    use super::*;
+
+    fn at(t0: Instant, ms: u64) -> Instant { t0 + Duration::from_millis(ms) }
+
+    #[test]
+    fn fires_once_per_gesture_with_inertia() {
+        let (mut s, t0) = (Swipe::default(), Instant::now());
+        assert_eq!(s.feed(-30.0, 2.0, at(t0, 0)), (true, None));
+        assert_eq!(s.feed(-30.0, 2.0, at(t0, 16)), (true, None));
+        assert_eq!(s.feed(-30.0, 2.0, at(t0, 32)), (true, Some(true)));
+        // Инерция не переключает повторно.
+        for i in 3..30 {
+            assert_eq!(s.feed(-40.0, 1.0, at(t0, i * 16)), (true, None));
+        }
+    }
+
+    #[test]
+    fn direction_right_is_prev() {
+        let (mut s, t0) = (Swipe::default(), Instant::now());
+        assert_eq!(s.feed(90.0, 0.0, t0), (true, Some(false)));
+    }
+
+    #[test]
+    fn below_threshold_does_not_fire() {
+        let (mut s, t0) = (Swipe::default(), Instant::now());
+        assert_eq!(s.feed(-40.0, 0.0, t0), (true, None));
+        assert_eq!(s.feed(-30.0, 0.0, at(t0, 16)), (true, None));
+    }
+
+    #[test]
+    fn vertical_is_ignored() {
+        let (mut s, t0) = (Swipe::default(), Instant::now());
+        assert_eq!(s.feed(-100.0, 90.0, t0), (false, None));
+        assert_eq!(s.feed(5.0, -120.0, at(t0, 16)), (false, None));
+    }
+
+    #[test]
+    fn pause_starts_new_gesture() {
+        let (mut s, t0) = (Swipe::default(), Instant::now());
+        assert_eq!(s.feed(-100.0, 0.0, t0), (true, Some(true)));
+        assert_eq!(s.feed(-100.0, 0.0, at(t0, 100)), (true, None));
+        assert_eq!(s.feed(-100.0, 0.0, at(t0, 600)), (true, Some(true)));
+    }
 }

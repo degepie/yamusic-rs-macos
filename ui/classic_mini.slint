@@ -37,6 +37,7 @@ export component ClassicMini inherits Rectangle {
         changed pressed => { if !self.pressed { dragging = false; } }
         double-clicked => { App.toggle-mini(); }
         scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
             App.set-volume(App.wheel-volume(e.delta-y));
             accept
         }
