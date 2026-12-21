@@ -297,7 +297,8 @@ impl Engine {
         s.shuffle = self.q.shuffle;
         // Очередь меняется в десятке мест, поэтому не счётчик ревизий, а сверка id: треки клонируются, только когда список другой.
         let same = s.upcoming.len() == self.q.queue.len().min(UPCOMING) && s.upcoming.iter().zip(&self.q.queue).all(|(a, b)| a.id == b.id);
-        if !same {
+        // В режиме пульта очередь в Shared — устройства, её ведёт `Control::show`.
+        if !same && self.remote.is_none() {
             s.upcoming = self.q.upcoming(UPCOMING);
         }
         if let (Some(ctl), Some(snap)) = (self.remote.as_mut(), self.snap.as_ref()) {
@@ -588,6 +589,7 @@ impl Engine {
                 });
             }
             Cmd::Logout => {
+                self.devices_cmd(false);
                 self.account_retry = None;
                 self.reset();
                 self.api = None;
