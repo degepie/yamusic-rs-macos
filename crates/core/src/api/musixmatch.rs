@@ -433,17 +433,15 @@ pub(super) fn parse_status(track: &Value) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Трек из ответа `matcher.track.get`: `track_id` и `has_translations`. Самого списка языков в нём нет:
-/// `has_translations == 0` — переводов нет совсем, иначе список запрашивается отдельно (`ensure_langs`).
+/// Трек из ответа `matcher.track.get`: `track_id`. Списка языков в нём нет, он запрашивается отдельно
+/// (`ensure_langs`); `has_translations == 0` из кэша сервиса бывает и у переведённых треков, ему не верим.
 pub(super) fn parse_track_info(track: &Value) -> Option<MxTrack> {
     let id = match track.get("track_id")? {
         Value::Number(n) => n.to_string(),
         Value::String(s) if !s.is_empty() => s.clone(),
         _ => return None,
     };
-    let none = track.get("has_translations").and_then(Value::as_i64) == Some(0);
-    let langs = if none { Some(Vec::new()) } else { parse_status(track) };
-    Some(MxTrack { id, langs })
+    Some(MxTrack { id, langs: parse_status(track) })
 }
 
 fn track_cache<R>(f: impl FnOnce(&mut HashMap<String, Option<MxTrack>>) -> R) -> R {
@@ -530,9 +528,14 @@ pub(super) fn parse_translations(v: &Value) -> Vec<(String, String)> {
 /// Перевод текста трека на `lang`. `None` — нет токена, трека, перевода на этот язык или сбой.
 pub fn translation(m: &Meta, lang: &str) -> Option<Vec<(String, String)>> {
     let track = ensure_langs(m, track_info(m)?);
-    if track.langs.as_ref().is_some_and(|l| !l.iter().any(|x| x.eq_ignore_ascii_case(lang))) {
-        return None;
-    }
+    // Список с другими языками — ответ окончательный; пустой список сервис отдаёт и переведённым трекам:
+    // тогда одна попытка, а язык из списка или неизвестный список — до трёх.
+    let attempts = match &track.langs {
+        Some(l) if l.iter().any(|x| x.eq_ignore_ascii_case(lang)) => 3,
+        Some(l) if !l.is_empty() => return None,
+        Some(_) => 1,
+        None => 3,
+    };
     let q = vec![
         ("track_id", track.id),
         ("selected_language", lang.to_lowercase()),
@@ -540,9 +543,25 @@ pub fn translation(m: &Meta, lang: &str) -> Option<Vec<(String, String)>> {
         ("part", "user".into()),
         ("translation_fields_set", "minimal".into()),
     ];
-    let Reply::Ok(v) = call("crowd.track.translations.get", q) else { return None };
-    Some(parse_translations(&v)).filter(|p| !p.is_empty())
+    // Сервис иногда отвечает «перевода нет» на язык из своего же списка, а следующий такой же запрос перевод отдаёт.
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(TR_RETRY_GAP);
+        }
+        let pairs = match call("crowd.track.translations.get", q.clone()) {
+            Reply::Ok(v) => parse_translations(&v),
+            Reply::NotFound => Vec::new(),
+            Reply::Failed => return None,
+        };
+        if !pairs.is_empty() {
+            return Some(pairs);
+        }
+    }
+    None
 }
+
+/// Пауза перед повтором запроса перевода, на который сервис ответил «нет».
+const TR_RETRY_GAP: Duration = Duration::from_millis(800);
 
 #[cfg(test)]
 mod tests {
@@ -721,9 +740,9 @@ mod tests {
         // В ответе matcher.track.get списка языков нет, только has_translations.
         let with = parse_track_info(&json!({"track_id": 12345, "has_translations": 1, "track_name_translation_list": []})).unwrap();
         assert_eq!(with, MxTrack { id: "12345".into(), langs: None });
-        // Переводов нет совсем — языков нет и спрашивать больше не о чем.
+        // «Переводов нет» из кэша сервиса не окончательно: список всё равно спрашивается.
         let none = parse_track_info(&json!({"track_id": "77", "has_translations": 0})).unwrap();
-        assert_eq!(none, MxTrack { id: "77".into(), langs: Some(vec![]) });
+        assert_eq!(none, MxTrack { id: "77".into(), langs: None });
         assert_eq!(parse_track_info(&json!({"has_translations": 1})), None);
     }
 
@@ -758,7 +777,10 @@ mod tests {
             eprintln!("live_mxm_translation: пропущен (нет MUSIXMATCH_TOKEN), запросов не было");
             return;
         }
-        let m = meta("Believer", &["Imagine Dragons"], 204);
+        // Другой трек: MXM_TITLE, MXM_ARTIST, MXM_SECS.
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        let (title, artist) = (env("MXM_TITLE", "Believer"), env("MXM_ARTIST", "Imagine Dragons"));
+        let m = meta(&title, &[artist.as_str()], env("MXM_SECS", "204").parse().unwrap_or(204));
         eprintln!("языки перевода: {:?}", translation_langs(&m));
         let pairs = translation(&m, "ru");
         eprintln!("перевод на ru: {} пар", pairs.as_ref().map_or(0, Vec::len));

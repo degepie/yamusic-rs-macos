@@ -184,6 +184,21 @@ impl Ctx {
         }
     }
 
+    /// Ответ «перевода нет» не держится до перезапуска: Musixmatch так отвечает и на переведённые
+    /// треки, а следующий запрос перевод отдаёт. Повторное включение перевода спрашивает заново.
+    fn forget_missing_translation(&self) {
+        let (key, net) = {
+            let st = self.st.borrow();
+            (st.lyrics.tr_key.clone().filter(|_| st.lyrics.tr.is_none()), st.net.clone())
+        };
+        let (Some(key), Some(net)) = (key, net) else { return };
+        net.forget(&key);
+        if let Some(t) = self.player.with_state(|s| s.track.clone()) {
+            net.forget(&lt::options_key(&tr_meta(&t)));
+        }
+        self.st.borrow_mut().lyrics.tr_key = None;
+    }
+
     fn poll_tr_menu(self: &Rc<Self>) {
         let Some((x, y)) = self.st.borrow().lyrics.tr_menu_wait else { return };
         let Some(t) = self.player.with_state(|s| s.track.clone()) else { return };
@@ -260,6 +275,7 @@ pub(super) fn bind(app: &App) {
             c.apply_translation();
             // Включили — поиск начинается сразу (результат применится в sync_translation).
             if on {
+                c.forget_missing_translation();
                 c.sync_translation();
             }
         })
