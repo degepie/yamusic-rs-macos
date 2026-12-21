@@ -1,5 +1,7 @@
 //! Системный слой десктопа: ОС, хранение токена, SMTC/MPRIS, трей, панель задач и Discord.
 
+#[cfg(target_os = "macos")]
+pub mod clip;
 pub mod discord;
 pub mod haptic;
 #[cfg(target_os = "linux")]
