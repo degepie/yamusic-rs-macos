@@ -393,6 +393,15 @@ pub fn reveal_file(path: &str) {
     }
 }
 
+/// Экран 13 дюймов и меньше: MacBook Air 13,3″ — 1440 точек в ширину, 13,6″ — 1470. Обычное окно
+/// там и так почти во весь экран, поэтому оно открывается развёрнутым.
+pub fn small_screen() -> bool {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    NSScreen::mainScreen(mtm).is_some_and(|s| s.frame().size.width <= 1470.0)
+}
+
 pub fn trim_memory() {
     extern "C" {
         fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;

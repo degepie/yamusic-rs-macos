@@ -270,8 +270,13 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         ui.window().set_position(slint::PhysicalPosition::new(x, y));
     }
     // macOS: «развёрнутое» окно — это масштаб (zoom) почти во весь экран, без строки меню.
-    // Приложения на маке так не открываются: окно возвращается к своему обычному размеру.
-    if cfg.window_maximized && !cfg!(target_os = "macos") {
+    // Приложения на маке так обычно не открываются, окно возвращается к своему размеру; но на
+    // экране 13″ и меньше оно и так почти во весь экран — там открывается развёрнутым.
+    #[cfg(target_os = "macos")]
+    let maximized = sys::small_screen();
+    #[cfg(not(target_os = "macos"))]
+    let maximized = cfg.window_maximized;
+    if maximized {
         ui.window().set_maximized(true);
         app.set_maximized(true);
     }
