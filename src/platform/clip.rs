@@ -95,6 +95,8 @@ pub fn show(url: &str, title: &str, on_close: impl Fn() + 'static) -> Result<(),
                     // controlsStyle: 1 — inline, родная панель внизу.
                     let _: () = msg_send![&*view, setControlsStyle: 1isize];
                     let _: () = msg_send![&*view, setShowsFullScreenToggleButton: true];
+                    // Иначе вид сам пишет в «Сейчас играет» и забирает медиаклавиши: ими управляет nowplaying.rs.
+                    let _: () = msg_send![&*view, setUpdatesNowPlayingInfoCenter: false];
                     // Width|Height sizable: вид тянется за окном.
                     let _: () = msg_send![&*view, setAutoresizingMask: 18usize];
                     let can_pip: bool = msg_send![&*view, respondsToSelector: sel!(setAllowsPictureInPicturePlayback:)];
