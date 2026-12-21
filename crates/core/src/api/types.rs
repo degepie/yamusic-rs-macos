@@ -344,6 +344,9 @@ pub struct Lyrics {
     pub synced: Vec<SyncLine>,
     /// Правообладатель текста («Источник: …»).
     pub source: String,
+    /// Откуда текст: имя стороннего сервиса (`lyrics_ext::Source::name`), у текста Яндекса пусто.
+    /// По `source` не судить: Яндекс сам берёт тексты у Musixmatch и пишет его правообладателем.
+    pub provider: String,
     pub text: Vec<String>,
     pub writers: String,
 }

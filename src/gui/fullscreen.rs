@@ -80,22 +80,24 @@ impl Ctx {
                     return;
                 }
                 self.st.borrow_mut().lyrics.for_key = Some(key);
-                let (lines, writers, source, synced) = match res.as_deref() {
-                    Ok(Data::Lyrics(l)) if !l.synced.is_empty() => (l.synced.clone(), l.writers.clone(), l.source.clone(), true),
+                let (lines, writers, source, found_at, synced) = match res.as_deref() {
+                    Ok(Data::Lyrics(l)) if !l.synced.is_empty() => (l.synced.clone(), l.writers.clone(), l.source.clone(), l.provider.clone(), true),
                     Ok(Data::Lyrics(l)) => (
                         l.text.iter().map(|s| yamusic_core::api::SyncLine { from: -1.0, to: None, text: s.clone() }).collect(),
                         l.writers.clone(),
                         l.source.clone(),
+                        l.provider.clone(),
                         false,
                     ),
-                    _ => (Vec::new(), String::new(), String::new(), false),
+                    _ => (Vec::new(), String::new(), String::new(), String::new(), false),
                 };
                 app.set_lyrics_writers(writers.into());
                 // Откуда текст — видно сверху; у текста Яндекса `source` — правообладатель, он остаётся внизу ленты.
                 // Источник выбран вручную и текста нет: подпись остаётся, чтобы выбрать другой, а вместо строк — сообщение.
-                let external = LyricsSource::from_name(&source).is_some_and(|s| s != LyricsSource::Yandex);
+                // Сторонний источник — по `provider`, не по правообладателю: у Яндекса бывает и «Musixmatch».
+                let external = !found_at.is_empty();
                 let provider = if external {
-                    source.clone()
+                    found_at
                 } else if !lines.is_empty() {
                     LyricsSource::Yandex.name().to_string()
                 } else {

@@ -200,13 +200,14 @@ pub fn find_in(m: &Meta, source: Source) -> Option<Lyrics> {
     if m.title.trim().is_empty() || m.primary().is_empty() {
         return None;
     }
-    match source {
+    let found = match source {
         Source::Yandex => None,
         Source::Lrclib => lrclib(m),
         Source::Genius => genius_lyrics(m),
         Source::Netease => super::netease::lyrics(m),
         Source::Musixmatch => super::musixmatch::lyrics(m),
-    }
+    };
+    found.map(|l| Lyrics { provider: source.name().to_string(), ..l })
 }
 
 // ---------- LRCLIB ----------
