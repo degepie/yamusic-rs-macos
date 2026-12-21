@@ -225,8 +225,10 @@ impl Ctx {
                 false,
             ));
         }
-        if !likes && self.player.with_state(|s| s.remote.is_none()) {
-            items.push(self.menu_entry("list-trailer", "Трейлер", icons.get_m_trailer(), false));
+        if !likes {
+            if self.player.with_state(|s| s.remote.is_none()) {
+                items.push(self.menu_entry("list-trailer", "Трейлер", icons.get_m_trailer(), false));
+            }
             let vibe = if l.album.is_some() { "Моя волна по альбому" } else { "Моя волна по плейлисту" };
             items.push(self.menu_entry("list-vibe", vibe, icons.get_m_vibe(), false));
         }

@@ -13,7 +13,7 @@ const HERE: &str = "dev-here";
 const WAIT: &str = "dev-wait";
 const READY: &str = "dev:";
 const OFFLINE: &str = "dev-off:";
-const NONE: &str = "Устройств нет. Открой Яндекс Музыку на телефоне или колонке";
+const NONE: &str = "Устройств нет. Откройте Яндекс Музыку на телефоне или колонке";
 
 /// Строка списка устройств.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,7 +84,6 @@ fn kind_icon(kind: DeviceKind) -> Image {
     };
     Image::load_from_svg_data(svg).unwrap_or_default()
 }
-
 
 /// Что интерфейс помнит о пульте.
 #[derive(Default)]
@@ -228,7 +227,7 @@ impl Ctx {
                 if let Some(device) = id.strip_prefix(READY) {
                     self.player.send(Cmd::PlayOn(Some(device.to_owned())));
                 } else if id.starts_with(OFFLINE) {
-                    self.toast("Открой Яндекс Музыку на этом устройстве");
+                    self.toast("Откройте Яндекс Музыку на этом устройстве");
                 } else {
                     return false;
                 }
@@ -301,7 +300,7 @@ mod tests {
             assert_eq!(view(&rows), [("Этот компьютер", true), ("Ищем устройства…", false)], "{link:?}");
         }
         let rows = device_rows(&shared(Vec::new(), None, RemoteLink::Online), &tr);
-        assert_eq!(view(&rows)[1].0, "Устройств нет. Открой Яндекс Музыку на телефоне или колонке");
+        assert_eq!(view(&rows)[1].0, "Устройств нет. Откройте Яндекс Музыку на телефоне или колонке");
         // Устройства, которые не умеют играть, — всё равно что никаких.
         let rows = device_rows(&shared(vec![device("w", "Часы", DeviceKind::Watch, false, false)], None, RemoteLink::Online), &tr);
         assert_eq!(rows.len(), 2);
