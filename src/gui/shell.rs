@@ -230,10 +230,31 @@ pub(super) fn quit() {
     let _ = slint::quit_event_loop();
 }
 
+/// Место обычного окна. На macOS — в точках: масштаб у мониторов разный (мак 2×, айпад по
+/// Sidecar 1×), и пиксели, снятые на одном, на другом означают другое место.
+#[cfg(target_os = "macos")]
+type Spot = slint::LogicalPosition;
+#[cfg(not(target_os = "macos"))]
+type Spot = slint::PhysicalPosition;
+
+#[cfg(target_os = "macos")]
+pub(super) fn spot([x, y]: [i32; 2]) -> Spot {
+    Spot::new(x as f32, y as f32)
+}
+#[cfg(not(target_os = "macos"))]
+pub(super) fn spot([x, y]: [i32; 2]) -> Spot {
+    Spot::new(x, y)
+}
+
+/// Во сколько раз пиксели мельче единиц `Spot` на мониторе или у окна с масштабом `scale`.
+fn spot_px(scale: f64) -> f64 {
+    if cfg!(target_os = "macos") { scale } else { 1.0 }
+}
+
 /// Обычное окно перед мини-плеером, место плашки и последний размер неразвёрнутого окна.
 #[derive(Default)]
 pub(super) struct Places {
-    pub normal: Cell<Option<(Option<slint::PhysicalPosition>, slint::PhysicalSize, bool)>>,
+    pub normal: Cell<Option<(Option<Spot>, slint::PhysicalSize, bool)>>,
     pub mini: Cell<Option<slint::PhysicalPosition>>,
     /// Размер мини-режима классики.
     pub classic_mini: Cell<Option<slint::PhysicalSize>>,
@@ -241,8 +262,12 @@ pub(super) struct Places {
 }
 
 /// Место окна на экране; Wayland его приложению не сообщает.
-fn window_pos(w: &slint::Window) -> Option<slint::PhysicalPosition> {
-    w.with_winit_window(|ww| ww.outer_position().ok()).flatten().map(|p| slint::PhysicalPosition::new(p.x, p.y))
+fn window_pos(w: &slint::Window) -> Option<Spot> {
+    w.with_winit_window(|ww| {
+        let (p, k) = (ww.outer_position().ok()?, spot_px(ww.scale_factor()));
+        Some(spot([(p.x as f64 / k).round() as i32, (p.y as f64 / k).round() as i32]))
+    })
+    .flatten()
 }
 
 /// Место плашки. На KDE Wayland его сообщает KWin (координаты KWin, см. platform::kwin).
@@ -251,7 +276,7 @@ fn mini_pos(w: &slint::Window) -> Option<slint::PhysicalPosition> {
     if let Some(p) = crate::platform::kwin::mini_at(w) {
         return Some(p);
     }
-    window_pos(w)
+    w.with_winit_window(|ww| ww.outer_position().ok()).flatten().map(|p| slint::PhysicalPosition::new(p.x, p.y))
 }
 
 
@@ -273,7 +298,7 @@ pub(super) fn save_places(ui: &AppWindow, places: &Places) {
         let cfg = &mut st.cfg;
         if let Some((pos, size, max)) = normal {
             if let Some(p) = pos {
-                cfg.window_pos = Some([p.x, p.y]);
+                cfg.window_pos = Some([p.x as _, p.y as _]);
             }
             if let Some(s) = if max { places.restored.get() } else { Some(size) } {
                 cfg.window_size = Some([s.width, s.height]);
@@ -290,22 +315,25 @@ pub(super) fn save_places(ui: &AppWindow, places: &Places) {
 fn keep_on_screen(w: &slint::Window) {
     let fix = w
         .with_winit_window(|ww| {
-            let p = ww.outer_position().ok()?;
+            let (p, k) = (ww.outer_position().ok()?, spot_px(ww.scale_factor()));
+            let (x, y) = (p.x as f64 / k, p.y as f64 / k);
+            // Монитор: x, y, ширина, высота.
+            let area = |m: winit::monitor::MonitorHandle| {
+                let (p, s, k) = (m.position(), m.size(), spot_px(m.scale_factor()));
+                [p.x as f64 / k, p.y as f64 / k, s.width as f64 / k, s.height as f64 / k]
+            };
             // Список мониторов бывает пуст (macOS при заблокированном экране): судить не о чем.
-            let mut monitors = ww.available_monitors().peekable();
+            let mut monitors = ww.available_monitors().map(area).peekable();
             monitors.peek()?;
-            let seen = monitors.any(|m| {
-                let (mp, ms) = (m.position(), m.size());
-                (mp.x..mp.x + ms.width as i32).contains(&(p.x + 100)) && (mp.y..mp.y + ms.height as i32).contains(&(p.y + 20))
-            });
+            let seen = monitors.any(|[mx, my, mw, mh]| (mx..mx + mw).contains(&(x + 100.0)) && (my..my + mh).contains(&(y + 20.0)));
             if seen {
                 return None;
             }
-            let m = ww.primary_monitor().or_else(|| ww.available_monitors().next())?;
-            let (mp, ms, s) = (m.position(), m.size(), ww.outer_size());
-            let x = mp.x + (ms.width as i32 - s.width as i32).max(0) / 2;
-            let y = mp.y + (ms.height as i32 - s.height as i32).max(0) / 2;
-            Some(slint::PhysicalPosition::new(x, y))
+            let [mx, my, mw, mh] = area(ww.primary_monitor().or_else(|| ww.available_monitors().next())?);
+            let s = ww.outer_size();
+            let x = mx + (mw - s.width as f64 / k).max(0.0) / 2.0;
+            let y = my + (mh - s.height as f64 / k).max(0.0) / 2.0;
+            Some(spot([x as i32, y as i32]))
         })
         .flatten();
     if let Some(p) = fix {
@@ -336,7 +364,7 @@ pub(super) fn apply_mode(ui: &AppWindow, lite: bool) {
 #[cfg(target_os = "macos")]
 thread_local! {
     /// Где было окно, когда его закрыли (и удалили).
-    static CLOSED_AT: Cell<Option<slint::PhysicalPosition>> = const { Cell::new(None) };
+    static CLOSED_AT: Cell<Option<Spot>> = const { Cell::new(None) };
 }
 
 #[cfg(target_os = "macos")]

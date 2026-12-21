@@ -85,7 +85,7 @@ pub struct Config {
     pub crossfade_secs: u32,
     /// Длина кроссфейда с ползунка, запоминается и при выключенном.
     pub crossfade_len: u32,
-    /// Обычное окно при выходе, в пикселях экрана. На Wayland места окна не узнать.
+    /// Обычное окно при выходе, в пикселях экрана (место на macOS — в точках). На Wayland места окна не узнать.
     pub window_pos: Option<[i32; 2]>,
     pub window_size: Option<[u32; 2]>,
     pub window_maximized: bool,

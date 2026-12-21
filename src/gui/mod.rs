@@ -266,8 +266,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         places.restored.set(Some(size));
         ui.window().set_size(size);
     }
-    if let Some([x, y]) = cfg.window_pos {
-        ui.window().set_position(slint::PhysicalPosition::new(x, y));
+    if let Some(at) = cfg.window_pos {
+        ui.window().set_position(shell::spot(at));
     }
     // macOS: «развёрнутое» окно — это масштаб (zoom) почти во весь экран, без строки меню.
     // Приложения на маке так обычно не открываются, окно возвращается к своему размеру;
