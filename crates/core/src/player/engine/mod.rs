@@ -83,6 +83,8 @@ pub(super) struct Engine {
     resume_at: Option<(String, f32)>,
     /// После входа ждём из Ynison, что играло: Play до ответа включит этот трек, а не новую волну.
     resume_pending: bool,
+    /// Запуск приложения: этапы до первого звука пишутся в лог, потом `None`.
+    born: Option<Instant>,
     /// Места в выпусках, записанные за этот запуск: свежее, чем `streamProgress` в треках.
     progress: HashMap<String, f32>,
     progress_at: Instant,
@@ -139,6 +141,7 @@ impl Engine {
             current_buf: None,
             resume_at: None,
             resume_pending: false,
+            born: Some(Instant::now()),
             progress: HashMap::new(),
             progress_at: Instant::now(),
             ynison_due: None,
@@ -367,6 +370,7 @@ impl Engine {
             }
             Msg::Account(res) => match res {
                 Ok(acc) => {
+                    self.startup("вход");
                     self.account_retry = None;
                     self.uid = acc.uid.clone();
                     {
@@ -409,6 +413,7 @@ impl Engine {
             },
             Msg::PlaySent => self.sh().plays_sent += 1,
             Msg::Resume(res) => {
+                self.startup("ответ Ynison");
                 self.resume_pending = false;
                 match res {
                     // Play, нажатый до ответа, ничего другого не начал (`resume` ждал): трек играет сразу.

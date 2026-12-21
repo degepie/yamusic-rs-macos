@@ -77,10 +77,19 @@ impl Engine {
         self.audio.as_ref().map(|(_, s)| s)
     }
 
+    /// Этап запуска в лог (до первого звука): так видно, на чём ждёт первый Play.
+    pub(super) fn startup(&mut self, what: &str) {
+        if let Some(born) = self.born {
+            log(format!("запуск: {what} через {} мс", born.elapsed().as_millis()));
+        }
+    }
+
     pub(super) fn ensure_audio(&mut self) -> bool {
         if self.audio.is_none() {
+            let at = Instant::now();
             match open_output() {
                 Ok(out) => {
+                    log(format!("звук: устройство открыто за {} мс", at.elapsed().as_millis()));
                     let sink = out.sink();
                     self.audio = Some((out, sink));
                     #[cfg(windows)]

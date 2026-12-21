@@ -124,6 +124,10 @@ impl Engine {
         self.loaded = true;
         self.held_pos = None;
         self.sh().loading = false;
+        self.startup(if paused { "трек готов (пауза)" } else { "трек играет" });
+        if !paused {
+            self.born = None;
+        }
         if let Some(l) = self.wave.listen.as_mut().filter(|_| !paused) {
             l.go();
         }

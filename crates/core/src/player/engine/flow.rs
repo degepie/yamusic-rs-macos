@@ -130,6 +130,10 @@ impl Engine {
     }
 
     pub(super) fn resume(&mut self) {
+        self.startup(if self.loaded { "Play, трек готов" } else { "Play, трек ещё грузится" });
+        if self.loaded {
+            self.born = None;
+        }
         self.paused = false;
         self.publish_soon();
         if let Some(pos) = self.held_pos.filter(|_| self.loaded && self.audio.is_none()) {
