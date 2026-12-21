@@ -462,22 +462,39 @@ fn remember_track(v: &Value, m: &Meta) {
     let Some(track) = v.pointer("/message/body/macro_calls/matcher.track.get").filter(|c| verdict(c) == Verdict::Ok).and_then(|c| c.pointer("/message/body/track")) else {
         return;
     };
-    store_track(m, Some(track).filter(|t| track_matches(t, m)).and_then(parse_track_info));
+    // Чужой трек (заглушка сервиса) не запоминается: `track_info` переспросит.
+    if let Some(info) = Some(track).filter(|t| track_matches(t, m)).and_then(parse_track_info) {
+        store_track(m, Some(info));
+    }
 }
 
-/// Трек Musixmatch для `m`: из памяти или одним запросом `matcher.track.get` с той же сверкой названия,
-/// исполнителя и длительности. Ответ «нет такого трека» тоже запоминается; сбой — нет.
+/// Трек Musixmatch для `m`: из памяти или запросом `matcher.track.get` со сверкой названия,
+/// исполнителя и длительности. Ответ «нет такого трека» запоминается; сбой — нет. Чужой трек в ответе
+/// бывает заглушкой сервиса (на «ptn de bpm» то нужный трек, то Coldplay «Paradise»): ещё до двух
+/// попыток, и как «нет трека» он не запоминается.
 fn track_info(m: &Meta) -> Option<MxTrack> {
     if let Some(known) = track_cache(|c| c.get(&m.id).cloned()) {
         return known;
     }
-    let found = match call("matcher.track.get", track_query(m)) {
-        Reply::Ok(v) => v.pointer("/message/body/track").filter(|t| track_matches(t, m)).and_then(parse_track_info),
-        Reply::NotFound => None,
-        Reply::Failed => return None,
-    };
-    store_track(m, found.clone());
-    found
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(TR_RETRY_GAP);
+        }
+        match call("matcher.track.get", track_query(m)) {
+            Reply::Ok(v) => {
+                if let Some(found) = v.pointer("/message/body/track").filter(|t| track_matches(t, m)).and_then(parse_track_info) {
+                    store_track(m, Some(found.clone()));
+                    return Some(found);
+                }
+            }
+            Reply::NotFound => {
+                store_track(m, None);
+                return None;
+            }
+            Reply::Failed => return None,
+        }
+    }
+    None
 }
 
 /// Список языков трека: если его ещё нет, один `track.get` со `part=track_lyrics_translation_status`;
