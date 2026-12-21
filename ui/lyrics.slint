@@ -114,11 +114,14 @@ export component ProviderLabel inherits Rectangle {
     }
 }
 
-// Кнопка «Перевод»: видна, только когда готовый перевод нашёлся; включённая подсвечена.
+// Кнопка «Перевод»: видна, пока поиск перевода возможен; поиск идёт, только когда она включена
+// («Перевод…» — ищем, «Перевода нет» — не нашлось, клик выключает), включённая с найденным подсвечена.
 // Правее подписи — стрелка: меню языков и источников перевода.
 export component TranslateButton inherits Rectangle {
     property <bool> active: App.lyrics-tr-on && App.lyrics-tr-available;
-    visible: App.lyrics-tr-available || App.lyrics-tr-choices;
+    // Искали, ничего нет ни на языках по умолчанию, ни на других.
+    property <bool> none: App.lyrics-tr-on && !App.lyrics-tr-available && !App.lyrics-tr-choices && !App.lyrics-tr-searching;
+    visible: App.lyrics-tr-searchable;
     height: 32px;
     width: self.visible ? tl.preferred-width + 24px + 22px : 0px;
     border-radius: 16px;
@@ -127,10 +130,10 @@ export component TranslateButton inherits Rectangle {
     tl := Label {
         x: 0;
         width: parent.width - 22px;
-        text: T.t("Перевод");
+        text: root.none ? T.t("Перевода нет") : App.lyrics-tr-on && App.lyrics-tr-searching ? T.t("Перевод…") : T.t("Перевод");
         font-size: 14px;
         font-weight: 600;
-        color: root.active ? #ffffff : #ffffffb3;
+        color: root.active ? #ffffff : root.none ? #ffffff66 : #ffffffb3;
         vertical-alignment: center;
         horizontal-alignment: center;
     }
@@ -139,10 +142,11 @@ export component TranslateButton inherits Rectangle {
         width: parent.width - 22px;
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            if App.lyrics-tr-available {
-                App.toggle-lyrics-tr();
-            } else {
+            // На языках по умолчанию не нашлось, на других есть — меню; иначе вкл/выкл (и во время поиска).
+            if App.lyrics-tr-on && App.lyrics-tr-choices && !App.lyrics-tr-available {
                 App.open-lyrics-tr-menu(root.absolute-position.x + root.width - 14px, root.absolute-position.y + root.height + 4px);
+            } else {
+                App.toggle-lyrics-tr();
             }
         }
     }

@@ -1,6 +1,8 @@
 //! Готовый перевод текста песни (Musixmatch, запасной — Genius): запрос после текста, показ под строками
-//! оригинала или вместо него. Включение и язык живут на сеанс (`App.lyrics-tr-on`, `lyrics.tr_lang`),
-//! в настройки не пишутся; источник перевода, как и источник текста, — до смены трека.
+//! оригинала или вместо него. Кнопка «Перевод» видна, пока поиск возможен (`App.lyrics-tr-searchable`), а сам
+//! поиск идёт, только когда перевод включён (`App.lyrics-tr-on`): без нажатия лимиты сервисов не тратятся.
+//! Включение и язык живут на сеанс (`App.lyrics-tr-on`, `lyrics.tr_lang`), в настройки не пишутся;
+//! источник перевода, как и источник текста, — до смены трека.
 
 use std::rc::Rc;
 
@@ -31,8 +33,13 @@ fn capital(s: &str) -> String {
 }
 
 impl Ctx {
-    /// Перевод запрашивается после текста и только пока текст на экране.
+    /// Перевод запрашивается после текста, только пока текст на экране и перевод включён кнопкой.
     pub(super) fn sync_translation(self: &Rc<Self>) {
+        self.search_translation();
+        self.poll_tr_choices();
+    }
+
+    fn search_translation(self: &Rc<Self>) {
         if !self.lyrics_visible() {
             return;
         }
@@ -47,13 +54,22 @@ impl Ctx {
                 self.ui().global::<App>().set_lyrics_tr_available(false);
                 self.apply_translation();
             }
-            self.ui().global::<App>().set_lyrics_tr_choices(false);
+            let ui = self.ui();
+            let app = ui.global::<App>();
+            app.set_lyrics_tr_choices(false);
+            app.set_lyrics_tr_searchable(false);
+            app.set_lyrics_tr_searching(false);
             return;
         }
         self.poll_tr_menu();
-        self.poll_tr_choices();
+        let ui = self.ui();
+        let app = ui.global::<App>();
         let Some(t) = self.player.with_state(|s| s.track.clone()) else { return };
         let texts: Vec<String> = self.st.borrow().lyrics.lines.iter().map(|l| l.text.clone()).collect();
+        // Кнопка видна, когда поиск возможен; сам запрос — только при включённом переводе.
+        let searchable = !t.is_nonmusic() && !texts.iter().all(|l| l.trim().is_empty());
+        app.set_lyrics_tr_searchable(searchable);
+        app.set_lyrics_tr_searching(false);
         // Язык, выбранный в меню, первым; если перевода на него нет — языки по умолчанию.
         let mut langs: Vec<String> = self.st.borrow().lyrics.tr_lang.iter().cloned().collect();
         for l in lt::langs_for(&texts) {
@@ -61,7 +77,7 @@ impl Ctx {
                 langs.push(l.to_string());
             }
         }
-        if t.is_nonmusic() || texts.iter().all(|l| l.trim().is_empty()) || langs.is_empty() {
+        if !searchable || langs.is_empty() || !app.get_lyrics_tr_on() {
             return;
         }
         let Some(net) = self.st.borrow().net.clone() else { return };
@@ -71,7 +87,7 @@ impl Ctx {
         if self.st.borrow().lyrics.tr_key.as_deref() == Some(key.as_str()) {
             return;
         }
-        let Some(res) = net.get(&key) else { return };
+        let Some(res) = net.get(&key) else { return app.set_lyrics_tr_searching(true) };
         let tr = match res.as_deref() {
             Ok(Data::Translation(Some(tr))) => Some(tr.clone()),
             _ => None,
@@ -79,10 +95,8 @@ impl Ctx {
         // Выбранного вручную источника перевода не оказалось (сбой, пауза): обратно на автоматический порядок.
         if tr.is_none() && src != TrSource::Auto {
             self.st.borrow_mut().lyrics.tr_src = TrSource::Auto;
-            return self.sync_translation();
+            return self.search_translation();
         }
-        let ui = self.ui();
-        let app = ui.global::<App>();
         app.set_lyrics_tr_available(tr.is_some());
         app.set_lyrics_tr_source(tr.as_ref().map(|t| format!("{}, {}", t.source, lt::lang_label(&t.lang))).unwrap_or_default().into());
         {
@@ -141,19 +155,22 @@ impl Ctx {
     }
 
     /// Перевода на языки по умолчанию нет: список языков (он же для меню) грузится заранее, один раз на трек
-    /// (net_store держит его по ключу), и, если он не пуст, кнопка «Перевод» остаётся ради меню.
+    /// (net_store держит его по ключу), и, если он не пуст, клик по кнопке «Перевод» открывает меню языков.
+    /// Пока список грузится, кнопка в состоянии поиска («Перевод…»), а не «Перевода нет».
     fn poll_tr_choices(self: &Rc<Self>) {
         let searched = {
             let st = self.st.borrow();
             st.lyrics.tr_key.is_some() && st.lyrics.tr.is_none()
         };
         let mut choices = false;
+        let mut pending = false;
         if searched {
             let t = self.player.with_state(|s| s.track.clone());
             let net = self.st.borrow().net.clone();
             if let (Some(t), Some(net)) = (t, net) {
-                if let Some(res) = net.get(&lt::options_key(&tr_meta(&t))) {
-                    choices = matches!(res.as_deref(), Ok(Data::TrOptions(o)) if !o.musixmatch.is_empty() || !o.genius.is_empty());
+                match net.get(&lt::options_key(&tr_meta(&t))) {
+                    Some(res) => choices = matches!(res.as_deref(), Ok(Data::TrOptions(o)) if !o.musixmatch.is_empty() || !o.genius.is_empty()),
+                    None => pending = true,
                 }
             }
         }
@@ -161,6 +178,9 @@ impl Ctx {
         let app = ui.global::<App>();
         if app.get_lyrics_tr_choices() != choices {
             app.set_lyrics_tr_choices(choices);
+        }
+        if pending {
+            app.set_lyrics_tr_searching(true);
         }
     }
 
@@ -235,8 +255,13 @@ pub(super) fn bind(app: &App) {
         with_ctx(|c| {
             let ui = c.ui();
             let app = ui.global::<App>();
-            app.set_lyrics_tr_on(!app.get_lyrics_tr_on());
+            let on = !app.get_lyrics_tr_on();
+            app.set_lyrics_tr_on(on);
             c.apply_translation();
+            // Включили — поиск начинается сразу (результат применится в sync_translation).
+            if on {
+                c.sync_translation();
+            }
         })
     });
 }

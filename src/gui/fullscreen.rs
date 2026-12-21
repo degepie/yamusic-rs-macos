@@ -121,6 +121,8 @@ impl Ctx {
                 }
                 app.set_lyrics_tr_available(false);
                 app.set_lyrics_tr_choices(false);
+                app.set_lyrics_tr_searchable(false);
+                app.set_lyrics_tr_searching(false);
                 app.set_lyrics_scrolled(!synced);
                 app.set_lyrics_epoch(app.get_lyrics_epoch() + 1);
                 self.update_lyric_current(self.player.with_state(|s| s.position));
@@ -153,6 +155,8 @@ impl Ctx {
         app.set_lyrics(ModelRc::default());
         app.set_lyrics_tr_available(false);
         app.set_lyrics_tr_choices(false);
+        app.set_lyrics_tr_searchable(false);
+        app.set_lyrics_tr_searching(false);
         app.set_lyric_current(-1);
         app.set_lyric_target(-1);
         app.set_lyrics_scrolled(false);

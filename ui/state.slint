@@ -273,8 +273,12 @@ export global App {
     in property <string> lyrics-empty;
     // Перевод текста (Genius): найден ли, включён ли (на сеанс, при смене трека не сбрасывается), «Genius, русский».
     in property <bool> lyrics-tr-available;
-    // Готового перевода на языки по умолчанию нет, но на другие есть: кнопка «Перевод» остаётся ради меню языков.
+    // Готового перевода на языки по умолчанию нет, но на другие есть: клик по кнопке «Перевод» открывает меню языков.
     in property <bool> lyrics-tr-choices;
+    // Поиск перевода возможен (сторонние тексты включены, на экране текст, трек — музыка): кнопка «Перевод» видна.
+    in property <bool> lyrics-tr-searchable;
+    // Перевод включён, запрос ещё идёт: «Перевод…».
+    in property <bool> lyrics-tr-searching;
     in-out property <bool> lyrics-tr-on;
     in property <string> lyrics-tr-source;
     callback toggle-lyrics-tr();

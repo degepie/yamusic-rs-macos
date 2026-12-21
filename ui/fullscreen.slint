@@ -408,7 +408,7 @@ export component FullscreenPlayer inherits Rectangle {
     }
 
     fs-tr := TranslateButton {
-        visible: App.fs-mode == 2 && App.lyrics-tr-available;
+        visible: App.fs-mode == 2 && App.lyrics-tr-searchable;
         x: root.width - 93px - self.width - 12px;
         y: 53px;
     }
