@@ -83,6 +83,9 @@ fn full_repaint(ui: &AppWindow) {
 thread_local! {
     /// Окно перекрыто/свёрнуто/скрыто (winit `Occluded`).
     pub(in crate::gui) static OCCLUDED: Cell<bool> = const { Cell::new(false) };
+    /// Окно активно (winit `Focused`). Без фокуса пятно «Моей волны» и прогресс замирают: окно за
+    /// полупрозрачным чужим система перекрытым не считает, и оно рисовало ~27 кадров/с впустую.
+    pub(in crate::gui) static FOCUSED: Cell<bool> = const { Cell::new(true) };
 }
 
 thread_local! {
@@ -179,10 +182,22 @@ thread_local! {
     /// Тик интерфейса: 250 мс при игре и загрузке (позиция, караоке), 1 с в покое (страховка и статус Discord).
     static UI_TICK: Timer = Timer::default();
     static UI_TICK_FAST: Cell<bool> = const { Cell::new(true) };
+    /// Что просит плеер (игра или загрузка), до поправки на фокус окна.
+    static TICK_WANTED: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Переключить частоту тика; таймер перезапускается, только когда режим сменился.
 pub(super) fn retime_tick(fast: bool) {
+    TICK_WANTED.set(fast);
+    apply_tick();
+}
+
+/// Быстрый тик, только пока он нужен и (на macOS) окно активно.
+fn apply_tick() {
+    #[cfg(target_os = "macos")]
+    let fast = TICK_WANTED.get() && FOCUSED.get();
+    #[cfg(not(target_os = "macos"))]
+    let fast = TICK_WANTED.get();
     if UI_TICK_FAST.replace(fast) != fast {
         UI_TICK.with(|t| t.set_interval(Duration::from_millis(if fast { 250 } else { 1000 })));
     }
@@ -996,8 +1011,13 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         use winit::event::{ElementState, MouseButton, WindowEvent};
         // Пятно перечитает флаг в ближайшем 250-мс тике (sync_player → sync_vibe_anim).
         #[cfg(target_os = "macos")]
-        if let WindowEvent::Occluded(o) = ev {
-            OCCLUDED.set(*o);
+        match ev {
+            WindowEvent::Occluded(o) => OCCLUDED.set(*o),
+            WindowEvent::Focused(f) => {
+                FOCUSED.set(*f);
+                apply_tick();
+            }
+            _ => {}
         }
         match ev {
             WindowEvent::CursorMoved { position, .. } => {
