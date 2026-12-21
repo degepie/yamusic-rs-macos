@@ -901,19 +901,39 @@ export component WavePage inherits Rectangle {
         }
     }
 
-    // Версия в правом нижнем углу, как у официального приложения.
-    Rectangle {
+    // Версия в правом нижнем углу, как у официального приложения. Клик проверяет обновления:
+    // несколько секунд вместо версии виден итог («Проверено в …»), новая версия — тостом.
+    ver-pill := Rectangle {
+        property <bool> show-status;
         x: parent.width - self.width;
         y: parent.height - 38px;
         width: ver.preferred-width + 16px;
         height: 26px;
         border-radius: 16px;
-        background: #ffffff14;
+        background: ver-ta.has-hover ? #ffffff24 : #ffffff14;
         ver := Label {
-            text: App.version;
+            // Пока GitHub отвечает, «Проверяем…» держится и дольше 4 секунд.
+            text: (ver-pill.show-status || App.update-status == "Проверяем…") && App.update-status != "" ? App.update-status : App.version;
             font-size: Theme.font-size-label-s;
             font-weight: 500;
-            color: #ffffff80;
+            color: ver-ta.has-hover ? #ffffffb0 : #ffffff80;
+        }
+        ver-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                App.setting("update-check");
+                ver-pill.show-status = true;
+                ver-timer.running = false;
+                ver-timer.running = true;
+            }
+        }
+        ver-timer := Timer {
+            interval: 4s;
+            running: false;
+            triggered => {
+                ver-pill.show-status = false;
+                self.running = false;
+            }
         }
     }
 
