@@ -84,22 +84,13 @@ jobs:
           key: ${{ matrix.target }}
       # Сертификата в CI нет — macapp.sh оставляет ad-hoc-подпись компоновщика.
       - run: PROFILE=release sh tools/macapp.sh
-      # ditto сохраняет права и симлинки бандла; zip из upload-artifact их теряет.
-      - name: Архив .app
-        run: ditto -c -k --keepParent "target/macos/Яндекс Музыка RS.app" target/macos/yamusic-rs-macos-${{ matrix.arch }}.zip
       - name: Проверка архитектуры
         run: |
           lipo -archs "target/macos/Яндекс Музыка RS.app/Contents/MacOS/yamusic-rs" | grep -qx ${{ matrix.arch }}
           codesign -dv "target/macos/Яндекс Музыка RS.app/Contents/MacOS/yamusic-rs" 2>&1 | grep -E 'Signature|Identifier'
       - name: Образ .dmg
         run: sh tools/macdmg.sh
-      - run: shasum -a 256 target/macos/yamusic-rs-macos-${{ matrix.arch }}.zip target/macos/yamusic-rs-macos-${{ matrix.arch }}.dmg
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-${{ matrix.arch }}
-          # Без archive: false — иначе download-artifact распакует наш zip в папку .app.
-          path: target/macos/yamusic-rs-macos-${{ matrix.arch }}.zip
-          retention-days: 3
+      - run: shasum -a 256 target/macos/yamusic-rs-macos-${{ matrix.arch }}.dmg
       - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}-dmg
@@ -176,9 +167,7 @@ jobs:
             echo "Сборка ветки dev, коммит $sha, $(date -u '+%Y-%m-%d %H:%M') UTC."
             echo
             echo "- \`yamusic-rs-macos-arm64.dmg\` — образ для Mac на Apple Silicon (macOS 11+): открыть и перетащить приложение в «Программы»."
-            echo "- \`yamusic-rs-macos-arm64.zip\` — «Яндекс Музыка RS.app» для Mac на Apple Silicon (macOS 11+), то же в zip."
             echo "- \`yamusic-rs-macos-x86_64.dmg\` — то же для Mac на Intel (macOS 11+)."
-            echo "- \`yamusic-rs-macos-x86_64.zip\` — «Яндекс Музыка RS.app» для Mac на Intel (macOS 11+), то же в zip."
             echo "  Подпись ad-hoc: после установки один раз \`xattr -dr com.apple.quarantine \"Яндекс Музыка RS.app\"\`."
             echo "- \`yamusic-rs-x86_64.AppImage\` — Linux x86_64 с фиксом зависания на Wayland."
             echo "- \`yamusic-rs-linux-x86_64\` — тот же бинарник без AppImage (glibc 2.35+): \`chmod +x\` и запустить."

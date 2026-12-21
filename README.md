@@ -146,7 +146,7 @@ Windows 11, Core i3-13100, 2560×1440 с масштабом 125%, окно 1280�
 ### macOS
 
 Скачайте [`yamusic-rs-macos-arm64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg) — это Mac на Apple Silicon, macOS 11 или новее. Для Mac на Intel — [`yamusic-rs-macos-x86_64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-x86_64.dmg).
-Откройте образ и перетащите «Яндекс Музыка RS» в «Программы». Рядом есть zip ([Apple Silicon](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip), [Intel](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-x86_64.zip)), если так удобнее.
+Откройте образ и перетащите «Яндекс Музыка RS» в «Программы».
 Apple эту сборку не проверяла, подпись стоит своя, поэтому перед первым запуском снимите карантин:
 
 ```bash

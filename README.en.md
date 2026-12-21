@@ -146,7 +146,7 @@ the notification. New versions show up in the profile, the APK installs over the
 ### macOS
 
 Download [`yamusic-rs-macos-arm64.dmg`](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.dmg) — a Mac with Apple Silicon, macOS 11 or newer.
-Open the image and drag «Яндекс Музыка RS» to Applications. A [zip](https://github.com/degepie/yamusic-rs-macos/releases/download/nightly/yamusic-rs-macos-arm64.zip) is next to it if you prefer that.
+Open the image and drag «Яндекс Музыка RS» to Applications.
 Apple has not checked this build, the signature is our own, so clear the quarantine before the first launch:
 
 ```bash
