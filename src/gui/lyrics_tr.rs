@@ -14,6 +14,7 @@ use yamusic_core::api::Track;
 use yamusic_core::data::net_store::Data;
 
 use super::{with_ctx, App, Ctx, LyricLine, MenuEntry};
+use crate::platform::sys;
 
 /// Сколько пунктов (языков и источников) помещается в меню перевода, не считая «Автоматически».
 const MENU_MAX: usize = 14;
@@ -25,6 +26,11 @@ fn tr_meta(t: &Track) -> Meta {
         m.artists.push(t.artists.clone());
     }
     m
+}
+
+/// Поиск песни на lyrsense.com (запрос «исполнитель название» находит нужную страницу).
+fn lyrsense_search(query: &str) -> String {
+    reqwest::Url::parse_with_params("https://lyrsense.com/search", &[("s", query.trim())]).map(String::from).unwrap_or_default()
 }
 
 fn capital(s: &str) -> String {
@@ -205,8 +211,10 @@ impl Ctx {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let Some(res) = net.get(&lt::options_key(&tr_meta(&t))) else { return };
         self.st.borrow_mut().lyrics.tr_menu_wait = None;
-        if let Ok(Data::TrOptions(o)) = res.as_deref() {
-            self.show_tr_menu(o, x, y);
+        // Список языков не загрузился — меню всё равно с пунктом lyrsense.
+        match res.as_deref() {
+            Ok(Data::TrOptions(o)) => self.show_tr_menu(o, x, y),
+            _ => self.show_tr_menu(&lt::Options::default(), x, y),
         }
     }
 
@@ -238,13 +246,22 @@ impl Ctx {
                 items.push(entry(format!("lyr-tr:{lang}:any"), name, is_current("")));
             }
         }
-        items.truncate(MENU_MAX + 1);
+        items.truncate(MENU_MAX);
+        // Переводы lyrsense.com: их правила не разрешают программам брать текст, поэтому только ссылка на поиск в браузере.
+        items.push(entry("lyr-tr:lyrsense".into(), "Найти перевод на lyrsense".into(), false));
         self.show_menu(items, x, y, true);
         self.ui().global::<App>().set_menu_themed(false);
     }
 
     /// Выбран пункт меню перевода: `auto` или `{язык}:{any|mxm|genius}`.
     pub(super) fn pick_translation(self: &Rc<Self>, arg: &str) {
+        if arg == "lyrsense" {
+            if let Some(t) = self.player.with_state(|s| s.track.clone()) {
+                let m = tr_meta(&t);
+                sys::open_url(&lyrsense_search(&format!("{} {}", m.artists.first().map_or("", String::as_str), m.title)));
+            }
+            return;
+        }
         let (lang, src) = match arg.split_once(':') {
             None if arg == "auto" => (None, TrSource::Auto),
             Some((l, "mxm")) => (Some(l.to_string()), TrSource::Musixmatch),
@@ -280,4 +297,13 @@ pub(super) fn bind(app: &App) {
             }
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lyrsense_search_url() {
+        assert_eq!(super::lyrsense_search(" Imagine Dragons Believer "), "https://lyrsense.com/search?s=Imagine+Dragons+Believer");
+        assert_eq!(super::lyrsense_search("Zélie ptn de bpm"), "https://lyrsense.com/search?s=Z%C3%A9lie+ptn+de+bpm");
+    }
 }
