@@ -199,7 +199,7 @@ impl Ctx {
         net.get("collection")?.ok()
     }
 
-    fn show_likes_preview(&self, c: &Collection) {
+    fn show_likes_preview(self: &Rc<Self>, c: &Collection) {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_likes_subtitle(tracks_word(c.likes_count).into());
@@ -214,6 +214,8 @@ impl Ctx {
         for (i, t) in stash_tracks.iter().enumerate() {
             self.load_cover(&stash, i, t.cover.as_deref(), 40.0, |r, img| r.cover = img);
         }
+        let clips: Vec<_> = c.clips.iter().map(yamusic_core::api::clips::clip_card).collect();
+        app.set_coll_clips(self.card_model("coll-clips", &clips, 300.0));
         if app.get_vibe_invite_pic().size().width == 0 {
             let size = self.size_for(174.0);
             let w = self.ui.clone();

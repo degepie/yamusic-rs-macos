@@ -5,7 +5,7 @@ import { Icons, Icon, Cover, Shimmer, NavArrows, ScrollBar, Label } from "widget
 import { T, App } from "state.slint";
 import { Page, CardItem, TopArtistItem, VibeRoomItem } from "models.slint";
 import { TrackRow, BlockHeader, Tab } from "rows.slint";
-import { CardTile } from "shelf.slint";
+import { CardTile, Shelf } from "shelf.slint";
 
 component EntityCard inherits Rectangle {
     in property <image> cover;
@@ -366,6 +366,9 @@ component CollectionContent inherits TouchArea {
                     clicked => { App.open-album(i); }
                 }
             }
+
+            // «Клипы»: лайкнутые, карточки 16:9 той же полкой, что у исполнителя.
+            Shelf { title: T.t("Клипы"); block: "coll-clips"; items: App.coll-clips; video: true; size: 300px; }
 
             // «Подкасты и книги»: подписки на подкасты и добавленные книги сеткой, как «Добавленные подкасты и книги» оригинала.
             Rectangle {

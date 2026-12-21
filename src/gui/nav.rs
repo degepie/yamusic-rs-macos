@@ -147,7 +147,7 @@ impl Ctx {
                         app.set_ar_cover(Image::default());
                         app.set_ar_familiar(SharedString::new());
                         app.set_ar_popular(ModelRc::default());
-                        for f in [App::set_ar_release, App::set_ar_studio, App::set_ar_albums, App::set_ar_playlists, App::set_ar_compilations, App::set_ar_similar] {
+                        for f in [App::set_ar_release, App::set_ar_studio, App::set_ar_albums, App::set_ar_clips, App::set_ar_playlists, App::set_ar_compilations, App::set_ar_similar] {
                             f(&app, ModelRc::default());
                         }
                         app.set_ar_tint(Color::from_argb_u8(0, 0, 0, 0));
@@ -227,6 +227,7 @@ impl Ctx {
             }
             "landing" => self.navigate(Page::Landing, Some(arg.to_string()), true),
             "track" => self.play_track_card(arg),
+            "clip" => self.play_clip(arg.to_string()),
             _ => {}
         }
     }
@@ -319,7 +320,7 @@ impl Ctx {
                 drop(st);
                 app.set_ar_cover(Image::default());
                 app.set_ar_popular(ModelRc::default());
-                for f in [App::set_ar_release, App::set_ar_studio, App::set_ar_albums, App::set_ar_playlists, App::set_ar_compilations, App::set_ar_similar] {
+                for f in [App::set_ar_release, App::set_ar_studio, App::set_ar_albums, App::set_ar_clips, App::set_ar_playlists, App::set_ar_compilations, App::set_ar_similar] {
                     f(&app, ModelRc::default());
                 }
             }

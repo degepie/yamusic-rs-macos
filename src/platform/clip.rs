@@ -167,6 +167,14 @@ fn closed() {
     }
 }
 
+/// Закрыть окно клипа (колбэк закрытия сработает, как при нажатии на кнопку).
+pub fn close() {
+    let window = STATE.with(|s| s.borrow().window.clone());
+    if let Some(w) = window {
+        w.close();
+    }
+}
+
 /// Открыт ли клип сейчас.
 pub fn is_open() -> bool {
     STATE.with(|s| s.borrow().open.is_some())

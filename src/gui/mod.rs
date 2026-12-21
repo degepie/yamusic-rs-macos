@@ -4,6 +4,7 @@ slint::include_modules!();
 
 mod album_about;
 mod classic;
+mod clips;
 mod covers;
 mod fullscreen;
 mod lyrics_tr;
@@ -130,8 +131,14 @@ impl Ctx {
                     ..Default::default()
                 };
                 let uri = |i: usize| c.covers.get(i).map(|s| s.as_str());
+                // Клип — кадр 16:9: обложка берётся целиком, а не квадратом, карточка обрежет её сама.
+                let first = if c.kind == "clip" {
+                    self.wide_cover(uri(0), css, |r: &mut CardItem, img| r.cover = img)
+                } else {
+                    self.cover(uri(0), css, |r: &mut CardItem, img| r.cover = img)
+                };
                 let pics = [
-                    self.cover(uri(0), css, |r: &mut CardItem, img| r.cover = img),
+                    first,
                     self.cover(uri(1), css * 0.6, |r: &mut CardItem, img| r.cover2 = img),
                     self.cover(uri(2), css * 0.6, |r: &mut CardItem, img| r.cover3 = img),
                 ];
@@ -140,6 +147,12 @@ impl Ctx {
             .collect();
         self.st.borrow_mut().browse.cards.insert(block.to_string(), cards.to_vec());
         ModelRc::from(CoverModel::new(&self.images, rows))
+    }
+
+    /// Обложка клипа для `CoverModel`: кадр целиком, длинная сторона `css`.
+    fn wide_cover<T>(&self, uri: Option<&str>, css: f32, set: fn(&mut T, Image)) -> Option<covers::Cover<T>> {
+        let px = self.size_for(css);
+        uri.filter(|u| !u.is_empty()).map(|u| covers::Cover { url: yamusic_core::api::clips::clip_pic(u, px), px, set })
     }
 
     fn track_model(self: &Rc<Self>, tracks: &[Track]) -> ModelRc<TrackItem> {

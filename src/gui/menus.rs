@@ -70,6 +70,9 @@ impl Ctx {
             items.push(self.menu_entry("queue", "Открыть очередь", icons.get_m_queue(), false));
         }
         items.push(self.menu_entry("playlist", "Добавить в плейлист", icons.get_m_add_playlist(), true));
+        if t.clip_id.is_some() {
+            items.push(self.menu_entry("clip", "Перейти к клипу", icons.get_m_clip(), false));
+        }
         if t.lyrics_available() && (current || classic) {
             items.push(self.menu_entry("lyrics", "Показать текст песни", icons.get_m_lyrics(), false));
         }
@@ -536,6 +539,11 @@ impl Ctx {
         match id {
             "like" | "unlike" => self.like(t),
             "trailer" => self.play_trailer(format!("tracks/{}", t.id)),
+            "clip" => {
+                if let Some(id) = t.clip_id {
+                    self.play_clip(id.to_string());
+                }
+            }
             "vibe" => {
                 self.player.send(Cmd::Wave(Source::Seed { station: format!("track:{}", t.id), header: "Моя волна по треку".into(), title: t.title.clone() }));
                 self.start();

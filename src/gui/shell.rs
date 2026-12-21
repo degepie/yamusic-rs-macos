@@ -707,6 +707,7 @@ pub(super) fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_m_like(get("like_xxs"));
     icons.set_m_liked(get("liked_xxs"));
     icons.set_m_trailer(get("trailer_xxs"));
+    icons.set_m_clip(get("clip_xxs"));
     icons.set_m_vibe(get("vibe_xxs"));
     icons.set_m_download(get("download_xxs"));
     icons.set_m_play_next(get("playNext_xxs"));

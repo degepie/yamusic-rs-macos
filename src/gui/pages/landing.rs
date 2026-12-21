@@ -939,6 +939,7 @@ impl Ctx {
                 "ar-studio" => one(net.api.artist_albums(arg, "discography-albums")),
                 "ar-albums" => one(net.api.artist_albums(arg, "direct-albums")),
                 "ar-compilations" => one(net.api.artist_albums(arg, "also-albums")),
+                "ar-clips" => one(net.api.artist_clips(arg).map(|clips| clips.iter().map(yamusic_core::api::clips::clip_card).collect())),
                 "ar-similar" => one(net.api.similar_artists(arg)),
                 "entities" => one(net.api.block_entities(arg)),
                 "podcasts-chart" => one(net.api.get_raw("/chart/podcasts").map(|v| parse_block("PODCASTS_CHART_ALBUMS", &v).cards.into_iter().map(grid_card).collect())),

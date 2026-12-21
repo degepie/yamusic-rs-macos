@@ -22,6 +22,7 @@ api/            клиент и модели Яндекса
   wave.rs       ротор «Моей волны», настройки волны, правила станций
   ynison.rs     синхронизация «где остановились» между устройствами
   links.rs      ссылки на music.yandex.ru и код плеера для вставки
+  clips.rs      клипы: разбор ответов, ссылка на поток HLS со страницы плеера (без токена)
   target.rs     ключи страниц: album:ID, artist:ID, playlist:UID:KIND
 audio/          звуковой тракт, про API ничего не знает
   stream.rs     скачивание с докачкой, decode.rs и flac.rs — декодеры
@@ -60,6 +61,7 @@ platform/       всё, что зависит от ОС, за PlatformHandles
   smtc.rs, thumbbar.rs, tray.rs   медиапанель, кнопки на миниатюре и трей Windows
   mpris.rs      медиаклавиши Linux
   nowplaying.rs «Сейчас играет» macOS
+  clip.rs       окно клипа macOS на AVPlayerView (AVKit грузится при первом клипе)
   discord.rs    Rich Presence
   update.rs     замена exe, AppImage и .app на лету
 gui/            связь Slint с ядром

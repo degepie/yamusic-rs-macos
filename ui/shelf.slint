@@ -216,6 +216,74 @@ export component CardTile inherits Rectangle {
     }
 }
 
+// Карточка клипа (ClipCard оригинала): кадр 16:9, длительность в углу, на наведении — кнопка игры.
+// Длительность лежит в `year`, исполнители — в `subtitle`.
+export component ClipTile inherits Rectangle {
+    in property <CardItem> item;
+    in property <length> size: 300px;
+    callback clicked;
+    property <length> cover-h: size * 9 / 16;
+    width: size;
+    height: cover-h + 8px + 18px + 18px;
+
+    Cover {
+        y: 0;
+        width: size;
+        height: cover-h;
+        radius: Theme.radius-size-l;
+        source: item.cover;
+    }
+    if item.year != "" && !ta.has-hover: Rectangle {
+        x: size - self.width - 8px;
+        y: cover-h - self.height - 8px;
+        width: duration.preferred-width + 8px;
+        height: duration.preferred-height + 4px;
+        border-radius: Theme.radius-size-xs;
+        background: Theme.controls-color-secondary-default-focused;
+        duration := Label {
+            x: 4px;
+            y: 2px;
+            text: item.year;
+            font-size: Theme.font-size-label-s;
+            font-weight: 500;
+            color: Theme.controls-color-secondary-text-enabled-variant;
+        }
+    }
+    HorizontalLayout {
+        y: cover-h + 8px;
+        width: size;
+        height: 18px;
+        spacing: 4px;
+        Label {
+            text: item.title;
+            overflow: elide;
+            horizontal-stretch: 1;
+            font-size: Theme.font-size-label-s;
+            font-weight: 500;
+            color: Theme.controls-color-primary-text-enabled-variant;
+        }
+        if item.explicit: ExplicitMark { y: -1px; }
+    }
+    Label {
+        y: cover-h + 27px;
+        width: size;
+        text: item.subtitle;
+        overflow: elide;
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+        if ta.has-hover: CardPlay {
+            y: 0px;
+            height: root.cover-h;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
 export component CarouselArrow inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled;
@@ -241,12 +309,14 @@ export component Shelf inherits Rectangle {
     in property <length> size: 191px;
     in property <length> gap: 16px;
     in property <bool> mix;
+    // Клипы: карточки 16:9, ширина — `size`.
+    in property <bool> video;
     in property <bool> arrows: true;
     property <int> fit: max(1, floor((self.width + gap) / (size + gap)));
     in-out property <int> first: 0;
     property <bool> animate;
     CarouselMemory { key: "shelf:" + root.block; first <=> root.first; animate <=> root.animate; count: root.items.length; last: root.items.length - root.fit; }
-    property <length> card-h: mix ? size + 32px : size + 62px;
+    property <length> card-h: mix ? size + 32px : video ? size * 9 / 16 + 44px : size + 62px;
     height: items.length == 0 ? 0 : 42px + card-h + 40px;
     visible: items.length > 0;
     clip: true;
@@ -280,12 +350,20 @@ export component Shelf inherits Rectangle {
         animate shift { duration: App.motion && root.animate ? 300ms : 0ms; easing: ease-out; }
         // Первая карточка на виду, и во время прокрутки тоже.
         property <int> from: clamp(floor(-shift / (root.size + root.gap)), 0, max(0, root.items.length - 1));
-        for k in min(root.items.length - row.from, root.fit + 2): CardTile {
+        for k in root.video ? 0 : min(root.items.length - row.from, root.fit + 2): CardTile {
             property <int> i: row.from + k;
             x: row.shift + i * (root.size + root.gap);
             y: 0;
             size: root.size;
             mix: root.mix;
+            item: root.items[i];
+            clicked => { App.open-card(root.block, i); }
+        }
+        for k in root.video ? min(root.items.length - row.from, root.fit + 2) : 0: ClipTile {
+            property <int> i: row.from + k;
+            x: row.shift + i * (root.size + root.gap);
+            y: 0;
+            size: root.size;
             item: root.items[i];
             clicked => { App.open-card(root.block, i); }
         }

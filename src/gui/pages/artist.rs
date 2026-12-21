@@ -65,6 +65,8 @@ impl Ctx {
                 app.set_ar_release(self.card_model("ar-release", a.release.as_slice(), 204.0));
                 app.set_ar_studio(self.card_model("ar-studio", &a.studio, 191.0));
                 app.set_ar_albums(self.card_model("ar-albums", &a.albums, 191.0));
+                let clips: Vec<_> = a.clips.iter().map(yamusic_core::api::clips::clip_card).collect();
+                app.set_ar_clips(self.card_model("ar-clips", &clips, 300.0));
                 app.set_ar_playlists(self.card_model("ar-playlists", &a.playlists, 191.0));
                 app.set_ar_compilations(self.card_model("ar-compilations", &a.compilations, 191.0));
                 app.set_ar_similar(self.card_model("ar-similar", &a.similar, 191.0));

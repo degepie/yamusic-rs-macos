@@ -97,6 +97,7 @@ export component ClassicArtist inherits Rectangle {
                 }
             }
             if App.ar-albums.length > 0: CardShelf { title: T.t("Популярные альбомы"); block: "ar-albums"; items: App.ar-albums; cols: root.cols; }
+            if App.ar-clips.length > 0: CardShelf { title: T.t("Клипы"); block: "ar-clips"; items: App.ar-clips; cols: root.cols; }
             if App.ar-compilations.length > 0: CardShelf { title: T.t("Сборники"); block: "ar-compilations"; items: App.ar-compilations; cols: root.cols; }
             if App.ar-similar.length > 0: CardShelf { title: T.t("Похожие"); block: "ar-similar"; items: App.ar-similar; cols: root.cols; }
         }
