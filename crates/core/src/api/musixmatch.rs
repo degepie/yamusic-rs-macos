@@ -585,6 +585,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Токен один на процесс, а тесты идут параллельно: кто его меняет, держит замок.
+    static TOKEN_LOCK: Mutex<()> = Mutex::new(());
+
     fn meta(title: &str, artists: &[&str], d: u32) -> Meta {
         Meta { id: "1".into(), title: title.into(), artists: artists.iter().map(|s| s.to_string()).collect(), album: String::new(), duration_s: d }
     }
@@ -695,6 +698,7 @@ mod tests {
 
     #[test]
     fn token_from_cookie() {
+        let _token = TOKEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let json = r#"{"tokens":{"mxm-com-v1.0":"aaa","mxm-pro-android-v1.0":"2612bbb"},"version":1}"#;
         assert_eq!(extract_token(json), "2612bbb");
         assert_eq!(extract_token("%7B%22tokens%22%3A%7B%22mxm-pro-android-v1.0%22%3A%222612ccc%22%7D%7D"), "2612ccc");
@@ -709,6 +713,7 @@ mod tests {
 
     #[test]
     fn token_state() {
+        let _token = TOKEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_token("   ");
         assert!(!has_token());
         set_token(&"0".repeat(56));
