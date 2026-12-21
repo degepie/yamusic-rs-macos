@@ -363,15 +363,16 @@ pub(super) fn apply_mode(ui: &AppWindow, lite: bool) {
 
 #[cfg(target_os = "macos")]
 thread_local! {
-    /// Где было окно, когда его закрыли (и удалили).
-    static CLOSED_AT: Cell<Option<Spot>> = const { Cell::new(None) };
+    /// Куда поставить созданное окно: место при прошлом выходе или до закрытия. Раньше нельзя:
+    /// место на соседнем мониторе AppKit при создании окна не принимает и ставит его на главный.
+    pub(super) static PLACE_AT: Cell<Option<Spot>> = const { Cell::new(None) };
 }
 
 #[cfg(target_os = "macos")]
 fn restore_window_mode(ui: &AppWindow) {
     let app = ui.global::<App>();
     let w = ui.window();
-    if let Some(p) = CLOSED_AT.take() {
+    if let Some(p) = PLACE_AT.take() {
         w.set_position(p);
     }
     if app.get_mini() {
@@ -1016,7 +1017,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                     // Окно после скрытия удаляется: место и размер запоминаем, пока оно есть.
                     save_places(&ui, &pl);
                     // Новое окно Slint ставит в центр экрана: место вернёт `restore_window_mode`.
-                    CLOSED_AT.set(window_pos(ui.window()));
+                    PLACE_AT.set(window_pos(ui.window()));
                     sys::hide(ui.window());
                     sys::trim_memory();
                     return;
