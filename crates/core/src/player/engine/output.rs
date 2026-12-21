@@ -13,7 +13,7 @@ use crate::audio::output::Output;
 use crate::config::log;
 use crate::player::{Loudness, Repeat};
 
-use super::{Engine, End, RELEASE_AFTER_PAUSE};
+use super::{Engine, End};
 
 /// Имя выхода Windows по умолчанию.
 #[cfg(windows)]
@@ -71,10 +71,6 @@ const STALL_LIMIT: Duration = Duration::from_secs(3);
 
 /// Если выход снова сломался быстрее этого, не переоткрываем его, а ставим паузу до Play.
 const BROKEN_AGAIN: Duration = Duration::from_secs(30);
-
-pub(super) fn should_release(paused_at: Option<Instant>, now: Instant) -> bool {
-    paused_at.is_some_and(|at| now.saturating_duration_since(at) >= RELEASE_AFTER_PAUSE)
-}
 
 impl Engine {
     pub(super) fn sink(&self) -> Option<&Sink> {
@@ -149,21 +145,13 @@ impl Engine {
     }
 
     /// Закрывает выход, запомнив позицию: `resume` откроет его снова через `restore_at`.
+    /// Только Android: на компьютере выход на паузе держится открытым, чтобы Play звучал сразу.
+    #[cfg(any(target_os = "android", test))]
     pub(super) fn release_output(&mut self) {
         if self.loaded {
             self.held_pos = Some(self.pos());
         }
         self.audio = None;
-    }
-
-    /// На паузе дольше `RELEASE_AFTER_PAUSE` отпускает устройство (на Android оно отпускается сразу).
-    pub(super) fn release_idle_output(&mut self) {
-        let now = Instant::now();
-        self.paused_at = (self.paused && self.audio.is_some()).then(|| self.paused_at.unwrap_or(now));
-        if should_release(self.paused_at, now) {
-            self.paused_at = None;
-            self.release_output();
-        }
     }
 
     pub(super) fn pos(&self) -> f32 {
