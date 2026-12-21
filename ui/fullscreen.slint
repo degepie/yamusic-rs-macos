@@ -1,7 +1,7 @@
 // Полноэкранный плеер: обложка, очередь и синхронный текст песни.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label, VolumeBar } from "widgets.slint";
 import { T, App } from "state.slint";
 import { TrackItem } from "models.slint";
 import { ProviderLabel, SyncLyrics, TranslateButton } from "lyrics.slint";
@@ -98,6 +98,14 @@ component QueueRow inherits Rectangle {
         size: 20px;
         colorize: #ffffff80;
         TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.like(); } }
+    }
+    if current: Icon {
+        x: parent.width - 120px;
+        y: 18px;
+        source: App.disliked ? Icons.disliked : Icons.dislike;
+        size: 20px;
+        colorize: #ffffff80;
+        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.dislike(); } }
     }
     Label {
         x: parent.width - 8px - self.width;
@@ -196,20 +204,38 @@ component Poster inherits Rectangle {
                 ink: App.repeat > 0 ? Theme.controls-color-primary-default-enabled : #ffffff80;
                 clicked => { App.cycle-repeat(); }
             }
+            // Громкость между транспортом и нижним рядом: значок выключает звук, полоску можно тянуть.
+            RoundButton {
+                x: 60px;
+                y: 256px;
+                size: 40px;
+                icon: App.volume <= 0 ? Icons.volume-off : Icons.volume;
+                icon-size: 20px;
+                ink: #ffffff80;
+                clicked => { App.toggle-mute(); }
+            }
+            VolumeBar {
+                x: 112px;
+                y: 264px;
+                width: 228px;
+                rail: #ffffff33;
+            }
             RoundButton {
                 x: 16px;
                 y: 320px;
                 icon: Icons.more-m;
                 clicked => { App.open-track-menu(self.absolute-position.x + 32px, self.absolute-position.y); }
             }
+            // Нижний ряд — четыре кнопки с равными промежутками: «…», текст, дизлайк, лайк.
             RoundButton {
-                x: 168px;
+                x: 117px;
                 y: 320px;
                 icon: Icons.lyrics-m;
                 enabled: App.has-lyrics;
                 ink: App.fs-mode == 2 ? #ffffff : #ffffff80;
                 clicked => { App.fs-mode = App.fs-mode == 2 ? 0 : 2; }
             }
+            RoundButton { x: 219px; y: 320px; icon: App.disliked ? Icons.m-disliked : Icons.m-dislike; clicked => { App.dislike(); } }
             RoundButton { x: 320px; y: 320px; icon: App.liked ? Icons.liked-m : Icons.like-m; clicked => { App.like(); } }
         }
         }

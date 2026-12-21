@@ -1,7 +1,7 @@
 // Нижний плеер.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey, Label } from "widgets.slint";
+import { Icons, Icon, BarButton, VolumeBar, Cover, ArtistLinks, ExplicitMark, FadeOnKey, Label } from "widgets.slint";
 import { App, T } from "state.slint";
 import { VolumePopup } from "popups.slint";
 
@@ -342,7 +342,7 @@ export component MiniPlayer inherits Rectangle {
         TransportButton { x: parent.width - 48px; y: 28px; icon: Icons.next-small; icon-size: 20px; enabled: on; clicked => { App.next(); } }
 
         // Громкость при наведении: значок выключает звук, полоску можно тянуть.
-        if ta.has-hover || vol-ta.pressed: BarButton {
+        if ta.has-hover || vol-bar.pressed: BarButton {
             x: parent.width - 172px;
             y: 2px;
             width: 24px;
@@ -352,36 +352,11 @@ export component MiniPlayer inherits Rectangle {
             icon-size: 16px;
             clicked => { App.toggle-mute(); }
         }
-        Rectangle {
+        vol-bar := VolumeBar {
             x: parent.width - 144px;
             y: 2px;
             width: 80px;
-            height: 24px;
-            visible: ta.has-hover || vol-ta.pressed;
-            property <float> v: max(0, min(1, App.volume));
-            Rectangle { y: 10px; height: 4px; border-radius: 2px; background: #ffffff33; }
-            Rectangle { x: 0; y: 10px; width: parent.width * v; height: 4px; border-radius: 2px; background: #ffffffcc; }
-            Rectangle {
-                x: parent.width * v - 5px;
-                y: 7px;
-                width: 10px;
-                height: 10px;
-                border-radius: 5px;
-                background: vol-ta.has-hover || vol-ta.pressed ? Theme.controls-color-primary-default-enabled : #ffffff;
-            }
-            vol-ta := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down {
-                        App.set-volume(max(0, min(1, self.mouse-x / self.width)));
-                    }
-                }
-                moved => {
-                    if self.pressed {
-                        App.set-volume(max(0, min(1, self.mouse-x / self.width)));
-                    }
-                }
-            }
+            visible: ta.has-hover || self.pressed;
         }
         // Текст песни: из плашки в обычное окно с открытой панелью текста. Своих кнопок «развернуть» и «закрыть»
         // у плашки нет: разворачивает двойной щелчок, закрывают ⌘W/⌘Q, Dock и трей.

@@ -343,6 +343,47 @@ export component BarButton inherits Rectangle {
     }
 }
 
+// Горизонтальный ползунок громкости: тянуть, щёлкнуть в нужное место, колёсико — шаг громкости.
+export component VolumeBar inherits Rectangle {
+    in property <brush> rail: #ffffff33;
+    in property <brush> fill: #ffffffcc;
+    in property <brush> knob: #ffffff;
+    in property <brush> knob-active: Theme.controls-color-primary-default-enabled;
+    out property <bool> active: ta.has-hover || ta.pressed;
+    out property <bool> pressed: ta.pressed;
+    property <float> v: max(0, min(1, App.volume));
+    height: 24px;
+    Rectangle { y: 10px; height: 4px; border-radius: 2px; background: root.rail; }
+    Rectangle { x: 0; y: 10px; width: parent.width * v; height: 4px; border-radius: 2px; background: root.fill; }
+    Rectangle {
+        x: parent.width * v - 5px;
+        y: 7px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: root.active ? root.knob-active : root.knob;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+            }
+        }
+        moved => {
+            if self.pressed {
+                App.set-volume(max(0, min(1, self.mouse-x / self.width)));
+            }
+        }
+        scroll-event(e) => {
+            // Горизонталь — перелистывание треков, вертикаль — громкость.
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
+            App.set-volume(App.wheel-volume(e.delta-y));
+            accept
+        }
+    }
+}
+
 // Подсказка поверх всего окна: появляется, если курсор задержался на месте.
 export component TipLayer inherits Rectangle {
     property <string> pending: App.tip;

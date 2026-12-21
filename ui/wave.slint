@@ -48,6 +48,7 @@ component GlassButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
             if !root.scroll-volume {
                 return reject;
             }
@@ -593,6 +594,11 @@ export component WavePage inherits Rectangle {
         x: wheel-w;
         width: root.width - wheel-w;
         double-clicked => { App.open-fullscreen(0); }
+        // Двухпальцевый свайп по горизонтали листает треки; вертикаль не трогаем.
+        scroll-event(e) => {
+            if App.swipe-tracks(e.delta-x / 1px, e.delta-y / 1px) { return accept; }
+            reject
+        }
     }
 
     // Колесо вайбов: бесконечная лента, крутится колёсиком мыши.
