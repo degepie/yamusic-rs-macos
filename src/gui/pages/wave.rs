@@ -585,6 +585,11 @@ impl Ctx {
             v.visible = Some(visible);
             handle.send(Msg::Visible(visible));
         }
+        let fps = if crate::gui::shell::aside() { crate::vibe::FPS_ASIDE } else { crate::vibe::FPS };
+        if v.fps != Some(fps) {
+            v.fps = Some(fps);
+            handle.send(Msg::Fps(fps));
+        }
         if v.mounted != mounted {
             v.mounted = mounted;
             handle.send(Msg::Mount(mounted));

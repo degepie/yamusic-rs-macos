@@ -37,6 +37,7 @@ pub(super) struct VibeAnim {
     pub handle: Option<crate::vibe::Vibe>,
     pub mounted: bool,
     pub visible: Option<bool>,
+    pub fps: Option<u64>,
     pub playing: Option<bool>,
     pub palette: Option<crate::vibe::Palette>,
     /// Трек и был ли он лайкнут: лайк того же трека — вспышка, как у оригинала.

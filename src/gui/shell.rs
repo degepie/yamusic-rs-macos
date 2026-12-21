@@ -85,8 +85,8 @@ thread_local! {
     pub(in crate::gui) static OCCLUDED: Cell<bool> = const { Cell::new(false) };
     /// Окно активно (winit `Focused`).
     static FOCUSED: Cell<bool> = const { Cell::new(true) };
-    /// Окно с фокусом, или фокус ушёл на другой монитор. Иначе пятно «Моей волны» и прогресс
-    /// замирают: окно за полупрозрачным чужим система перекрытым не считает, и оно
+    /// Окно с фокусом, или фокус ушёл на другой монитор. Иначе пятно «Моей волны»
+    /// замирает: окно за полупрозрачным чужим система перекрытым не считает, и оно
     /// рисовало ~27 кадров/с впустую. Обновляется в `retime_tick`.
     pub(in crate::gui) static LIVE: Cell<bool> = const { Cell::new(true) };
     /// Обычное окно уже показывали: на маленьком экране развёрнутым открывается только первое.
@@ -199,10 +199,18 @@ pub(super) fn retime_tick(fast: bool, _w: &slint::Window) {
     apply_tick();
 }
 
-/// Быстрый тик, только пока он нужен и (на macOS) окно живое (`LIVE`).
+/// Окно видно, но фокус на другом мониторе: анимации идут реже. Только macOS.
+pub(in crate::gui) fn aside() -> bool {
+    #[cfg(target_os = "macos")]
+    return LIVE.get() && !FOCUSED.get();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Быстрый тик, только пока он нужен и (на macOS) окно с фокусом.
 fn apply_tick() {
     #[cfg(target_os = "macos")]
-    let fast = TICK_WANTED.get() && LIVE.get();
+    let fast = TICK_WANTED.get() && FOCUSED.get();
     #[cfg(not(target_os = "macos"))]
     let fast = TICK_WANTED.get();
     if UI_TICK_FAST.replace(fast) != fast {

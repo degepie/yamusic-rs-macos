@@ -28,7 +28,10 @@ pub const RES: usize = SIZE / 2;
 /// `desktopScale`: во сколько раз сцена меньше холста.
 pub(crate) const SCALE: f32 = 0.35;
 /// Частота тикера воркера.
-const FPS: u64 = 25;
+pub const FPS: u64 = 25;
+/// То же, когда смотрят не на плеер: фокус на другом мониторе (`gui::shell::aside`). На айпад по
+/// Sidecar каждый кадр ещё сжимается в видео и уходит по сети — система тратит больше шейдера.
+pub const FPS_ASIDE: u64 = 15;
 /// `.VibeWidgetAnimation_root_visible { opacity: .8 }`.
 const OPACITY: f32 = 0.8;
 /// `transition: opacity 1s ease-in-out`.
@@ -802,6 +805,8 @@ pub enum Msg {
     Mount(bool),
     /// Окно видно или свёрнуто: `enable` и `disable` оригинала.
     Visible(bool),
+    /// Кадров в секунду: [`FPS`] или [`FPS_ASIDE`].
+    Fps(u64),
     Playing(bool),
     Like,
     Palette(Palette),
@@ -881,7 +886,7 @@ fn run(rx: Receiver<Msg>, busy: Arc<AtomicBool>, gpu: Arc<AtomicBool>, emit: imp
     let mut fallback = false;
     // Пятно на паузе пришло к покою и последний кадр уже отдан: новых не нужно.
     let mut rested = false;
-    let frame = Duration::from_millis(1000 / FPS);
+    let mut frame = Duration::from_millis(1000 / FPS);
     // Часы воркера в миллисекундах: по ним идут отложенные шаги лайка.
     let clock = Instant::now();
     let ms = |t: Instant| t.duration_since(clock).as_secs_f64() * 1000.0;
@@ -940,6 +945,7 @@ fn run(rx: Receiver<Msg>, busy: Arc<AtomicBool>, gpu: Arc<AtomicBool>, emit: imp
                     mounted = on;
                 }
                 Msg::Visible(on) => visible = on,
+                Msg::Fps(n) => frame = Duration::from_millis(1000 / n),
                 Msg::Playing(on) => {
                     playing = on;
                     if on {
