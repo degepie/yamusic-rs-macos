@@ -83,9 +83,12 @@ fn full_repaint(ui: &AppWindow) {
 thread_local! {
     /// Окно перекрыто/свёрнуто/скрыто (winit `Occluded`).
     pub(in crate::gui) static OCCLUDED: Cell<bool> = const { Cell::new(false) };
-    /// Окно активно (winit `Focused`). Без фокуса пятно «Моей волны» и прогресс замирают: окно за
-    /// полупрозрачным чужим система перекрытым не считает, и оно рисовало ~27 кадров/с впустую.
-    pub(in crate::gui) static FOCUSED: Cell<bool> = const { Cell::new(true) };
+    /// Окно активно (winit `Focused`).
+    static FOCUSED: Cell<bool> = const { Cell::new(true) };
+    /// Окно с фокусом, или фокус ушёл на другой монитор. Иначе пятно «Моей волны» и прогресс
+    /// замирают: окно за полупрозрачным чужим система перекрытым не считает, и оно
+    /// рисовало ~27 кадров/с впустую. Обновляется в `retime_tick`.
+    pub(in crate::gui) static LIVE: Cell<bool> = const { Cell::new(true) };
 }
 
 thread_local! {
@@ -187,15 +190,17 @@ thread_local! {
 }
 
 /// Переключить частоту тика; таймер перезапускается, только когда режим сменился.
-pub(super) fn retime_tick(fast: bool) {
+pub(super) fn retime_tick(fast: bool, _w: &slint::Window) {
     TICK_WANTED.set(fast);
+    #[cfg(target_os = "macos")]
+    LIVE.set(FOCUSED.get() || sys::focus_on_other_screen(_w));
     apply_tick();
 }
 
-/// Быстрый тик, только пока он нужен и (на macOS) окно активно.
+/// Быстрый тик, только пока он нужен и (на macOS) окно живое (`LIVE`).
 fn apply_tick() {
     #[cfg(target_os = "macos")]
-    let fast = TICK_WANTED.get() && FOCUSED.get();
+    let fast = TICK_WANTED.get() && LIVE.get();
     #[cfg(not(target_os = "macos"))]
     let fast = TICK_WANTED.get();
     if UI_TICK_FAST.replace(fast) != fast {
@@ -1015,7 +1020,11 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             WindowEvent::Occluded(o) => OCCLUDED.set(*o),
             WindowEvent::Focused(f) => {
                 FOCUSED.set(*f);
-                apply_tick();
+                // Потерю фокуса разберёт ближайший тик: экран нового активного окна ещё не известен.
+                if *f {
+                    LIVE.set(true);
+                    apply_tick();
+                }
             }
             _ => {}
         }

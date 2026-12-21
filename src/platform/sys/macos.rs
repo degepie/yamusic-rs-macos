@@ -77,15 +77,21 @@ fn titlebar_double_click() {
     std::mem::forget(monitor);
 }
 
+/// Вид AppKit, в который рисует окно Slint; `None`, пока окна winit нет.
+fn with_view<R>(w: &slint::Window, f: impl FnOnce(&objc2_app_kit::NSView) -> R) -> Option<R> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    w.with_winit_window(|ww| {
+        let RawWindowHandle::AppKit(h) = ww.window_handle().ok()?.as_raw() else { return None };
+        Some(f(unsafe { h.ns_view.cast().as_ref() }))
+    })
+    .flatten()
+}
+
 /// Родная рамка: прозрачный заголовок, контент под ним, «светофор» поверх. winit при каждом
 /// включении рамки собирает маску стиля заново, поэтому вызывать и после set_decorations(true).
 pub fn native_titlebar(w: &slint::Window) {
-    use objc2_app_kit::{NSView, NSWindowStyleMask, NSWindowTitleVisibility};
-    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    w.with_winit_window(|ww| {
-        let Ok(handle) = ww.window_handle() else { return };
-        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
-        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+    use objc2_app_kit::{NSWindowStyleMask, NSWindowTitleVisibility};
+    with_view(w, |view| {
         let Some(win) = view.window() else { return };
         let mask = win.styleMask();
         if !mask.contains(NSWindowStyleMask::Titled) {
@@ -105,14 +111,9 @@ pub fn native_titlebar(w: &slint::Window) {
 pub fn smooth_resize(w: &slint::Window) {
     use objc2::msg_send;
     use objc2::runtime::{AnyClass, AnyObject};
-    use objc2_app_kit::NSView;
     use objc2_foundation::{NSArray, NSString};
-    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let Some(metal) = AnyClass::get(c"CAMetalLayer") else { return };
-    w.with_winit_window(|ww| {
-        let Ok(handle) = ww.window_handle() else { return };
-        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
-        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+    with_view(w, |view| {
         unsafe {
             let layer: *mut AnyObject = msg_send![view, layer];
             if layer.is_null() {
@@ -143,12 +144,8 @@ pub fn smooth_resize(w: &slint::Window) {
 /// окна за углами и тень по скруглению. `false` возвращает обычное прямоугольное окно.
 pub fn mini_corners(w: &slint::Window, on: bool) {
     use objc2::msg_send;
-    use objc2_app_kit::{NSColor, NSView};
-    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    w.with_winit_window(|ww| {
-        let Ok(handle) = ww.window_handle() else { return };
-        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
-        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+    use objc2_app_kit::NSColor;
+    with_view(w, |view| {
         let Some(win) = view.window() else { return };
         view.setWantsLayer(true);
         let radius: f64 = if on { 12.0 } else { 0.0 };
@@ -181,10 +178,9 @@ thread_local! {
 pub fn mini_blur(w: &slint::Window, on: bool) {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{
-        NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+        NSAutoresizingMaskOptions, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
         NSVisualEffectView, NSWindowOrderingMode,
     };
-    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     if let Some(old) = MINI_BLUR.take() {
         old.removeFromSuperview();
     }
@@ -192,10 +188,7 @@ pub fn mini_blur(w: &slint::Window, on: bool) {
         return;
     }
     let Some(mtm) = MainThreadMarker::new() else { return };
-    w.with_winit_window(|ww| {
-        let Ok(handle) = ww.window_handle() else { return };
-        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
-        let view: &NSView = unsafe { h.ns_view.cast().as_ref() };
+    with_view(w, |view| {
         let Some(frame_view) = (unsafe { view.superview() }) else { return };
         let blur = NSVisualEffectView::initWithFrame(mtm.alloc(), view.frame());
         blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
@@ -393,13 +386,40 @@ pub fn reveal_file(path: &str) {
     }
 }
 
-/// Экран 13 дюймов и меньше: MacBook Air 13,3″ — 1440 точек в ширину, 13,6″ — 1470. Обычное окно
-/// там и так почти во весь экран, поэтому оно открывается развёрнутым.
+/// Экран 13 дюймов и меньше (MacBook Air: 13,3″ и 13,6″). Обычное окно там и так почти во весь
+/// экран, поэтому оно открывается развёрнутым. Размер физический: в точках он зависит от
+/// выбранного масштаба (тот же 13,3″ бывает 1440 и 1680 в ширину).
 pub fn small_screen() -> bool {
+    use objc2::{msg_send, runtime::AnyObject, MainThreadMarker};
+    use objc2_app_kit::NSScreen;
+    use objc2_core_foundation::CGSize;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGDisplayScreenSize(display: u32) -> CGSize;
+    }
+    let Some(screen) = MainThreadMarker::new().and_then(NSScreen::mainScreen) else { return false };
+    let mm = unsafe {
+        let info: *mut AnyObject = msg_send![&*screen, deviceDescription];
+        let key = objc2_foundation::NSString::from_str("NSScreenNumber");
+        let number: *mut AnyObject = msg_send![info, objectForKey: &*key];
+        if number.is_null() {
+            return false;
+        }
+        let id: u32 = msg_send![number, unsignedIntValue];
+        CGDisplayScreenSize(id)
+    };
+    // Монитор без данных о размере отдаёт нули.
+    let inches = mm.width.hypot(mm.height) / 25.4;
+    inches > 0.0 && inches < 13.8
+}
+
+/// Фокус клавиатуры на другом мониторе, чем окно: `mainScreen` — экран активного окна любого
+/// приложения. Скрытое окно экрана не имеет.
+pub fn focus_on_other_screen(w: &slint::Window) -> bool {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSScreen;
-    let Some(mtm) = MainThreadMarker::new() else { return false };
-    NSScreen::mainScreen(mtm).is_some_and(|s| s.frame().size.width <= 1470.0)
+    let Some(active) = MainThreadMarker::new().and_then(NSScreen::mainScreen) else { return false };
+    with_view(w, |view| view.window()?.screen()).flatten().is_some_and(|own| own.frame() != active.frame())
 }
 
 pub fn trim_memory() {

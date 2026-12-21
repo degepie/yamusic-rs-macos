@@ -545,9 +545,9 @@ impl Ctx {
             w.with_winit_window(|ww| ww.is_minimized()).flatten().unwrap_or(false)
         };
         // macOS: Occluded(true) приходит и при сворачивании, и при скрытии крестиком. Без фокуса
-        // пятно тоже замирает на последнем кадре (FOCUSED).
+        // на том же мониторе пятно тоже замирает на последнем кадре (LIVE).
         #[cfg(target_os = "macos")]
-        let shown = shown && !crate::gui::shell::OCCLUDED.get() && crate::gui::shell::FOCUSED.get();
+        let shown = shown && !crate::gui::shell::OCCLUDED.get() && crate::gui::shell::LIVE.get();
         let visible = sys::created(w) && shown && !app.get_fullscreen() && !app.get_mini();
         app.set_vibe_anim(on);
         if !mounted && self.st.borrow().wave.vibe.handle.is_none() {
