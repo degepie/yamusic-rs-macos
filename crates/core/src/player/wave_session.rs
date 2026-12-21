@@ -121,7 +121,11 @@ pub(super) struct Resume {
 }
 
 pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
-    let p = crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id())?;
+    resume_from(api, crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id())?)
+}
+
+/// То же по уже известному состоянию: так игра возвращается с другого устройства.
+pub(super) fn resume_from(api: &Api, p: crate::api::ynison::Playing) -> Res<Option<Resume>> {
     let Some(current) = p.track_id() else { return Ok(None) };
     // Волна дальше подберёт треки сама, из её очереди нужен только текущий.
     let ids = if p.entity_type == "RADIO" { vec![current.to_string()] } else { p.track_ids.clone() };
@@ -155,6 +159,19 @@ pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
         _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },
     };
     Ok(Some(Resume { source, tracks, index, position: p.progress_ms as f32 / 1000.0 }))
+}
+
+/// Как источник называется в Ynison: тип и id.
+pub(super) fn entity_of(source: &Source, uid: &str) -> (&'static str, String) {
+    match source {
+        Source::Wave => ("RADIO", WAVE.to_string()),
+        Source::Seed { station, .. } => ("RADIO", station.clone()),
+        Source::List { kind: ListKind::Playlist, id, .. } => ("PLAYLIST", id.clone()),
+        Source::List { kind: ListKind::Likes, .. } => ("PLAYLIST", format!("{uid}:3")),
+        Source::List { kind: ListKind::Album, id, .. } => ("ALBUM", id.clone()),
+        Source::List { kind: ListKind::Artist, id, .. } => ("ARTIST", id.clone()),
+        Source::List { kind: ListKind::Tracks, .. } => ("VARIOUS", String::new()),
+    }
 }
 
 #[derive(Default)]
@@ -465,15 +482,7 @@ impl WaveTracker {
         position: f32,
     ) -> Option<crate::api::ynison::Now> {
         let current = q.current.as_ref()?;
-        let (entity_type, entity_id) = match &q.source {
-            Source::Wave => ("RADIO", WAVE.to_string()),
-            Source::Seed { station, .. } => ("RADIO", station.clone()),
-            Source::List { kind: ListKind::Playlist, id, .. } => ("PLAYLIST", id.clone()),
-            Source::List { kind: ListKind::Likes, .. } => ("PLAYLIST", format!("{uid}:3")),
-            Source::List { kind: ListKind::Album, id, .. } => ("ALBUM", id.clone()),
-            Source::List { kind: ListKind::Artist, id, .. } => ("ARTIST", id.clone()),
-            Source::List { kind: ListKind::Tracks, .. } => ("VARIOUS", String::new()),
-        };
+        let (entity_type, entity_id) = entity_of(&q.source, uid);
         let (tracks, index): (Vec<&Track>, usize) = match &q.list {
             Some(l) => match l.all.iter().position(|t| t.id == current.id) {
                 Some(i) => (l.all.iter().collect(), i),

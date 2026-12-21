@@ -2,7 +2,8 @@ use super::*;
 use super::loading::load_track;
 use crate::player::queue::ListPlay;
 use crate::player::wave_session::Resume;
-use crate::player::{After, Player};
+use crate::player::remote::{Event, Link};
+use crate::player::{After, Player, RemoteLink};
 use std::collections::VecDeque;
 use std::io::Cursor;
 
@@ -371,4 +372,386 @@ fn play_before_ynison_answer_starts_the_restored_track() {
     assert_eq!(e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
     assert!(!e.paused);
     assert!(!e.resume_pending);
+}
+
+/// Пульт: движок со «связью» в виде канала. Что ушло бы в сокет — в `sent`, фоновые задачи (`/plays`, фидбек) — в `jobs`.
+struct Rig {
+    e: Engine,
+    sent: mpsc::Receiver<serde_json::Value>,
+    jobs: mpsc::Receiver<Job>,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        let (bg, jobs) = mpsc::channel();
+        e.bg = bg;
+        e.api = Some(Api::new(""));
+        e.uid = "account".into();
+        let (link, sent) = Link::detached(1);
+        e.link = Some(link);
+        e.link_seq = 1;
+        e.remote_id = "me-r".into();
+        e.devices_open = true;
+        let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Local", "durationMs": 100_000})).unwrap();
+        e.q.current = Some(track.clone());
+        e.wave.begin_listen(&e.q.source, "account", &track, true, false);
+        Rig { e, sent, jobs }
+    }
+
+    fn state(&mut self, active: Option<&str>, paused: bool) {
+        let item = |id: &str| serde_json::json!({ "playable_id": id, "playable_type": "TRACK", "title": format!("t{id}") });
+        let device = |id: &str, volume: f64, steps: u32, offline: bool| {
+            serde_json::json!({
+                "info": { "device_id": id, "title": format!("Устройство {id}"), "type": "IOS" },
+                "capabilities": { "can_be_player": true, "volume_granularity": steps },
+                "volume_info": { "volume": volume },
+                "is_offline": offline,
+            })
+        };
+        let mut devices = vec![device("me-r", 0.0, 0, false), device("phone", 0.5, 20, false), device("tv", 0.1, 0, true)];
+        if active == Some("gone") {
+            devices.remove(1);
+        }
+        let state = serde_json::json!({
+            "player_state": {
+                "status": { "paused": paused, "progress_ms": 10_000, "duration_ms": 200_000, "playback_speed": 1.0 },
+                "player_queue": {
+                    "entity_type": "PLAYLIST", "entity_id": "1:2", "current_playable_index": 1,
+                    "playable_list": [item("1"), item("2"), item("3"), item("4")],
+                },
+            },
+            "devices": devices,
+            "active_device_id_optional": active,
+        });
+        let st = crate::api::ynison::parse_state(&state, &["me-r"]).unwrap();
+        self.e.handle(Msg::Remote { link: 1, event: Event::State(Box::new(st)) });
+    }
+
+    fn cmd(&mut self, c: Cmd) {
+        self.e.handle(Msg::Cmd(c));
+    }
+
+    fn drain(&self) -> Vec<serde_json::Value> {
+        self.sent.try_iter().collect()
+    }
+
+    /// Устройство «phone» играет, мы им управляем.
+    fn controlling() -> Rig {
+        let mut r = Rig::new();
+        r.state(Some("phone"), false);
+        r.cmd(Cmd::PlayOn(Some("phone".into())));
+        r.e.sync();
+        assert!(r.e.remote.is_some());
+        r
+    }
+}
+
+fn action(msg: &serde_json::Value) -> &str {
+    ["update_active_device", "update_playing_status", "update_player_state", "update_volume_info"]
+        .into_iter()
+        .find(|k| msg.get(*k).is_some())
+        .expect("неизвестное сообщение")
+}
+
+#[test]
+fn device_list_follows_the_open_list_and_ignores_foreign_links() {
+    let mut r = Rig::new();
+    r.e.handle(Msg::Remote { link: 99, event: Event::Offline });
+    assert_eq!(r.e.sh().remote_link, RemoteLink::Off, "чужое соединение не слушаем");
+    r.state(None, true);
+    {
+        let s = r.e.sh();
+        assert_eq!(s.remote_link, RemoteLink::Online);
+        let names: Vec<_> = s.devices.iter().map(|d| d.title.as_str()).collect();
+        assert_eq!(names, ["Устройство phone", "Устройство tv"], "себя в списке нет");
+        assert!(s.remote.is_none());
+    }
+    r.e.handle(Msg::Remote { link: 1, event: Event::Offline });
+    assert_eq!(r.e.sh().remote_link, RemoteLink::Retrying);
+    r.cmd(Cmd::Devices(false));
+    assert!(r.e.link.is_none() && r.e.snap.is_none(), "список закрыт — соединения нет");
+    let s = r.e.sh();
+    assert!(s.devices.is_empty() && s.remote_link == RemoteLink::Off);
+}
+
+#[test]
+fn without_remote_control_commands_stay_local() {
+    let mut r = Rig::new();
+    r.state(Some("phone"), false);
+    r.e.paused = false;
+    r.cmd(Cmd::PlayPause);
+    assert!(r.e.paused, "пауза применилась здесь");
+    r.cmd(Cmd::Next);
+    assert!(r.drain().is_empty(), "устройству ничего не ушло");
+    assert!(r.jobs.try_recv().is_ok(), "локальный пропуск отчитался в /plays");
+}
+
+#[test]
+fn taking_over_a_playing_device_keeps_its_queue_and_shows_its_track() {
+    let mut r = Rig::new();
+    r.state(Some("phone"), false);
+    r.e.paused = false;
+    r.e.volume = 0.6;
+    r.cmd(Cmd::PlayOn(Some("phone".into())));
+    assert!(r.drain().is_empty(), "очередь устройства не трогаем");
+    assert!(r.e.paused, "здесь звук остановлен");
+    r.e.snap.as_mut().unwrap().at -= Duration::from_secs(5);
+    r.e.sync();
+    let s = r.e.sh().clone();
+    assert_eq!(s.remote, Some(crate::player::RemoteDevice { id: "phone".into(), title: "Устройство phone".into() }));
+    assert_eq!(s.track.as_ref().map(|t| t.title.as_str()), Some("t2"), "до ответа API — название из очереди");
+    assert!(s.playing && !s.paused && !s.loading);
+    assert!((s.position - 15.0).abs() < 0.5, "позиция досчитана от получения: {}", s.position);
+    assert_eq!(s.duration, 200.0);
+    assert_eq!(s.volume, 0.5);
+    assert_eq!(s.upcoming.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["3", "4"]);
+    assert_eq!(r.e.volume, 0.6, "громкость приложения не тронута");
+    assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"), "локальный трек остался");
+    drop(s);
+    r.cmd(Cmd::Devices(false));
+    assert!(r.e.link.is_some(), "пока управляем, соединение держится");
+}
+
+#[test]
+fn handing_over_the_local_queue_pauses_here_and_waits_for_the_device() {
+    let mut r = Rig::new();
+    r.state(None, true);
+    r.e.paused = false;
+    r.e.loaded = true;
+    r.cmd(Cmd::PlayOn(Some("phone".into())));
+    assert!(r.e.paused);
+    let msgs = r.drain();
+    assert_eq!(msgs.iter().map(action).collect::<Vec<_>>(), ["update_player_state", "update_active_device", "update_playing_status"]);
+    let queue = &msgs[0]["update_player_state"]["player_state"]["player_queue"];
+    assert_eq!(queue["playable_list"][0]["playable_id"], "7");
+    assert_eq!(msgs[1]["update_active_device"]["device_id_optional"], "phone");
+    assert_eq!(msgs[2]["update_playing_status"]["playing_status"]["paused"], false);
+    // Устройство ещё не стало активным: команды некуда слать, а Shared остаётся локальным.
+    r.cmd(Cmd::Next);
+    r.cmd(Cmd::Seek(5.0));
+    assert!(r.drain().is_empty());
+    r.e.sync();
+    assert!(r.e.sh().track.as_ref().is_none_or(|t| t.id != "2"), "чужой трек до ответа не показываем");
+    r.state(Some("phone"), false);
+    r.e.sync();
+    assert_eq!(r.e.sh().track.as_ref().map(|t| t.id.as_str()), Some("2"));
+    assert!(r.e.remote.as_ref().is_some());
+}
+
+#[test]
+fn silent_device_ends_remote_mode_after_the_wait() {
+    let mut r = Rig::new();
+    r.state(None, true);
+    r.cmd(Cmd::PlayOn(Some("phone".into())));
+    r.drain();
+    assert!(r.e.remote_deadline().is_some());
+    r.e.remote.as_mut().unwrap().expire();
+    r.e.check_remote();
+    assert!(r.e.remote.is_none() && r.e.paused);
+    assert!(r.e.sh().error.as_ref().unwrap().0.contains("не ответило"));
+}
+
+#[test]
+fn remote_commands_go_to_the_device_and_nothing_to_plays() {
+    let mut r = Rig::controlling();
+    r.cmd(Cmd::PlayPause);
+    r.e.sync();
+    assert!(r.e.sh().paused && !r.e.sh().playing, "пауза видна сразу, не после ответа");
+    r.cmd(Cmd::Resume);
+    r.cmd(Cmd::Resume);
+    r.cmd(Cmd::Next);
+    r.cmd(Cmd::Prev);
+    r.cmd(Cmd::Seek(30.0));
+    r.e.sync();
+    assert!((r.e.sh().position - 30.0).abs() < 0.5);
+    r.cmd(Cmd::Volume(0.83));
+    r.cmd(Cmd::Jump(1));
+    let msgs = r.drain();
+    let kinds: Vec<_> = msgs.iter().map(action).collect();
+    assert_eq!(
+        kinds,
+        ["update_playing_status", "update_playing_status", "update_player_state", "update_playing_status", "update_playing_status", "update_volume_info", "update_player_state"],
+        "лишний Resume ничего не шлёт, «назад» после 4 с — в начало трека"
+    );
+    assert_eq!(msgs[0]["update_playing_status"]["playing_status"]["paused"], true);
+    assert_eq!(msgs[1]["update_playing_status"]["playing_status"]["paused"], false);
+    assert_eq!(msgs[2]["update_player_state"]["player_state"]["player_queue"]["current_playable_index"], 2);
+    assert_eq!(msgs[3]["update_playing_status"]["playing_status"]["progress_ms"], 0);
+    assert_eq!(msgs[4]["update_playing_status"]["playing_status"]["progress_ms"], 30_000);
+    assert_eq!((msgs[5]["update_volume_info"]["device_id"].clone(), msgs[5]["update_volume_info"]["volume_info"]["volume"].clone()), ("phone".into(), 0.85.into()));
+    assert_eq!(msgs[6]["update_player_state"]["player_state"]["player_queue"]["current_playable_index"], 3);
+    assert!(r.jobs.try_recv().is_err(), "ни /plays, ни фидбека волны, ни прогресса");
+    assert!(r.e.paused && r.e.volume == 0.6 && r.e.audio.is_none());
+    assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
+    assert!(r.e.ynison_due.is_none());
+    r.e.publish();
+    assert!(r.jobs.try_recv().is_err(), "своё состояние не публикуем");
+}
+
+#[test]
+fn queue_edges_do_not_move_the_device() {
+    let mut r = Rig::controlling();
+    r.cmd(Cmd::Jump(5));
+    assert!(r.drain().is_empty(), "такой строки в очереди нет");
+    r.e.snap.as_mut().unwrap().st.index = Some(3);
+    r.cmd(Cmd::Next);
+    assert!(r.drain().is_empty());
+    assert!(r.e.sh().error.as_ref().unwrap().0.contains("ничего нет"));
+    r.e.snap.as_mut().unwrap().st.index = Some(0);
+    r.e.snap.as_mut().unwrap().st.progress_ms = 0;
+    r.cmd(Cmd::Prev);
+    let msgs = r.drain();
+    assert_eq!(msgs.len(), 1, "перед первым треком «назад» — в начало");
+    assert_eq!(msgs[0]["update_playing_status"]["playing_status"]["progress_ms"], 0);
+}
+
+#[test]
+fn a_new_list_replaces_the_queue_on_the_device() {
+    let mut r = Rig::controlling();
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 60_000})).unwrap();
+    let source = Source::List { kind: crate::player::ListKind::Album, id: "5".into(), title: "A".into() };
+    r.cmd(Cmd::PlayList { source, tracks: vec![t(10), t(11), t(12)], start: 1, after: After::Loop });
+    let msgs = r.drain();
+    assert_eq!(msgs.len(), 1);
+    let state = &msgs[0]["update_player_state"]["player_state"];
+    assert_eq!((state["player_queue"]["entity_type"].clone(), state["player_queue"]["entity_id"].clone()), ("ALBUM".into(), "5".into()));
+    assert_eq!(state["player_queue"]["current_playable_index"], 1);
+    assert_eq!(state["player_queue"]["playable_list"].as_array().unwrap().len(), 3);
+    assert_eq!(state["status"]["paused"], false);
+    assert!(r.e.q.list.is_none() && r.e.q.queue.is_empty(), "локальная очередь не тронута");
+}
+
+#[test]
+fn wave_is_started_here_and_the_device_is_stopped() {
+    let mut r = Rig::controlling();
+    r.cmd(Cmd::Wave(Source::Wave));
+    let msgs = r.drain();
+    assert_eq!(msgs.iter().map(action).collect::<Vec<_>>(), ["update_playing_status"]);
+    assert_eq!(msgs[0]["update_playing_status"]["playing_status"]["paused"], true);
+    assert!(r.e.remote.is_none() && r.e.sh().remote.is_none());
+    assert!(!r.e.paused, "волна начинается здесь");
+}
+
+#[test]
+fn losing_the_device_leaves_remote_mode_paused_here() {
+    for (event, what) in [("gone", "пропало"), ("tv", "недоступно")] {
+        let mut r = Rig::controlling();
+        r.drain();
+        if event == "gone" {
+            r.state(Some("gone"), false);
+        } else {
+            r.cmd(Cmd::PlayOn(Some("tv".into())));
+            assert!(r.e.sh().error.as_ref().unwrap().0.contains(what));
+            assert!(r.e.remote.as_ref().is_some_and(|c| c.title() == "Устройство phone"), "в недоступное не переходим");
+            continue;
+        }
+        assert!(r.e.remote.is_none());
+        assert!(r.e.paused, "музыку самовольно не включаем");
+        assert!(r.e.sh().error.as_ref().unwrap().0.contains(what));
+        assert_eq!(r.e.sh().track.as_ref().map(|t| t.id.as_str()), Some("7"), "Shared снова про локальный трек");
+        assert!(r.e.sh().remote.is_none() && r.e.sh().upcoming.is_empty());
+    }
+}
+
+#[test]
+fn another_client_taking_over_ends_remote_mode() {
+    let mut r = Rig::controlling();
+    r.state(Some("tv"), false);
+    assert!(r.e.remote.is_none() && r.e.paused);
+    assert!(r.e.sh().error.as_ref().unwrap().0.contains("больше не играет"));
+}
+
+#[test]
+fn lost_connection_ends_remote_mode_and_closes_the_link() {
+    let mut r = Rig::controlling();
+    r.e.handle(Msg::Remote { link: 1, event: Event::Gone("Нет связи с устройствами".into()) });
+    assert!(r.e.remote.is_none() && r.e.link.is_none() && !r.e.devices_open);
+    assert!(r.e.paused);
+    assert_eq!(r.e.sh().remote_link, RemoteLink::Off);
+    assert_eq!(r.e.sh().error.as_ref().unwrap().0, "Нет связи с устройствами");
+    r.cmd(Cmd::PlayPause);
+    assert!(!r.e.paused, "команды снова локальные");
+}
+
+#[test]
+fn offline_link_refuses_commands_instead_of_sending_stale_ones() {
+    let mut r = Rig::controlling();
+    r.e.handle(Msg::Remote { link: 1, event: Event::Offline });
+    r.cmd(Cmd::Next);
+    assert!(r.drain().is_empty());
+    assert!(r.e.sh().error.as_ref().unwrap().0.contains("Нет связи"));
+}
+
+#[test]
+fn leaving_while_controlling_keeps_the_device_playing() {
+    let mut r = Rig::controlling();
+    r.drain();
+    let (done, wait) = mpsc::channel();
+    r.cmd(Cmd::Leave(done));
+    assert!(wait.try_recv().is_ok(), "на выход отвечаем сразу");
+    assert!(r.drain().is_empty() && r.jobs.try_recv().is_err());
+}
+
+#[test]
+fn handing_back_stops_the_device_and_continues_its_track_here() {
+    let mut r = Rig::controlling();
+    r.drain();
+    r.e.api = None;
+    r.cmd(Cmd::PlayOn(None));
+    let msgs = r.drain();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["update_playing_status"]["playing_status"]["paused"], true);
+    assert!(r.e.remote.is_none() && r.e.paused);
+    assert_eq!(r.e.sh().track.as_ref().map(|t| t.id.as_str()), Some("7"));
+    // Ответ с треками устройства: играет именно он, с того же места.
+    let track = crate::api::parse_track(&serde_json::json!({"id": 2, "title": "tb", "durationMs": 200_000})).unwrap();
+    r.e.handle(Msg::Handback(Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 12.5 }))));
+    assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("2"));
+    assert!(!r.e.paused);
+    assert_eq!(r.e.resume_at.as_ref().map(|(id, p)| (id.as_str(), *p)), Some(("2", 12.5)));
+    assert!(!r.e.sh().resumed);
+}
+
+#[test]
+fn handing_back_without_a_device_does_nothing() {
+    let mut r = Rig::new();
+    r.state(None, true);
+    r.cmd(Cmd::PlayOn(None));
+    assert!(r.drain().is_empty() && r.e.q.current.is_some());
+}
+
+#[test]
+fn stale_audio_batch_and_resume_do_not_start_playback_in_remote_mode() {
+    let mut r = Rig::controlling();
+    r.e.q.current = None;
+    r.e.wave.fetching = true;
+    let gen = r.e.wave.batch_gen;
+    r.e.handle(Msg::Batch { res: Err("сеть".into()), replace: false, gen });
+    assert!(r.e.q.current.is_none() && !r.e.wave.fetching);
+    r.e.handle(Msg::Resume(Ok(None)));
+    assert!(r.e.q.current.is_none());
+    r.e.fetch_batch();
+    assert!(!r.e.wave.fetching, "подбор волны в режиме пульта не начинается");
+}
+
+#[test]
+fn seek_requests_follow_the_remote_track() {
+    let (tx, rx) = mpsc::channel();
+    let mut r = Rig::controlling();
+    r.e.tx = tx.clone();
+    let player = Player { tx, shared: r.e.shared.clone(), likes: r.e.likes.clone(), dislikes: r.e.dislikes.clone(), changes: Default::default(), eq: r.e.eq.clone() };
+    r.drain();
+    assert_eq!(player.seek(60.0), Some(60.0), "перемотка видна ползунку сразу");
+    r.e.handle(rx.recv().unwrap());
+    let msgs = r.drain();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["update_playing_status"]["playing_status"]["progress_ms"], 60_000);
+    r.e.sync();
+    assert!((player.state().position - 60.0).abs() < 0.5);
+    // Запоздавшая перемотка прошлого трека устройству не уходит.
+    player.seek(90.0);
+    r.e.remote_gen += 1;
+    r.e.handle(rx.recv().unwrap());
+    assert!(r.drain().is_empty());
 }

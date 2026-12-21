@@ -492,10 +492,10 @@ impl RemoteState {
         self.order.get(usize::try_from(at as i64 + i64::from(delta)).ok()?).copied()
     }
 
-    /// Ближайшие `limit` строк после текущей в порядке воспроизведения.
-    pub fn upcoming(&self, limit: usize) -> Vec<&Item> {
+    /// Номера строк `items` — ближайшие `limit` после текущей в порядке воспроизведения.
+    pub fn upcoming(&self, limit: usize) -> Vec<usize> {
         let Some(at) = self.order.iter().position(|i| Some(*i) == self.index) else { return Vec::new() };
-        self.order[at + 1..].iter().take(limit).filter_map(|i| self.items.get(*i)).collect()
+        self.order[at + 1..].iter().take(limit).copied().collect()
     }
 
     /// То же, что отдаёт `playing`: что играет устройство, чтобы продолжить здесь.
@@ -724,7 +724,8 @@ mod tests {
         assert_eq!(st.current().map(|i| i.id.as_str()), Some("b"));
         assert_eq!(st.order, [3, 1, 0, 2]);
         // По перемешанному порядку после «b» идут «a» и клип.
-        assert_eq!(st.upcoming(10).iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+        assert_eq!(st.upcoming(10), [0, 2]);
+        assert_eq!(st.upcoming(1), [0]);
         assert_eq!(st.neighbour(-1), Some(3));
         assert_eq!(st.neighbour(1), Some(0));
         assert_eq!(st.neighbour(3), None);

@@ -1,5 +1,6 @@
 //! Движок плеера: главный цикл, команды и сообщения; выход, реакции, очередь и загрузка — в подмодулях.
 
+mod control;
 mod flow;
 mod loading;
 mod output;
@@ -25,6 +26,7 @@ use crate::audio::stream::Buf;
 use crate::config::log;
 
 use super::queue::QueueState;
+use super::remote::Link;
 use super::wave_session::{fetch_resume, Feedback, WaveTracker};
 use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction, Repeat, Shared, Source, Status};
 
@@ -104,6 +106,18 @@ pub(super) struct Engine {
     errors_in_row: u32,
     was_playing: bool,
     handled_seek: u64,
+    /// Список устройств открыт (`Cmd::Devices`).
+    devices_open: bool,
+    /// Соединение пульта: есть, только пока открыт список или мы управляем устройством.
+    link: Option<Link>,
+    link_seq: u64,
+    /// Наш id в Ynison как пульта.
+    remote_id: String,
+    snap: Option<control::Snap>,
+    /// Устройство, которым управляем.
+    remote: Option<control::Control>,
+    /// Номер показанного трека устройства: по нему отсеиваются запоздалые перемотки.
+    remote_gen: u64,
 }
 
 impl Engine {
@@ -161,6 +175,13 @@ impl Engine {
             errors_in_row: 0,
             was_playing: false,
             handled_seek: 0,
+            devices_open: false,
+            link: None,
+            link_seq: 0,
+            remote_id: String::new(),
+            snap: None,
+            remote: None,
+            remote_gen: 1 << 40,
             fade_out: Arc::default(),
             fading: None,
             crossfade: Duration::ZERO,
@@ -191,10 +212,15 @@ impl Engine {
     /// Через сколько нужен следующий `tick`: 200 мс, пока что-то идёт или грузится, иначе 1 с, но не позже ближайшего срока.
     /// Всё остальное (команды, загрузки, ответы сети) приходит сообщением и будит цикл само.
     fn tick_wait(&self) -> Duration {
-        let busy = !self.paused || self.fading.is_some() || self.sh().loading;
+        let busy = !self.paused || self.fading.is_some() || self.sh().loading || self.remote_busy();
         let mut wait = Duration::from_millis(if busy { 200 } else { 1000 });
         let now = Instant::now();
-        let deadlines = [self.ynison_due, self.wave.retry_at, self.account_retry.filter(|_| self.api.is_some()).map(|(at, _)| at)];
+        let deadlines = [
+            self.ynison_due,
+            self.wave.retry_at,
+            self.account_retry.filter(|_| self.api.is_some()).map(|(at, _)| at),
+            self.remote_deadline(),
+        ];
         for at in deadlines.into_iter().flatten() {
             wait = wait.min(at.saturating_duration_since(now));
         }
@@ -274,6 +300,10 @@ impl Engine {
         if !same {
             s.upcoming = self.q.upcoming(UPCOMING);
         }
+        if let (Some(ctl), Some(snap)) = (self.remote.as_mut(), self.snap.as_ref()) {
+            let settled = s.seek_request == self.handled_seek || s.track.is_none();
+            ctl.show(snap, settled, &mut self.remote_gen, &self.dislikes, &mut s);
+        }
     }
 
     fn tick(&mut self) {
@@ -281,6 +311,7 @@ impl Engine {
         self.check_output();
         self.check_broken();
         self.check_stall();
+        self.check_remote();
         let playing = self.loaded && !self.paused;
         if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
             self.publish();
@@ -369,10 +400,20 @@ impl Engine {
 
     pub(super) fn handle(&mut self, msg: Msg) {
         match msg {
-            Msg::Cmd(c) => self.cmd(c),
+            Msg::Cmd(c) => {
+                if let Some(c) = self.route_remote(c) {
+                    self.cmd(c);
+                }
+            }
             Msg::Seek { seconds, track_generation, request } => {
-                if self.gen == track_generation && self.sh().seek_request == request {
-                    self.cmd(Cmd::Seek(seconds));
+                let gen = if self.remote.is_some() { self.remote_gen } else { self.gen };
+                if gen == track_generation && self.sh().seek_request == request {
+                    match self.remote {
+                        Some(_) => {
+                            self.route_remote(Cmd::Seek(seconds));
+                        }
+                        None => self.cmd(Cmd::Seek(seconds)),
+                    }
                 }
                 self.handled_seek = request;
             }
@@ -420,9 +461,15 @@ impl Engine {
                 }
             },
             Msg::PlaySent => self.sh().plays_sent += 1,
+            Msg::Remote { link, event } => self.on_remote_event(link, event),
+            Msg::RemoteTracks(res) => self.on_remote_tracks(res),
+            Msg::Handback(res) => self.on_handback(res),
             Msg::Resume(res) => {
                 self.startup("ответ Ynison");
                 self.resume_pending = false;
+                if self.remote.is_some() {
+                    return;
+                }
                 match res {
                     // Play, нажатый до ответа, ничего другого не начал (`resume` ждал): трек играет сразу.
                     Ok(Some(r)) if self.q.current.is_none() => self.apply_resume(r),
@@ -453,6 +500,10 @@ impl Engine {
                     return;
                 }
                 self.wave.fetching = false;
+                // Пока управляем устройством, подобранные волной треки здесь не нужны.
+                if self.remote.is_some() {
+                    return;
+                }
                 match res {
                     Ok(b) => self.on_batch(b, replace),
                     Err(e) => {
@@ -496,6 +547,24 @@ impl Engine {
         }
     }
 
+    /// Поставить локальный звук на паузу, сохранив позицию.
+    pub(super) fn pause_local(&mut self) {
+        self.save_progress(false);
+        self.paused = true;
+        if let Some(l) = &mut self.wave.listen {
+            l.stop();
+            l.pause = true;
+        }
+        self.fading = None;
+        #[cfg(target_os = "android")]
+        self.release_output();
+        #[cfg(not(target_os = "android"))]
+        if let Some(sink) = self.sink() {
+            sink.pause();
+        }
+    }
+
+    /// Команда движку. Команды извне до сюда доходят через `route_remote` (см. `handle`).
     pub(super) fn cmd(&mut self, c: Cmd) {
         match c {
             Cmd::Login(token) => {
@@ -534,6 +603,8 @@ impl Engine {
                 s.uid.clear();
             }
             Cmd::Resume => self.resume(),
+            Cmd::Devices(open) => self.devices_cmd(open),
+            Cmd::PlayOn(target) => self.play_on(target),
             Cmd::Leave(done) => {
                 if let Some(job) = self.progress_job(false) {
                     job();
@@ -547,19 +618,7 @@ impl Engine {
             }
             Cmd::PlayPause if self.paused => self.resume(),
             Cmd::PlayPause => {
-                self.save_progress(false);
-                self.paused = true;
-                if let Some(l) = &mut self.wave.listen {
-                    l.stop();
-                    l.pause = true;
-                }
-                self.fading = None;
-                #[cfg(target_os = "android")]
-                self.release_output();
-                #[cfg(not(target_os = "android"))]
-                if let Some(sink) = self.sink() {
-                    sink.pause();
-                }
+                self.pause_local();
                 self.publish_soon();
             }
             Cmd::Next => {

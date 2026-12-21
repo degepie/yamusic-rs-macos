@@ -2,6 +2,7 @@
 
 mod engine;
 mod queue;
+mod remote;
 pub mod trailer;
 mod wave_session;
 
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant};
 
 use engine::Engine;
 use wave_session::Resume;
+
+pub use crate::api::ynison::{Device, DeviceKind};
 
 #[derive(Clone, PartialEq, Default, Debug)]
 pub enum Status {
@@ -102,6 +105,30 @@ pub struct Shared {
     pub format: String,
     /// Сколько прослушиваний принял сервер: по нему обновляется история.
     pub plays_sent: u64,
+    /// Устройства для списка: заполняется, пока он открыт (`Cmd::Devices`), потом пусто.
+    pub devices: Arc<[Device]>,
+    /// Устройство, которым управляем: track, playing, position, upcoming и volume тогда его.
+    pub remote: Option<RemoteDevice>,
+    pub remote_link: RemoteLink,
+}
+
+/// Устройство, которое сейчас играет по нашей команде.
+#[derive(Clone, PartialEq, Debug)]
+pub struct RemoteDevice {
+    pub id: String,
+    pub title: String,
+}
+
+/// Соединение пульта. Постоянного соединения нет: `Off`, пока список устройств закрыт
+/// и ничем не управляем.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum RemoteLink {
+    #[default]
+    Off,
+    Connecting,
+    Online,
+    /// Связь оборвалась, идёт переподключение.
+    Retrying,
 }
 
 /// Как положение ползунка громкости переводится в усиление.
@@ -141,6 +168,10 @@ pub enum Cmd {
     AllowExplicit(bool),
     /// Сколько треки перетекают друг в друга; ноль — без кроссфейда.
     Crossfade(Duration),
+    /// Список устройств открыт или закрыт: открытым держит соединение с Ynison.
+    Devices(bool),
+    /// Играть на устройстве с этим id или (`None`) вернуть игру сюда.
+    PlayOn(Option<String>),
     /// Приложение закрывается: записать в Ynison, где остановились, и ответить.
     Leave(Sender<()>),
 }
@@ -187,6 +218,11 @@ enum Msg {
     Prefetch { request: u64, key: PrefetchKey, res: Res<Audio> },
     Resume(Res<Option<Resume>>),
     PlaySent,
+    Remote { link: u64, event: remote::Event },
+    /// Метаданные треков очереди чужого устройства.
+    RemoteTracks(Res<Vec<Track>>),
+    /// Что играло на устройстве, с которого вернули игру сюда.
+    Handback(Res<Option<Resume>>),
 }
 
 type Notify = Arc<dyn Fn() + Send + Sync>;

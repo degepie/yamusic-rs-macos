@@ -27,7 +27,7 @@ impl Engine {
     }
 
     pub(super) fn fetch_batch_with(&mut self, replace: bool) {
-        if self.wave.fetching || self.q.list.is_some() {
+        if self.wave.fetching || self.q.list.is_some() || self.remote.is_some() {
             return;
         }
         let Some(station) = self.q.source.station().map(String::from) else { return };
@@ -224,6 +224,10 @@ impl Engine {
     pub(super) fn publish(&mut self) {
         self.ynison_due = None;
         self.ynison_at = Instant::now();
+        // Играет другое устройство: общее состояние не затираем.
+        if self.remote.is_some() {
+            return;
+        }
         let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) else { return };
         let _ = self.bg.send(Box::new(move || {
             if let Err(e) = crate::api::ynison::publish(api.token(), &crate::api::ynison::device_id(), &now) {

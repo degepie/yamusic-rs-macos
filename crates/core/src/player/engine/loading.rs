@@ -74,6 +74,9 @@ impl Engine {
     }
 
     pub(super) fn prefetch_next(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
         let near_end = {
             let s = self.shared.lock().unwrap();
             s.duration > 0.0 && s.duration - s.position <= 45.0

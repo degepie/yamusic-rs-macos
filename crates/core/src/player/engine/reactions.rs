@@ -97,7 +97,7 @@ impl Engine {
     pub(super) fn toggle_like(&mut self, t: Track, done: Option<LikeCompleted>) {
         let remove = self.likes.lock().unwrap().contains(&t.id);
         self.write_reaction(&t, Reaction::Like, remove, done);
-        if self.wave.session.is_empty() {
+        if self.wave.session.is_empty() || self.remote.is_some() {
             return;
         }
         if let Some(w) = self.q.find_in_wave(&t.id) {
