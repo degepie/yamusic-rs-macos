@@ -148,7 +148,8 @@ impl Engine {
                 self.play_from_queue();
                 return;
             }
-            if self.sh().status == Status::Ready {
+            // Ответа Ynison ещё нет: трек, на котором остановились, включится, когда он придёт.
+            if self.sh().status == Status::Ready && !self.resume_pending {
                 self.fetch_batch();
             }
         }

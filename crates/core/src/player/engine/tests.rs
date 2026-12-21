@@ -358,3 +358,17 @@ fn release_keeps_position_for_seek_and_resume() {
     assert!(e.audio.is_none());
     assert_eq!(e.held_pos, Some(30.0));
 }
+
+#[test]
+fn play_before_ynison_answer_starts_the_restored_track() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track", "durationMs": 120000})).unwrap();
+    e.resume_pending = true;
+    e.cmd(Cmd::Resume);
+    assert!(!e.paused);
+    assert!(e.q.current.is_none());
+    e.handle(Msg::Resume(Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 37.5 }))));
+    assert_eq!(e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
+    assert!(!e.paused);
+    assert!(!e.resume_pending);
+}

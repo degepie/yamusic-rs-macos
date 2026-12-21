@@ -81,6 +81,8 @@ pub(super) struct Engine {
     wave: WaveTracker,
     current_buf: Option<Arc<Buf>>,
     resume_at: Option<(String, f32)>,
+    /// После входа ждём из Ynison, что играло: Play до ответа включит этот трек, а не новую волну.
+    resume_pending: bool,
     /// Места в выпусках, записанные за этот запуск: свежее, чем `streamProgress` в треках.
     progress: HashMap<String, f32>,
     progress_at: Instant,
@@ -136,6 +138,7 @@ impl Engine {
             wave: WaveTracker::default(),
             current_buf: None,
             resume_at: None,
+            resume_pending: false,
             progress: HashMap::new(),
             progress_at: Instant::now(),
             ynison_due: None,
@@ -378,6 +381,7 @@ impl Engine {
                     if let Some(api) = self.api.clone() {
                         let tx = self.tx.clone();
                         let (resume_api, resume_tx) = (api.clone(), tx.clone());
+                        self.resume_pending = true;
                         thread::spawn(move || {
                             let _ = resume_tx.send(Msg::Resume(fetch_resume(&resume_api)));
                         });
@@ -404,14 +408,18 @@ impl Engine {
                 }
             },
             Msg::PlaySent => self.sh().plays_sent += 1,
-            Msg::Resume(res) => match res {
-                Ok(Some(r)) if self.paused && self.q.current.is_none() => self.apply_resume(r),
-                Ok(_) => self.fetch_batch(),
-                Err(e) => {
-                    log(format!("продолжение: {e}"));
-                    self.fetch_batch();
+            Msg::Resume(res) => {
+                self.resume_pending = false;
+                match res {
+                    // Play, нажатый до ответа, ничего другого не начал (`resume` ждал): трек играет сразу.
+                    Ok(Some(r)) if self.q.current.is_none() => self.apply_resume(r),
+                    Ok(_) => self.fetch_batch(),
+                    Err(e) => {
+                        log(format!("продолжение: {e}"));
+                        self.fetch_batch();
+                    }
                 }
-            },
+            }
             Msg::Likes(uid, _) if uid != self.uid => {}
             Msg::Likes(_, res) => match res {
                 Ok(ids) => self.merge_reactions(ids, Reaction::Like),
