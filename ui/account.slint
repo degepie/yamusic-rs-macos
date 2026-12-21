@@ -287,7 +287,7 @@ component TokenField inherits Rectangle {
         font-size: 14px;
         color: Theme.controls-color-primary-text-enabled-variant;
         vertical-alignment: center;
-        accepted => { App.setting("mxm-token:" + self.text); }
+        accepted => { App.account-action("mxm-token:" + self.text); }
         edited => { save.running = true; }
     }
     // Вставили или перестали печатать — сохранить, не дожидаясь Enter.
@@ -296,13 +296,13 @@ component TokenField inherits Rectangle {
         running: false;
         triggered => {
             self.running = false;
-            App.setting("mxm-token:" + field.text);
+            App.account-action("mxm-token:" + field.text);
         }
     }
     property <bool> focused: field.has-focus;
     changed focused => {
         if !self.focused {
-            App.setting("mxm-token:" + field.text);
+            App.account-action("mxm-token:" + field.text);
         }
     }
 }
