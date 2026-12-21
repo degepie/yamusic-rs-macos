@@ -155,6 +155,7 @@ xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка RS.app"
 
 The window buttons are the native ones, and the title bar is transparent. Closing hides the window, the Dock icon brings it back, ⌘Q quits.
 Media keys and Now Playing in Control Center work. The login stays in Keychain.
+The "Update" button installs the latest nightly from the dmg itself when the app sits in a writable folder (not on the disk image, not quarantined). The new copy is re-signed with the same Apple Development certificate as the running one, if your Keychain has it, so Keychain does not ask for the password again.
 
 On a MacBook Air M1 running macOS 27.2 the app takes 28 MB on disk. After seven minutes on the home page, Activity Monitor shows 76 MB.
 A fresh build of every commit on `dev` is in [nightly](https://github.com/degepie/yamusic-rs-macos/releases/tag/nightly).

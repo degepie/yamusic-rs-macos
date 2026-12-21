@@ -1,10 +1,13 @@
 //! Самообновление поверх `yamusic_core::update`. Windows ставит exe последнего релиза,
 //! Linux — сборку пререлиза nightly ветки dev, если её коммит впереди запущенного:
 //! AppImage (запуск из AppImage) или бинарник (запуск голого бинарника вне /usr).
-//! macOS пока только уведомляет и открывает страницу nightly: CI подписывает .app ad-hoc,
-//! и после подмены местной сборки (подпись Apple Development) связка ключей снова спрашивала
-//! бы пароль к токену. Установка .app через ditto была в 79d4dbc — вернуть вместе с
-//! переподписью скачанного .app своим сертификатом на самом маке.
+//! macOS ставит .app из dmg того же nightly: образ монтируется, .app копируется ditto рядом
+//! с запущенным, проверяется идентификатор, бандл подписывается целиком и проходит
+//! `codesign --verify`. Связка ключей доверяет токену по подписи (designated requirement), а CI
+//! подписывает ad-hoc, поэтому если запущенная сборка подписана сертификатом (местная, Apple
+//! Development), новый .app подписывается тем же сертификатом из связки ключей мака, и пароль
+//! заново не спросят; иначе — ad-hoc, и связка ключей один раз спросит. Отката при падении новой
+//! версии нет.
 //! Файл скачивается целиком, сверяется по размеру и SHA-256 из ответа GitHub и подменяет
 //! запущенный; новая версия стартует с `AFTER_UPDATE` и ждёт, пока закроется старая.
 
@@ -26,7 +29,7 @@ pub const APP: AppInfo<'static> = AppInfo {
 
 /// Что подменять при обновлении и каким файлом релиза.
 struct Target {
-    /// Exe, AppImage или бинарник.
+    /// Exe, AppImage, бинарник или папка .app.
     path: PathBuf,
     /// Имя файла в релизе.
     asset: String,
@@ -71,7 +74,29 @@ fn find_target() -> Option<Target> {
     Some(Target { path: exe, asset: "yamusic-rs-linux-x86_64".into() })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn find_target() -> Option<Target> {
+    let app = bundle_of(&std::env::current_exe().ok()?)?;
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
+    Some(Target { path: app, asset: format!("yamusic-rs-macos-{arch}.dmg") })
+}
+
+/// …/Имя.app/Contents/MacOS/bin → …/Имя.app. Только настоящий бандл на обычном месте: из образа
+/// (/Volumes) и из карантина App Translocation подменять нечего, старый .app при обновлении
+/// уходит в `.old` и потом удаляется целиком.
+#[cfg(target_os = "macos")]
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let app = exe.ancestors().nth(3)?;
+    if app.extension().is_none_or(|e| e != "app") || !exe.parent()?.ends_with("Contents/MacOS") {
+        return None;
+    }
+    if exe.starts_with("/Volumes") || exe.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return None;
+    }
+    Some(app.to_path_buf())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn find_target() -> Option<Target> {
     None
 }
@@ -129,7 +154,6 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 fn no_access(path: &Path, e: std::io::Error) -> String {
     format!("нет доступа к папке {}: {e}", path.parent().unwrap_or(path).display())
 }
@@ -176,24 +200,186 @@ fn replace(file: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS: dmg монтируется только на чтение, .app копируется `ditto` (права, симлинки, подпись),
+/// проверяется, при нужде переподписывается, и старый .app уходит в `.Имя.app.old` (его уберёт
+/// `cleanup` при следующем запуске), новый встаёт на его место под тем же именем.
+#[cfg(target_os = "macos")]
+fn replace(app: &Path, bytes: &[u8]) -> Result<(), String> {
+    let (dmg, mnt, new) = (sibling(app, "update.dmg"), sibling(app, "mnt"), sibling(app, "new"));
+    let _ = std::fs::remove_dir_all(&new);
+    // Запущенную сборку разбираем до подмены: после неё подписи прежней уже не увидеть.
+    let identity = signing_identity(app);
+    std::fs::write(&dmg, bytes).map_err(|e| no_access(app, e))?;
+    let res = extract(&dmg, &mnt, &new).and_then(|_| prepare(&new, identity.as_deref())).and_then(|_| swap(app, &new));
+    let _ = std::fs::remove_file(&dmg);
+    if res.is_err() {
+        let _ = std::fs::remove_dir_all(&new);
+    }
+    res
+}
+
+/// Запустить программу и забрать вывод; ошибка — с её stderr.
+#[cfg(target_os = "macos")]
+fn run<I, S>(prog: &str, args: I) -> Result<std::process::Output, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let out = std::process::Command::new(prog).args(args).output().map_err(|e| format!("{prog}: {e}"))?;
+    if out.status.success() {
+        Ok(out)
+    } else {
+        Err(format!("{prog}: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+/// Отмонтировать образ (принудительно) и убрать точку монтирования.
+#[cfg(target_os = "macos")]
+fn detach(mnt: &Path) {
+    let _ = std::process::Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(mnt).output();
+    let _ = std::fs::remove_dir(mnt);
+}
+
+/// Смонтировать dmg и скопировать из него единственный .app в `new`. Образ отмонтируется в любом случае.
+#[cfg(target_os = "macos")]
+fn extract(dmg: &Path, mnt: &Path, new: &Path) -> Result<(), String> {
+    use std::ffi::OsStr;
+    std::fs::create_dir_all(mnt).map_err(|e| no_access(mnt, e))?;
+    let res = (|| {
+        run("/usr/bin/hdiutil", [OsStr::new("attach"), "-nobrowse".as_ref(), "-readonly".as_ref(), "-noautoopen".as_ref(), "-mountpoint".as_ref(), mnt.as_os_str(), dmg.as_os_str()])
+            .map_err(|e| format!("не удалось открыть образ: {e}"))?;
+        let apps: Vec<PathBuf> = std::fs::read_dir(mnt)
+            .map_err(|e| format!("образ не читается: {e}"))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "app"))
+            .collect();
+        let [src] = apps.as_slice() else {
+            return Err(format!("в образе должно быть одно приложение, найдено {}", apps.len()));
+        };
+        run("/usr/bin/ditto", [src.as_os_str(), new.as_os_str()]).map_err(|e| format!("не удалось скопировать приложение: {e}"))?;
+        Ok(())
+    })();
+    detach(mnt);
+    res
+}
+
+/// Идентификатор бандла и подпись скопированного .app, затем переподпись и проверка.
+#[cfg(target_os = "macos")]
+fn prepare(new: &Path, identity: Option<&str>) -> Result<(), String> {
+    use std::ffi::OsStr;
+    const ID: &str = "io.github.yamusic-rs";
+    let plist = new.join("Contents/Info.plist");
+    let id = run("/usr/libexec/PlistBuddy", [OsStr::new("-c"), "Print :CFBundleIdentifier".as_ref(), plist.as_os_str()])
+        .map_err(|e| format!("в новом приложении нет Info.plist: {e}"))?;
+    if String::from_utf8_lossy(&id.stdout).trim() != ID {
+        return Err("в образе не наше приложение: другой идентификатор".into());
+    }
+    if !new.join("Contents/MacOS").join(APP.name).is_file() {
+        return Err("в новом приложении нет исполняемого файла".into());
+    }
+    // Подпись компоновщика из CI покрывает только исполняемый файл, бандл не запечатан, и
+    // `codesign --verify` его не пропускает. Поэтому подписываем весь бандл: сертификатом
+    // запущенной сборки или, если его нет, ad-hoc («-»).
+    run("/usr/bin/codesign", [OsStr::new("--force"), "--sign".as_ref(), identity.unwrap_or("-").as_ref(), "--identifier".as_ref(), ID.as_ref(), "--timestamp=none".as_ref(), new.as_os_str()])
+        .map_err(|e| format!("не удалось подписать новое приложение: {e}"))?;
+    run("/usr/bin/codesign", [OsStr::new("--verify"), "--strict".as_ref(), new.as_os_str()]).map_err(|e| format!("подпись нового приложения не сошлась: {e}"))?;
+    Ok(())
+}
+
+/// Старое приложение уходит в `.old`, новое встаёт на его место; при сбое всё возвращается.
+#[cfg(target_os = "macos")]
+fn swap(app: &Path, new: &Path) -> Result<(), String> {
+    let old = sibling(app, "old");
+    let _ = std::fs::remove_dir_all(&old);
+    std::fs::rename(app, &old).map_err(|e| format!("не удалось заменить приложение: {e}"))?;
+    if let Err(e) = std::fs::rename(new, app) {
+        let _ = std::fs::rename(&old, app);
+        return Err(format!("не удалось заменить приложение: {e}"));
+    }
+    Ok(())
+}
+
+/// Сертификат запущенного .app (SHA-1 в связке ключей этого мака). None — ad-hoc или без подписи:
+/// новый подписывается ad-hoc. Подписана, а сертификата здесь нет — тоже ad-hoc, связка ключей
+/// один раз спросит пароль, об этом строка в журнале.
+#[cfg(target_os = "macos")]
+fn signing_identity(app: &Path) -> Option<String> {
+    // codesign пишет сведения в stderr и без подписи завершается с ошибкой: код не смотрим.
+    let out = std::process::Command::new("/usr/bin/codesign").args(["-dvv"]).arg(app).output().ok()?;
+    let name = leaf_authority(&String::from_utf8_lossy(&out.stderr))?.to_string();
+    let found = run("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"]).ok();
+    let hash = found.as_ref().and_then(|o| identity_hash(&String::from_utf8_lossy(&o.stdout), &name).map(str::to_string));
+    if hash.is_none() {
+        yamusic_core::config::log(format!("Обновление: сертификата «{name}» нет в связке ключей, подпись будет ad-hoc, связка ключей один раз спросит пароль"));
+    }
+    hash
+}
+
+/// Первая строка `Authority=` вывода `codesign -dvv` — сертификат самого приложения (дальше цепочка выше).
+#[cfg(target_os = "macos")]
+fn leaf_authority(codesign_stderr: &str) -> Option<&str> {
+    codesign_stderr.lines().find_map(|l| l.strip_prefix("Authority=")).map(str::trim).filter(|n| !n.is_empty())
+}
+
+/// SHA-1 сертификата с этим именем из вывода `security find-identity -v -p codesigning`
+/// (строки вида `  1) <40 hex> "Имя"`).
+#[cfg(target_os = "macos")]
+fn identity_hash<'a>(find_identity_out: &'a str, name: &str) -> Option<&'a str> {
+    find_identity_out.lines().find_map(|l| {
+        let (head, rest) = l.split_once('"')?;
+        let (quoted, _) = rest.rsplit_once('"')?;
+        let hash = head.split_whitespace().last()?;
+        (quoted == name && hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hash)
+    })
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn replace(_: &Path, _: &[u8]) -> Result<(), String> {
     Err("обновление ставится только вручную".into())
 }
 
 /// Запустить обновлённую версию. Она дождётся, пока этот процесс закроется.
 pub fn relaunch(path: &Path) -> Result<(), String> {
-    std::process::Command::new(path)
-        .arg(AFTER_UPDATE)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("новая версия не запустилась: {e}"))
+    // На macOS `open -n` запускает второй экземпляр бандла, хотя этот ещё работает.
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("/usr/bin/open");
+        c.arg("-n").arg(path).arg("--args");
+        c
+    } else {
+        std::process::Command::new(path)
+    };
+    cmd.arg(AFTER_UPDATE).spawn().map(|_| ()).map_err(|e| format!("новая версия не запустилась: {e}"))
 }
 
-/// Убрать то, что осталось от прошлого обновления: старый exe (Windows), недокачанный файл.
+/// Что остаётся от обновления рядом с запущенным: старая версия, недокачанное, образ.
+#[cfg(target_os = "macos")]
+const LEFTOVERS: &[&str] = &["old", "new", "update.dmg", "mnt"];
+#[cfg(not(target_os = "macos"))]
+const LEFTOVERS: &[&str] = &["old", "new"];
+
+/// Убрать одно: папку (.app, точка монтирования) или файл.
+fn remove_leftover(p: &Path) {
+    if !p.is_dir() {
+        let _ = std::fs::remove_file(p);
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".mnt")) {
+        // Образ мог остаться смонтированным: непустую точку сперва отмонтировать, remove_dir пустую.
+        if std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some()) {
+            detach(p);
+        }
+        let _ = std::fs::remove_dir(p);
+        return;
+    }
+    let _ = std::fs::remove_dir_all(p);
+}
+
+/// Убрать то, что осталось от прошлого обновления: старый exe (Windows) или .app (macOS), недокачанное.
 pub fn cleanup() {
     let Some(t) = target() else { return };
-    let leftovers: Vec<PathBuf> = ["old", "new"].iter().map(|s| sibling(&t.path, s)).filter(|p| p.exists()).collect();
+    let leftovers: Vec<PathBuf> = LEFTOVERS.iter().map(|s| sibling(&t.path, s)).filter(|p| p.exists()).collect();
     if leftovers.is_empty() {
         return;
     }
@@ -201,7 +387,7 @@ pub fn cleanup() {
         // На Windows старый exe занят, пока не закроется прошлая версия.
         for _ in 0..10 {
             for p in &leftovers {
-                let _ = std::fs::remove_file(p);
+                remove_leftover(p);
             }
             if leftovers.iter().all(|p| !p.exists()) {
                 return;
@@ -224,5 +410,81 @@ mod tests {
             assert_eq!(sibling(Path::new("/home/u/.local/bin/yamusic-rs"), "new"), Path::new("/home/u/.local/bin/.yamusic-rs.new"));
         }
         assert_eq!(APP.name, "yamusic-rs");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bundle() {
+        let ok = |p: &str| bundle_of(Path::new(p));
+        assert_eq!(ok("/Applications/Яндекс Музыка RS.app/Contents/MacOS/yamusic-rs"), Some(PathBuf::from("/Applications/Яндекс Музыка RS.app")));
+        assert_eq!(ok("/Users/u/Apps/X.app/Contents/MacOS/yamusic-rs"), Some(PathBuf::from("/Users/u/Apps/X.app")));
+        // Образ, карантин, голый бинарник, не тот каталог.
+        assert_eq!(ok("/Volumes/Яндекс Музыка RS/Яндекс Музыка RS.app/Contents/MacOS/yamusic-rs"), None);
+        assert_eq!(ok("/private/var/folders/ab/T/AppTranslocation/1234/d/X.app/Contents/MacOS/yamusic-rs"), None);
+        assert_eq!(ok("/Users/u/target/debug/yamusic-rs"), None);
+        assert_eq!(ok("/Applications/X.app/Contents/Frameworks/yamusic-rs"), None);
+        assert_eq!(ok("/Applications/X/Contents/MacOS/yamusic-rs"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn signing_parse() {
+        let dv = "Executable=/Applications/X.app/Contents/MacOS/yamusic-rs\nIdentifier=io.github.yamusic-rs\nAuthority=Apple Development: Test User (ABCDE12345)\nAuthority=Apple Worldwide Developer Relations Certification Authority\nAuthority=Apple Root CA\nTeamIdentifier=ABCDE12345\n";
+        assert_eq!(leaf_authority(dv), Some("Apple Development: Test User (ABCDE12345)"));
+        assert_eq!(leaf_authority("Identifier=io.github.yamusic-rs\nSignature=adhoc\nTeamIdentifier=not set\n"), None);
+        assert_eq!(leaf_authority(""), None);
+        let ids = "  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Apple Development: Other User (ZZZZZ99999)\"\n  2) A1B2C3D4E5F60718293A4B5C6D7E8F9012345678 \"Apple Development: Test User (ABCDE12345)\"\n     2 valid identities found\n";
+        assert_eq!(identity_hash(ids, "Apple Development: Test User (ABCDE12345)"), Some("A1B2C3D4E5F60718293A4B5C6D7E8F9012345678"));
+        assert_eq!(identity_hash(ids, "Apple Development: Nobody (AAAAA00000)"), None);
+        assert_eq!(identity_hash("     0 valid identities found\n", "x"), None);
+    }
+
+    /// Живая проверка на настоящем nightly: `YAMUSIC_LIVE_UPDATE=1 cargo test live_macos_update -- --ignored`.
+    /// Нужен `check_nightly` с настоящим старым коммитом (иначе GitHub не сравнит): берётся
+    /// YAMUSIC_LIVE_COMMIT или корневой коммит репозитория. Сеть, hdiutil, codesign.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_macos_update() {
+        if std::env::var("YAMUSIC_LIVE_UPDATE").as_deref() != Ok("1") {
+            return;
+        }
+        let commit = std::env::var("YAMUSIC_LIVE_COMMIT").unwrap_or_else(|_| {
+            let out = std::process::Command::new("git").args(["rev-list", "--max-parents=0", "HEAD"]).output().expect("git");
+            String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().to_string()
+        });
+        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
+        let asset = format!("yamusic-rs-macos-{arch}.dmg");
+        let release = yamusic_core::update::check_nightly(APP, &commit, Some(&asset)).expect("check_nightly").expect("nightly не новее коммита");
+        let bytes = download(release.file.as_ref().expect("в nightly нет dmg с суммой")).expect("download");
+
+        let root = Path::new("/private/tmp/claude-501/s/228651944325/scratchpad/update-live");
+        let _ = std::fs::remove_dir_all(root);
+        let app = root.join("Яндекс Музыка RS.app");
+        // YAMUSIC_LIVE_SIGNED_APP — копия местной сборки с сертификатом: проверить и переподпись.
+        let signed = std::env::var_os("YAMUSIC_LIVE_SIGNED_APP");
+        if let Some(src) = &signed {
+            std::fs::create_dir_all(root).unwrap();
+            run("/usr/bin/ditto", [src.as_os_str(), app.as_os_str()]).expect("ditto");
+        } else {
+            std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+            std::fs::write(app.join("Contents/Info.plist"), "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>dummy.old</string></dict></plist>").unwrap();
+            std::fs::write(app.join("Contents/MacOS/yamusic-rs"), "#!/bin/sh\n").unwrap();
+        }
+        let requirement = |p: &Path| run("/usr/bin/codesign", ["-d", "-r-", &p.to_string_lossy()]).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let before = requirement(&app);
+
+        replace(&app, &bytes).expect("replace");
+        if signed.is_some() {
+            // Связка ключей узнаёт приложение по designated requirement: он должен остаться прежним.
+            assert_eq!(requirement(&app).expect("подпись новой"), before.expect("подпись старой"));
+        }
+
+        let id = run("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIdentifier", &app.join("Contents/Info.plist").to_string_lossy()]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&id.stdout).trim(), "io.github.yamusic-rs");
+        run("/usr/bin/codesign", ["--verify", "--strict", &app.to_string_lossy()]).expect("codesign --verify");
+        assert!(sibling(&app, "old").is_dir(), "старой версии (.old) нет");
+        assert!(!sibling(&app, "mnt").exists() && !sibling(&app, "update.dmg").exists() && !sibling(&app, "new").exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

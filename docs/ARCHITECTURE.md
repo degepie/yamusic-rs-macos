@@ -61,7 +61,7 @@ platform/       всё, что зависит от ОС, за PlatformHandles
   mpris.rs      медиаклавиши Linux
   nowplaying.rs «Сейчас играет» macOS
   discord.rs    Rich Presence
-  update.rs     замена exe на лету
+  update.rs     замена exe, AppImage и .app на лету
 gui/            связь Slint с ядром
   mod.rs        Ctx (общий контекст окна) и run()
   state.rs      состояние интерфейса по доменам
