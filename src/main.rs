@@ -24,6 +24,10 @@ fn log_panics() {
 fn main() -> Result<(), slint::PlatformError> {
     platform::init_config();
     log_panics();
+    #[cfg(target_os = "macos")]
+    if platform::update::watch() {
+        return Ok(());
+    }
     platform::init_process();
     // После обновления старая версия ещё закрывается: ждём её до 15 секунд.
     let after_update = std::env::args().any(|a| a == platform::update::AFTER_UPDATE);
@@ -50,6 +54,8 @@ fn main() -> Result<(), slint::PlatformError> {
         #[cfg(target_os = "linux")]
         slint::set_xdg_app_id("yamusic-rs")?;
     }
+    // На macOS прежняя версия нужна для отката, её убирает `update::started`.
+    #[cfg(not(target_os = "macos"))]
     platform::update::cleanup();
     platform::sys::refresh_autostart();
     // Без трея на Linux спрятанное окно было бы не вернуть.

@@ -6,8 +6,8 @@
 //! `codesign --verify`. Связка ключей доверяет токену по подписи (designated requirement), а CI
 //! подписывает ad-hoc, поэтому если запущенная сборка подписана сертификатом (местная, Apple
 //! Development), новый .app подписывается тем же сертификатом из связки ключей мака, и пароль
-//! заново не спросят; иначе — ad-hoc, и связка ключей один раз спросит. Отката при падении новой
-//! версии нет.
+//! заново не спросят; иначе — ad-hoc, и связка ключей один раз спросит. Если новая версия упала,
+//! не подтвердив запуск (`started`), сторож из прежней (`watch`) возвращает прежнюю и открывает её.
 //! Файл скачивается целиком, сверяется по размеру и SHA-256 из ответа GitHub и подменяет
 //! запущенный; новая версия стартует с `AFTER_UPDATE` и ждёт, пока закроется старая.
 
@@ -19,6 +19,12 @@ use yamusic_core::update::{get, AppInfo, Asset, Release};
 
 /// Аргумент, с которым обновлённая версия ждёт, пока закроется старая.
 pub const AFTER_UPDATE: &str = "--after-update";
+/// Аргумент прежней версии, которую сторож вернул вместо не запустившейся.
+#[cfg(target_os = "macos")]
+pub const ROLLED_BACK: &str = "--update-rolled-back";
+/// Сторож обновления: дальше путь к .app и PID версии, которая обновляла.
+#[cfg(target_os = "macos")]
+const WATCH: &str = "--update-watch";
 
 /// Сведения о десктопном пакете для проверки релизов и загрузки обновлений.
 pub const APP: AppInfo<'static> = AppInfo {
@@ -210,7 +216,7 @@ fn replace(app: &Path, bytes: &[u8]) -> Result<(), String> {
     // Запущенную сборку разбираем до подмены: после неё подписи прежней уже не увидеть.
     let identity = signing_identity(app);
     std::fs::write(&dmg, bytes).map_err(|e| no_access(app, e))?;
-    let res = extract(&dmg, &mnt, &new).and_then(|_| prepare(&new, identity.as_deref())).and_then(|_| swap(app, &new));
+    let res = extract(&dmg, &mnt, &new).and_then(|_| prepare(&new, identity.as_deref())).and_then(|_| swap(app, &new, &sibling(app, "old")));
     let _ = std::fs::remove_file(&dmg);
     if res.is_err() {
         let _ = std::fs::remove_dir_all(&new);
@@ -275,7 +281,7 @@ fn prepare(new: &Path, identity: Option<&str>) -> Result<(), String> {
     if String::from_utf8_lossy(&id.stdout).trim() != ID {
         return Err("в образе не наше приложение: другой идентификатор".into());
     }
-    if !new.join("Contents/MacOS").join(APP.name).is_file() {
+    if !executable(new).is_file() {
         return Err("в новом приложении нет исполняемого файла".into());
     }
     // Подпись компоновщика из CI покрывает только исполняемый файл, бандл не запечатан, и
@@ -287,14 +293,13 @@ fn prepare(new: &Path, identity: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// Старое приложение уходит в `.old`, новое встаёт на его место; при сбое всё возвращается.
+/// Приложение уходит в `aside`, `new` встаёт на его место; при сбое всё возвращается.
 #[cfg(target_os = "macos")]
-fn swap(app: &Path, new: &Path) -> Result<(), String> {
-    let old = sibling(app, "old");
-    let _ = std::fs::remove_dir_all(&old);
-    std::fs::rename(app, &old).map_err(|e| format!("не удалось заменить приложение: {e}"))?;
+fn swap(app: &Path, new: &Path, aside: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(aside);
+    std::fs::rename(app, aside).map_err(|e| format!("не удалось заменить приложение: {e}"))?;
     if let Err(e) = std::fs::rename(new, app) {
-        let _ = std::fs::rename(&old, app);
+        let _ = std::fs::rename(aside, app);
         return Err(format!("не удалось заменить приложение: {e}"));
     }
     Ok(())
@@ -340,16 +345,112 @@ fn replace(_: &Path, _: &[u8]) -> Result<(), String> {
 }
 
 /// Запустить обновлённую версию. Она дождётся, пока этот процесс закроется.
+#[cfg(not(target_os = "macos"))]
 pub fn relaunch(path: &Path) -> Result<(), String> {
-    // На macOS `open -n` запускает второй экземпляр бандла, хотя этот ещё работает.
-    let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("/usr/bin/open");
-        c.arg("-n").arg(path).arg("--args");
-        c
-    } else {
-        std::process::Command::new(path)
+    std::process::Command::new(path).arg(AFTER_UPDATE).spawn().map(|_| ()).map_err(|e| format!("новая версия не запустилась: {e}"))
+}
+
+/// То же для .app, но сначала — сторож из прежней версии. Без него обновление всё равно
+/// запускается, просто вернуть прежнюю будет некому.
+#[cfg(target_os = "macos")]
+pub fn relaunch(app: &Path) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let watcher = std::fs::write(pending(), b"").and_then(|_| {
+        std::process::Command::new(executable(&sibling(app, "old")))
+            .arg(WATCH)
+            .arg(app)
+            .arg(std::process::id().to_string())
+            // Своя группа: launchd завершает группу приложения вместе с ним.
+            .process_group(0)
+            .spawn()
+    });
+    if let Err(e) = watcher {
+        yamusic_core::config::log(format!("обновление: сторож не запустился, отката не будет: {e}"));
+    }
+    open(app, AFTER_UPDATE).inspect_err(|_| {
+        let _ = std::fs::remove_file(pending());
+    })
+}
+
+/// `open -n` запускает второй экземпляр бандла, хотя этот ещё работает.
+#[cfg(target_os = "macos")]
+fn open(app: &Path, arg: &str) -> Result<(), String> {
+    std::process::Command::new("/usr/bin/open").arg("-n").arg(app).args(["--args", arg]).spawn().map(|_| ()).map_err(|e| format!("новая версия не запустилась: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn executable(app: &Path) -> PathBuf {
+    app.join("Contents/MacOS").join(APP.name)
+}
+
+/// Метка «новая версия ещё не подтвердила, что работает»: ставит `relaunch`, снимает `started`.
+#[cfg(target_os = "macos")]
+fn pending() -> PathBuf {
+    yamusic_core::config::dir().join("update-pending")
+}
+
+/// Приложение работает (или закрыто пользователем, а не упало): прежняя версия больше не нужна.
+#[cfg(target_os = "macos")]
+pub fn started() {
+    let _ = std::fs::remove_file(pending());
+    cleanup();
+}
+
+/// Этот процесс — сторож обновления: дождаться, чем кончится запуск новой версии, и вернуть
+/// прежнюю, если та упала. `false` — обычный запуск.
+#[cfg(target_os = "macos")]
+pub fn watch() -> bool {
+    let mut args = std::env::args_os().skip_while(|a| a != WATCH).skip(1);
+    let (Some(app), Some(pid)) = (args.next().map(PathBuf::from), args.next().and_then(|p| p.to_str()?.parse::<u32>().ok())) else {
+        return false;
     };
-    cmd.arg(AFTER_UPDATE).spawn().map(|_| ()).map_err(|e| format!("новая версия не запустилась: {e}"))
+    // Прежняя версия так и не закрылась — новая отдала ей место и вышла, это не падение.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::os::unix::process::parent_id() == pid {
+        if std::time::Instant::now() >= deadline {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if !crashed(|| pending().exists(), || running(&app), Duration::from_secs(20), Duration::from_secs(1)) {
+        return true;
+    }
+    let res = swap(&app, &sibling(&app, "old"), &sibling(&app, "new")).and_then(|_| {
+        let _ = std::fs::remove_file(pending());
+        // Метку видеокарты оставила упавшая версия, прежняя тут ни при чём.
+        let _ = std::fs::remove_file(yamusic_core::config::dir().join("gpu-start"));
+        open(&app, ROLLED_BACK)
+    });
+    yamusic_core::config::log(match res {
+        Ok(()) => "обновление: новая версия упала при запуске, возвращена прежняя".to_string(),
+        Err(e) => format!("обновление: новая версия упала при запуске, вернуть прежнюю не вышло: {e}"),
+    });
+    true
+}
+
+/// Упала ли новая версия: процесса нет, а метка на месте. Пока процесс жив, ждём сколько угодно:
+/// до первого кадра его может держать вопрос связки ключей. `grace` — сколько ждать появления.
+#[cfg(target_os = "macos")]
+fn crashed(pending: impl Fn() -> bool, running: impl Fn() -> bool, grace: Duration, step: Duration) -> bool {
+    let start = std::time::Instant::now();
+    let mut seen = false;
+    while pending() {
+        let up = running();
+        seen |= up;
+        if !up && (seen || start.elapsed() >= grace) {
+            // Метку могли снять между проверками: вышла сама.
+            return pending();
+        }
+        std::thread::sleep(step);
+    }
+    false
+}
+
+/// Запущен ли исполняемый файл этого .app. По самому файлу, а не по имени: прежняя версия и
+/// сторож работают из `.old`.
+#[cfg(target_os = "macos")]
+fn running(app: &Path) -> bool {
+    run("/usr/sbin/lsof", [std::ffi::OsStr::new("-t"), "--".as_ref(), executable(app).as_os_str()]).is_ok_and(|o| !o.stdout.is_empty())
 }
 
 /// Что остаётся от обновления рядом с запущенным: старая версия, недокачанное, образ.
@@ -439,6 +540,55 @@ mod tests {
         assert_eq!(identity_hash("     0 valid identities found\n", "x"), None);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn crash_verdict() {
+        use std::cell::Cell;
+        let ms = Duration::from_millis;
+        // Метку сняли, пока процесс жив; процесс исчез с меткой; так и не появился; вышел сам, сняв метку.
+        let steps = |pending: &'static [bool], running: &'static [bool]| {
+            let (p, r) = (Cell::new(0), Cell::new(0));
+            let next = |c: &Cell<usize>, of: &[bool]| {
+                let i = c.replace(c.get() + 1);
+                of[i.min(of.len() - 1)]
+            };
+            crashed(|| next(&p, pending), || next(&r, running), ms(20), ms(1))
+        };
+        assert!(!steps(&[true, true, false], &[true]));
+        assert!(steps(&[true], &[false, true, true, false]));
+        assert!(steps(&[true], &[false]));
+        assert!(!steps(&[true, true, false], &[true, false]));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn swap_and_back() {
+        let root = std::env::temp_dir().join(format!("yamusic-rs-swap-{}", std::process::id()));
+        let app = root.join("X.app");
+        let (old, new) = (sibling(&app, "old"), sibling(&app, "new"));
+        for (dir, text) in [(&app, "1"), (&new, "2")] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("v"), text).unwrap();
+        }
+        let version = |p: &Path| std::fs::read_to_string(p.join("v")).unwrap();
+        swap(&app, &new, &old).unwrap();
+        assert_eq!((version(&app).as_str(), version(&old).as_str()), ("2", "1"));
+        swap(&app, &old, &new).unwrap();
+        assert_eq!((version(&app).as_str(), version(&new).as_str(), old.exists()), ("1", "2", false));
+        // Ставить нечего — приложение остаётся на месте.
+        assert!(swap(&app, &old, &new).is_err());
+        assert_eq!(version(&app), "1");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn running_by_file() {
+        let me = std::env::current_exe().unwrap();
+        assert!(run("/usr/sbin/lsof", [std::ffi::OsStr::new("-t"), "--".as_ref(), me.as_os_str()]).is_ok_and(|o| !o.stdout.is_empty()));
+        assert!(!running(Path::new("/nonexistent/X.app")));
+    }
+
     /// Живая проверка на настоящем nightly: `YAMUSIC_LIVE_UPDATE=1 cargo test live_macos_update -- --ignored`.
     /// Нужен `check_nightly` с настоящим старым коммитом (иначе GitHub не сравнит): берётся
     /// YAMUSIC_LIVE_COMMIT или корневой коммит репозитория. Сеть, hdiutil, codesign.
@@ -458,7 +608,7 @@ mod tests {
         let release = yamusic_core::update::check_nightly(APP, &commit, Some(&asset)).expect("check_nightly").expect("nightly не новее коммита");
         let bytes = download(release.file.as_ref().expect("в nightly нет dmg с суммой")).expect("download");
 
-        let root = Path::new("/private/tmp/claude-501/s/228651944325/scratchpad/update-live");
+        let root = &std::env::temp_dir().join("yamusic-rs-update-live");
         let _ = std::fs::remove_dir_all(root);
         let app = root.join("Яндекс Музыка RS.app");
         // YAMUSIC_LIVE_SIGNED_APP — копия местной сборки с сертификатом: проверить и переподпись.

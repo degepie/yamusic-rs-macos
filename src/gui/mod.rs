@@ -188,6 +188,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             let _ = std::fs::remove_file(yamusic_core::config::dir().join("gpu-start"));
         });
     }
+    // 5 с живого цикла событий — версия работает, откат обновления не нужен.
+    #[cfg(target_os = "macos")]
+    slint::Timer::single_shot(std::time::Duration::from_secs(5), crate::platform::update::started);
     ui.global::<Theme>().set_dark(dark || cfg.skin != "classic");
     let lite = cfg.mode == "lite";
     apply_mode(&ui, lite);
@@ -317,6 +320,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     if !start_hidden {
         reveal(&ui);
     }
+    #[cfg(target_os = "macos")]
+    if std::env::args().any(|a| a == crate::platform::update::ROLLED_BACK) {
+        ctx.toast("Новая версия не запустилась, вернулась прежняя");
+    }
     // Что сделать перед выходом. Один раз: на macOS выход через AppKit (⌘Q, Dock) зовёт это
     // из делегата, и тогда процесс кончается там же, до кода после цикла.
     let finish = {
@@ -332,6 +339,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             with_ctx(|c| c.flush_saves());
             // Вышли сами, а не упали: метка main::renderer() не должна выключить видеокарту.
             let _ = std::fs::remove_file(yamusic_core::config::dir().join("gpu-start"));
+            #[cfg(target_os = "macos")]
+            crate::platform::update::started();
             sys::cleanup();
             #[cfg(target_os = "linux")]
             crate::platform::kwin::cleanup();
