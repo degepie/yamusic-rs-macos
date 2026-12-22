@@ -43,6 +43,30 @@ struct Seen {
     progress_ms: u64,
     duration_ms: u64,
     entity: (String, String),
+    /// Треки списка: правка очереди без смены сущности («играть следующим») видна только по ним.
+    ids: Vec<String>,
+}
+
+/// Порядок воспроизведения для `shuffle_optional`: текущий, остаток очереди, потом всё сыгранное.
+/// Сервер рвёт связь, если это не точная перестановка `0..len` (повтор индекса, другая длина),
+/// поэтому повторяющиеся треки получают каждый свой индекс, а при любом сбое поле не пишем.
+fn play_order<'a>(ids: &[&str], current: usize, queue: impl Iterator<Item = &'a str>) -> Option<Vec<usize>> {
+    if current >= ids.len() {
+        return None;
+    }
+    let mut used = vec![false; ids.len()];
+    used[current] = true;
+    let mut order = vec![current];
+    for id in queue {
+        if let Some(i) = (0..ids.len()).find(|i| !used[*i] && ids[*i] == id) {
+            used[i] = true;
+            order.push(i);
+        }
+    }
+    order.extend((0..ids.len()).filter(|i| !used[*i]));
+    let mut seen = order.clone();
+    seen.sort_unstable();
+    (seen.len() == ids.len() && seen.iter().enumerate().all(|(i, v)| i == *v)).then_some(order)
 }
 
 impl Seen {
@@ -55,6 +79,7 @@ impl Seen {
             progress_ms: st.progress_ms,
             duration_ms: st.duration_ms,
             entity: (st.entity_type.clone(), st.entity_id.clone()),
+            ids: st.items.iter().filter(|i| i.track).map(|i| i.id.clone()).collect(),
         }
     }
 }
@@ -104,6 +129,11 @@ pub(super) struct Receiver {
     /// API не отдал присланную очередь: пока человек сам не включит музыку здесь, свою старую
     /// очередь в общее состояние не пишем.
     hold: bool,
+    /// Человек сам включил музыку здесь и роль ещё не просили: только это даёт право забрать роль
+    /// у приостановленного устройства. Сбрасывается запросом роли и паузой.
+    started: bool,
+    /// Порядок присланной очереди (id треков после текущего): применяется, когда она начнётся.
+    order: Vec<String>,
     /// Когда мы последний раз отправили громкость: сервер вернёт её без автора.
     volume_sent: Option<Instant>,
     /// Последняя громкость (0–100), которую мы отправили, применили или увидели.
@@ -134,6 +164,8 @@ impl Receiver {
             reclaim: false,
             claim: None,
             hold: false,
+            started: false,
+            order: Vec::new(),
             volume_sent: None,
             volume: None,
             volume_at: Instant::now(),
@@ -158,6 +190,7 @@ impl Receiver {
         self.reclaim = false;
         self.claim = None;
         self.hold = false;
+        self.started = false;
         self.volume_sent = None;
         self.volume = None;
         self.intercepted = None;
@@ -188,6 +221,11 @@ impl Receiver {
     }
 
     #[cfg(test)]
+    pub fn reclaim_for_test(&self) -> bool {
+        self.reclaim
+    }
+
+    #[cfg(test)]
     pub fn window_over(&mut self) {
         self.settle_until = Some(Instant::now());
     }
@@ -196,6 +234,8 @@ impl Receiver {
     pub fn offline(&mut self) {
         self.was_active = self.was_active || self.seen.as_ref().is_some_and(|s| s.active);
         self.seen = None;
+        self.claim = None;
+        self.intercepted = None;
     }
 
     fn settling(&self) -> bool {
@@ -265,12 +305,28 @@ impl Engine {
         }
     }
 
-    /// Человек сам включил музыку здесь: старую очередь теперь можно сообщать серверу.
+    /// Человек сам включил музыку здесь: старую очередь теперь можно сообщать серверу, а чужое
+    /// приостановленное устройство — перехватить. Пауза и просто играющая здесь музыка этого не дают.
     pub(super) fn receiver_user_action(&mut self, c: &Cmd) {
-        if matches!(c, Cmd::PlayPause | Cmd::Resume | Cmd::Next | Cmd::Prev | Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_)) {
+        let standing = self.paused;
+        let starts = match c {
+            Cmd::PlayPause | Cmd::Resume | Cmd::Next | Cmd::Prev => standing,
+            Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_) => true,
+            _ => false,
+        };
+        if starts {
+            self.receiver_user_started();
+        } else if matches!(c, Cmd::PlayPause) {
             if let Some(rx) = self.receiver.as_mut() {
-                rx.hold = false;
+                rx.started = false;
             }
+        }
+    }
+
+    pub(super) fn receiver_user_started(&mut self) {
+        if let Some(rx) = self.receiver.as_mut() {
+            rx.hold = false;
+            rx.started = true;
         }
     }
 
@@ -283,7 +339,8 @@ impl Engine {
         let Some(rx) = self.receiver.as_mut() else { return };
         let now = Instant::now();
         let active = st.active.as_deref() == Some(me.as_str());
-        let foreign = |by: &str| !by.is_empty() && by != me;
+        // «server-…» — сервер сам ставит паузу при отключении устройства: это не телефон.
+        let foreign = |by: &str| !by.is_empty() && by != me && !by.starts_with("server-");
         rx.known = Some(Known { id: st.current().map(|i| i.id.clone()), paused: st.paused, progress_ms: st.progress_ms, at });
         let pct = st.own.iter().find(|o| o.id == me).map(|o| ((o.volume * 100.0).round() as u32, o.volume_by.clone()));
         if rx.seen.is_none() {
@@ -324,15 +381,15 @@ impl Engine {
         };
         let progress_changed = st.progress_ms != prev.progress_ms;
         let entity_changed = prev.entity != (st.entity_type.clone(), st.entity_id.clone());
+        let ids_changed = rx.seen.as_ref().is_some_and(|n| n.ids != prev.ids);
         let echo = |by: &str| by.is_empty() && rx.volume_sent.is_some_and(|t| t.elapsed() <= ECHO_WINDOW);
         let volume = pct.filter(|(p, by)| by != &me && rx.volume != Some(*p) && !echo(by)).map(|(p, _)| p);
         if let Some(p) = volume {
             rx.volume = Some(p);
         }
+        // Активным стало другое устройство или активного не стало (телефон снял нас): при живой связи
+        // это одно и то же, играть дальше незачем. Роль возвращаем только после обрыва связи.
         let lost = prev.active && !active;
-        // Активным стало другое устройство: это перенос игры, откуда бы ни была музыка.
-        // Активного не стало (или кадр без поля) — останавливать нечего.
-        let moved = lost && st.active.is_some();
 
         if let Some(p) = volume {
             self.cmd(Cmd::Volume(p as f32 / 100.0));
@@ -345,14 +402,14 @@ impl Engine {
             self.exit_remote(None);
         }
         if lost {
-            self.receiver_lost(moved);
+            self.receiver_lost(true);
         } else if active && (queue_new || status_new || take) {
-            self.receiver_apply(&st, at, queue_new || take, entity_changed, progress_changed);
+            self.receiver_apply(&st, at, queue_new || take, (entity_changed, ids_changed), progress_changed);
         }
     }
 
-    /// Мы больше не активны. Другое устройство забрало игру — пауза и ни слова серверу: общее
-    /// состояние теперь чужое. Активного не стало — играем дальше как играли.
+    /// Мы больше не активны: другое устройство забрало игру или телефон снял роль — пауза и ни слова
+    /// серверу: общее состояние теперь чужое.
     fn receiver_lost(&mut self, pause: bool) {
         if let Some(rx) = self.receiver.as_mut() {
             rx.synced = None;
@@ -365,11 +422,16 @@ impl Engine {
         }
     }
 
-    fn receiver_apply(&mut self, st: &RemoteState, at: Instant, new_queue: bool, entity_changed: bool, progress_changed: bool) {
+    fn receiver_apply(&mut self, st: &RemoteState, at: Instant, new_queue: bool, (entity_changed, ids_changed): (bool, bool), progress_changed: bool) {
         let Some(item) = st.current().filter(|i| i.track) else { return };
         let rx = self.receiver.as_ref();
         let synced = rx.and_then(|rx| rx.synced.as_deref()) == Some(item.id.as_str());
         let same = synced && self.q.current.as_ref().is_some_and(|t| t.id == item.id);
+        // Этот трек уже запрошен у API: пока ждём, кадры о нём старой музыкой не управляют
+        // (пауза и перемотка учтутся при ответе); новую очередь запрашиваем заново.
+        if !same && !new_queue && rx.is_some_and(|rx| rx.pending && rx.synced.as_deref() == Some(item.id.as_str())) {
+            return;
+        }
         if !same {
             self.receiver_start(st, at, false);
             return;
@@ -383,7 +445,13 @@ impl Engine {
             st.shuffled,
         );
         // Тот же трек, но телефон прислал другой список: очередь вокруг него обновляется, трек не прерывается.
-        let refresh = new_queue && entity_changed && st.entity_type != "RADIO";
+        let radio = st.entity_type == "RADIO";
+        if new_queue && entity_changed && radio {
+            // Другая станция при том же треке: источник и хвост проще взять заново с этого места.
+            self.receiver_start(st, at, false);
+            return;
+        }
+        let refresh = new_queue && (entity_changed || ids_changed) && !radio;
         if refresh {
             self.receiver_start(st, at, true);
         }
@@ -418,6 +486,29 @@ impl Engine {
         }
     }
 
+    /// Порядок воспроизведения телефона как id треков, начиная с текущего; пусто, если без перемешивания.
+    fn phone_order(st: &RemoteState) -> Vec<String> {
+        if !st.shuffled {
+            return Vec::new();
+        }
+        let mut order: Vec<usize> = st.order.clone();
+        if let Some(at) = order.iter().position(|i| Some(*i) == st.index) {
+            order.rotate_left(at);
+        }
+        order.iter().filter_map(|i| st.items.get(*i)).filter(|i| i.track).map(|i| i.id.clone()).collect()
+    }
+
+    /// Хвост очереди — в порядке телефона, а не заново перемешанный.
+    fn arrange_tail(&mut self, order: &[String]) {
+        if order.is_empty() || !self.q.shuffle {
+            return;
+        }
+        let at = |t: &crate::api::Track| order.iter().position(|i| *i == t.id).unwrap_or(usize::MAX);
+        let mut v: Vec<_> = self.q.queue.drain(..).collect();
+        v.sort_by_key(at);
+        self.q.queue.extend(v);
+    }
+
     /// Телефон прислал очередь или другой трек: начать с этого места. `refresh` — трек уже играет,
     /// нужна только очередь вокруг него.
     fn receiver_start(&mut self, st: &RemoteState, at: Instant, refresh: bool) {
@@ -437,6 +528,7 @@ impl Engine {
         let request = rx.request;
         rx.pending = true;
         rx.options = options;
+        rx.order = Self::phone_order(st);
         if !refresh {
             rx.synced = st.current().map(|i| i.id.clone());
             rx.loading = true;
@@ -464,19 +556,27 @@ impl Engine {
         rx.pending = false;
         rx.loading = false;
         let options = rx.options;
+        let order = std::mem::take(&mut rx.order);
         if self.remote.is_some() {
             return;
         }
         match res {
             // Пока ждали ответ, нас могли отпустить: тогда играть уже нечего.
-            Ok(Some(r)) if self.receiver_active() => {
+            Ok(Some(mut r)) if self.receiver_active() => {
                 let id = r.tracks.get(r.index).map(|t| t.id.clone());
                 if refresh {
                     if self.q.current.as_ref().map(|t| &t.id) == id.as_ref() {
                         self.replace_queue(r);
                         self.apply_options(options);
+                        self.arrange_tail(&order);
                     }
                     return;
+                }
+                // Пока ждали ответ, телефон мог нажать паузу или перемотать: берём свежее из кадра.
+                let mut paused = paused;
+                if let Some(snap) = self.snap.as_ref().filter(|s| s.st.active.as_deref() == Some(self.remote_id.as_str()) && s.st.current().map(|i| &i.id) == id.as_ref()) {
+                    paused = snap.st.paused;
+                    r.position = snap.st.position_ms(snap.at.elapsed()) as f32 / 1000.0;
                 }
                 self.switch_to(r, paused);
                 if let Some(rx) = self.receiver.as_mut() {
@@ -484,6 +584,7 @@ impl Engine {
                     rx.hold = false;
                 }
                 self.apply_options(options);
+                self.arrange_tail(&order);
             }
             res => {
                 if refresh {
@@ -508,6 +609,8 @@ impl Engine {
     fn replace_queue(&mut self, r: Resume) {
         self.q.replace_list(r.tracks, r.index);
         self.set_source(r.source);
+        // Волна заказала порцию под прежнюю очередь: её ответ уже не нужен.
+        self.wave.batch_gen += 1;
         self.prefetch = None;
         self.prefetching = None;
         if self.loaded {
@@ -527,22 +630,31 @@ impl Engine {
             }
             self.on_receiver_frame();
         }
-        self.receiver_reclaim();
+        // После возврата роли второй set в этот же тик не нужен.
+        if !self.receiver_reclaim() {
+            self.receiver_report(false);
+        }
         self.receiver_volume();
-        self.receiver_report(false);
     }
 
     /// Связь моргнула, сервер снял активное устройство, а мы играем присланное: вернуть роль и состояние.
-    fn receiver_reclaim(&mut self) {
+    fn receiver_reclaim(&mut self) -> bool {
         let free = self.snap.as_ref().is_some_and(|s| s.st.active.is_none());
-        let Some(rx) = self.receiver.as_mut().filter(|rx| rx.reclaim && !rx.settling()) else { return };
+        let Some(rx) = self.receiver.as_mut().filter(|rx| rx.reclaim && !rx.settling()) else { return false };
         rx.reclaim = false;
-        if !free || self.remote.is_some() {
-            return;
+        if !free {
+            // За окно подключения роль взяло другое устройство: как при обычной потере роли.
+            if self.snap.as_ref().is_some_and(|s| s.st.active.as_deref().is_some_and(|a| a != self.remote_id)) {
+                self.receiver_lost(true);
+            }
+            return false;
+        }
+        if self.remote.is_some() {
+            return false;
         }
         let me = self.remote_id.clone();
-        let Some((id, duration_ms)) = self.q.current.as_ref().map(|t| (t.id.clone(), t.duration_ms)) else { return };
-        let Some(now) = self.ynison_now() else { return };
+        let Some((id, duration_ms)) = self.q.current.as_ref().map(|t| (t.id.clone(), t.duration_ms)) else { return false };
+        let Some(now) = self.ynison_now() else { return false };
         let (paused, position_ms) = (self.paused, (self.local_position() * 1000.0) as u64);
         let out = [
             self.report_queue(&me, &now, true),
@@ -557,6 +669,7 @@ impl Engine {
         for msg in out {
             self.push_quiet(msg);
         }
+        true
     }
 
     fn receiver_volume(&mut self) {
@@ -581,14 +694,12 @@ impl Engine {
             Repeat::All => "ALL",
         };
         // Порядок воспроизведения: текущий, остаток очереди, потом всё сыгранное.
-        let order = (self.q.shuffle && self.q.list.is_some()).then(|| {
-            let at = |id: &str| now.tracks.iter().position(|t| t.id == id);
-            let mut order = vec![now.index];
-            order.extend(self.q.queue.iter().filter_map(|t| at(&t.id)).filter(|i| *i != now.index));
-            let rest: Vec<usize> = (0..now.tracks.len()).filter(|i| !order.contains(i)).collect();
-            order.extend(rest);
-            order
-        });
+        let order = if self.q.shuffle && self.q.list.is_some() {
+            let ids: Vec<&str> = now.tracks.iter().map(|t| t.id.as_str()).collect();
+            play_order(&ids, now.index, self.q.queue.iter().map(|t| t.id.as_str()))
+        } else {
+            None
+        };
         ynison::with_queue_options(ynison::report_state(me, now, paused), repeat, order.as_deref())
     }
 
@@ -613,6 +724,7 @@ impl Engine {
         // Очередь на сервере — наша, только если там сейчас тот же трек.
         let synced = rx.synced.as_deref() == Some(id.as_str()) && rx.known.as_ref().is_some_and(|k| k.id.as_deref() == Some(id.as_str()));
         let hold = rx.hold;
+        let started = rx.started;
         let periodic = refresh || rx.checked.elapsed() >= REPORT_EVERY;
         let near = rx.known.as_ref().is_some_and(|k| {
             k.id.as_deref() == Some(id.as_str()) && k.paused == paused && (k.position_ms() as i64 - position_ms as i64).abs() <= DEDUP_MS
@@ -638,7 +750,7 @@ impl Engine {
             out.push(self.report_queue(&me, &now, paused));
         } else if active {
             out.push(ynison::report_status(&me, paused, position_ms, duration_ms));
-        } else if free && !paused && loaded && !intercepted {
+        } else if free && !paused && loaded && !intercepted && (idle || started) {
             let Some(now) = self.ynison_now() else { return };
             if idle {
                 out.push(ynison::intercept_if_idle(self.report_queue(&me, &now, false)));
@@ -662,6 +774,7 @@ impl Engine {
             rx.synced = Some(id.clone());
         }
         if claim {
+            rx.started = false;
             rx.intercepted = Some(id.clone());
             rx.claim = Some(Instant::now());
         }
@@ -726,7 +839,11 @@ impl Engine {
                 self.reset_receiver();
                 self.close_link();
             }
-            (Some(name), None) => self.receiver = Some(Receiver::new(name)),
+            (Some(name), None) => {
+                // Новая попытка после переключения: прежний отказ токена уже не в счёт.
+                self.link_refused = false;
+                self.receiver = Some(Receiver::new(name));
+            }
             (None, None) => return,
             (None, Some(_)) => {
                 self.cancel_receive();
@@ -738,5 +855,33 @@ impl Engine {
             self.exit_remote(None);
         }
         self.update_link();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_forgets_our_own_role_request() {
+        let mut rx = Receiver::new("x".into());
+        rx.claim = Some(Instant::now());
+        rx.intercepted = Some("2".into());
+        rx.offline();
+        assert!(rx.claim.is_none() && rx.intercepted.is_none());
+    }
+
+    #[test]
+    fn play_order_is_an_exact_permutation_even_with_repeated_tracks() {
+        // «a» дважды в списке: каждому повтору свой индекс.
+        let ids = ["a", "b", "a", "c"];
+        let order = play_order(&ids, 1, ["a", "a", "c"].into_iter()).unwrap();
+        assert_eq!(order, [1, 0, 2, 3]);
+        // В очереди лишнее, которого нет в списке: пропускается, длина прежняя.
+        assert_eq!(play_order(&ids, 0, ["x", "c", "c"].into_iter()).unwrap(), [0, 3, 1, 2]);
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, [0, 1, 2, 3]);
+        assert!(play_order(&ids, 9, std::iter::empty()).is_none());
     }
 }

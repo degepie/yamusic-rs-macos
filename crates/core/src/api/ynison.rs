@@ -276,6 +276,11 @@ fn connect(token: &str, device_id: &str, hello: &Value, cancelled: &dyn Fn() -> 
     }
 
     let mut ws = open(&format!("wss://{host}/ynison_state.YnisonStateService/PutYnisonState"), token, &protocol)?;
+    // Закрыли, пока открывался сокет: с hello в списке устройств появляться незачем.
+    if cancelled() {
+        let _ = ws.close(None);
+        return Err(Fail::Cancelled);
+    }
     ws.send(Message::text(hello.to_string())).map_err(|e| format!("ynison: {e}"))?;
     let state = read_json(&mut ws)?;
     Ok((ws, state))

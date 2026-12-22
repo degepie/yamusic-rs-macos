@@ -557,7 +557,11 @@ impl Engine {
             return;
         }
         match res {
-            Ok(Some(r)) => self.switch_to(r, false),
+            Ok(Some(r)) => {
+                // Продолжили здесь по просьбе человека: это тоже запуск музыки.
+                self.receiver_user_started();
+                self.switch_to(r, false);
+            }
             res => {
                 self.sh().loading = !self.loaded && self.q.current.is_some();
                 match res {
