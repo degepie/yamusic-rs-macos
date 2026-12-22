@@ -13,9 +13,10 @@ use crate::api::ynison::{self, Playable, RemoteState};
 use crate::api::{parse_track, Track};
 use crate::config::log;
 use crate::player::remote::{self, Event};
-use crate::player::wave_session::{entity_of, resume_from};
-use crate::player::{Cmd, Likes, Msg, RemoteDevice, RemoteLink, Shared, Source};
+use crate::player::wave_session::entity_of;
+use crate::player::{Cmd, Likes, Msg, RemoteDevice, RemoteLink, Shared, Source, STATION_PREFIX};
 
+use super::station::{g, Mode, Sent};
 use super::{Engine, UPCOMING};
 
 /// Сколько ждать, пока устройство станет активным после передачи ему очереди.
@@ -32,7 +33,7 @@ pub(super) struct Snap {
 
 /// Устройство, которым управляем.
 pub(super) struct Control {
-    id: String,
+    pub(super) id: String,
     title: String,
     /// Оно уже было активным: дальше пропажа или чужое включение — повод выйти.
     seen_active: bool,
@@ -48,6 +49,8 @@ pub(super) struct Control {
     upcoming_meta: u64,
     /// Формат локального трека: Shared вернёт его при выходе.
     format: String,
+    /// Это колонка Яндекса: у неё своё соединение и состояние, Ynison здесь ни при чём.
+    pub(super) station: Option<Mode>,
 }
 
 /// Трек, пока API не ответил: название берём из очереди устройства.
@@ -56,6 +59,22 @@ fn placeholder(item: &ynison::Item) -> Track {
 }
 
 impl Control {
+    pub(super) fn new(id: String, title: String, format: String, station: Option<Mode>) -> Self {
+        Self {
+            id,
+            title,
+            seen_active: true,
+            until: None,
+            tracks: HashMap::new(),
+            asked: HashSet::new(),
+            meta: 0,
+            shown: None,
+            upcoming_meta: 0,
+            format,
+            station,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn title(&self) -> &str {
         &self.title
@@ -67,8 +86,27 @@ impl Control {
         self.until = Some(Instant::now());
     }
 
+    /// Показать то, что видит пульт: у колонки своё состояние, у устройств Ynison — общее.
+    pub(super) fn show_view(&mut self, ynison: Option<&Snap>, seek_settled: bool, gen: &mut u64, dislikes: &Likes, s: &mut Shared) {
+        match self.station.as_mut() {
+            Some(m) => {
+                if let Some(snap) = m.snap.take() {
+                    self.show(&snap, seek_settled, gen, dislikes, s);
+                    if let Some(m) = self.station.as_mut() {
+                        m.snap = Some(snap);
+                    }
+                }
+            }
+            None => {
+                if let Some(snap) = ynison {
+                    self.show(snap, seek_settled, gen, dislikes, s);
+                }
+            }
+        }
+    }
+
     /// Показать состояние устройства в Shared. Пока оно не стало активным, Shared остаётся как был.
-    pub(super) fn show(&mut self, snap: &Snap, seek_settled: bool, gen: &mut u64, dislikes: &Likes, s: &mut Shared) {
+    fn show(&mut self, snap: &Snap, seek_settled: bool, gen: &mut u64, dislikes: &Likes, s: &mut Shared) {
         let st = &snap.st;
         if st.active.as_deref() != Some(self.id.as_str()) {
             return;
@@ -117,16 +155,35 @@ impl Control {
 }
 
 impl Engine {
-    pub(super) fn remote_busy(&self) -> bool {
-        self.remote.is_some() && self.snap.as_ref().is_some_and(|s| !s.st.paused)
+    /// Состояние, которое видит пульт: у колонки своё, у устройств Ynison — общее.
+    fn view(&self) -> Option<&Snap> {
+        let ctl = self.remote.as_ref()?;
+        match &ctl.station {
+            Some(m) => m.snap.as_ref(),
+            None => self.snap.as_ref(),
+        }
     }
 
-    /// Ближайший срок пульта для `tick_wait`.
+    fn view_mut(&mut self) -> Option<&mut Snap> {
+        let ctl = self.remote.as_mut()?;
+        match &mut ctl.station {
+            Some(m) => m.snap.as_mut(),
+            None => self.snap.as_mut(),
+        }
+    }
+
+    pub(super) fn remote_busy(&self) -> bool {
+        self.view().is_some_and(|s| !s.st.paused)
+    }
+
+    /// Ближайший срок пульта для `tick_wait`: ответ устройства или колонки.
     pub(super) fn remote_deadline(&self) -> Option<Instant> {
-        self.remote.as_ref()?.until
+        let until = self.remote.as_ref().and_then(|c| c.until);
+        [until, self.pending.as_ref().map(|p| p.deadline)].into_iter().flatten().min()
     }
 
     pub(super) fn check_remote(&mut self) {
+        self.check_pending();
         let Some(ctl) = self.remote.as_ref().filter(|c| c.until.is_some_and(|at| Instant::now() >= at)) else { return };
         let why = format!("«{}» не ответило", ctl.title);
         self.exit_remote(Some(why));
@@ -139,9 +196,8 @@ impl Engine {
             self.link_closing = Some(link.close());
         }
         self.snap = None;
-        let mut s = self.sh();
-        s.devices = Arc::default();
-        s.remote_link = RemoteLink::Off;
+        self.sh().remote_link = RemoteLink::Off;
+        self.refresh_devices();
     }
 
     /// Нужно ли соединение и какое. Приёмник: постоянное, под настоящим id, как только вход выполнен
@@ -149,7 +205,8 @@ impl Engine {
     /// список или мы управляем устройством.
     pub(super) fn update_link(&mut self) {
         let receiving = self.receiver_wanted() && !self.link_refused && !self.resume_pending && !self.uid.is_empty();
-        let want = receiving || self.devices_open || self.remote.is_some();
+        // Колонке Ynison не нужен: её состояние приходит по её собственному соединению.
+        let want = receiving || self.devices_open || (self.remote.is_some() && !self.station_mode());
         let have = self.link.as_ref().map(|l| l.receiver);
         if have.is_some() && (!want || have != Some(receiving)) {
             self.close_link();
@@ -180,14 +237,11 @@ impl Engine {
     pub(super) fn devices_cmd(&mut self, open: bool) {
         self.devices_open = open;
         self.update_link();
-        // Соединение приёмника уже знает устройства: список не ждёт нового кадра.
-        let known = self.snap.as_ref().map(|snap| snap.st.devices.clone());
-        let mut s = self.sh();
-        match known {
-            Some(devices) if open => s.devices = devices.into(),
-            _ if !open && self.remote.is_none() => s.devices = Arc::default(),
-            _ => {}
+        if open {
+            self.fetch_stations();
         }
+        // Соединение приёмника уже знает устройства: список не ждёт нового кадра.
+        self.refresh_devices();
     }
 
     pub(super) fn on_remote_event(&mut self, link: u64, event: Event) {
@@ -196,19 +250,14 @@ impl Engine {
         }
         match event {
             Event::State(st) => {
-                {
-                    let mut s = self.sh();
-                    s.remote_link = RemoteLink::Online;
-                    // У приёмника соединение постоянное: список устройств заполняется, только пока он нужен.
-                    if (self.devices_open || self.remote.is_some()) && s.devices[..] != st.devices[..] {
-                        s.devices = st.devices.clone().into();
-                    }
-                }
+                self.sh().remote_link = RemoteLink::Online;
                 self.snap = Some(Snap { st: *st, at: Instant::now() });
+                // У приёмника соединение постоянное: список устройств заполняется, только пока он нужен.
+                self.refresh_devices();
                 if self.link.as_ref().is_some_and(|l| l.receiver) {
                     self.on_receiver_frame();
                 }
-                if self.remote.is_some() {
+                if self.remote.is_some() && !self.station_mode() {
                     self.check_target();
                     self.fetch_remote_tracks();
                 }
@@ -230,7 +279,7 @@ impl Engine {
                 // Список закрывается вместе с соединением: заново его откроет `Devices(true)`.
                 self.devices_open = false;
                 self.close_link();
-                if self.remote.is_some() {
+                if self.remote.is_some() && !self.station_mode() {
                     self.exit_remote(Some(why));
                 } else {
                     self.error(why);
@@ -260,24 +309,35 @@ impl Engine {
     }
 
     /// Метаданные текущего и ближайших треков устройства: в очереди у него только id и название.
-    fn fetch_remote_tracks(&mut self) {
-        let (Some(ctl), Some(snap), Some(api)) = (self.remote.as_mut(), self.snap.as_ref(), self.api.clone()) else { return };
-        let st = &snap.st;
-        let ids: Vec<String> = st
-            .index
-            .into_iter()
-            .chain(st.upcoming(UPCOMING))
-            .filter_map(|i| st.items.get(i))
-            .filter(|item| item.track && !item.id.is_empty() && !ctl.tracks.contains_key(&item.id) && !ctl.asked.contains(&item.id))
-            .map(|item| item.id.clone())
-            .collect();
+    pub(super) fn fetch_remote_tracks(&mut self) {
+        let Some(api) = self.api.clone() else { return };
+        let ids: Vec<String> = {
+            let (Some(ctl), Some(snap)) = (self.remote.as_ref(), self.view()) else { return };
+            let st = &snap.st;
+            st.index
+                .into_iter()
+                .chain(st.upcoming(UPCOMING))
+                .filter_map(|i| st.items.get(i))
+                .filter(|item| item.track && !item.id.is_empty() && !ctl.tracks.contains_key(&item.id) && !ctl.asked.contains(&item.id))
+                .map(|item| item.id.clone())
+                .collect()
+        };
         if ids.is_empty() {
             return;
         }
+        let Some(ctl) = self.remote.as_mut() else { return };
         ctl.asked.extend(ids.iter().cloned());
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let _ = tx.send(Msg::RemoteTracks(api.tracks(&ids)));
+            // В тестах метаданные подставляет сам тест, в сеть они не ходят.
+            #[cfg(test)]
+            let res = {
+                let _ = (&api, &ids);
+                Ok(Vec::new())
+            };
+            #[cfg(not(test))]
+            let res = api.tracks(&ids);
+            let _ = tx.send(Msg::RemoteTracks(res));
         });
     }
 
@@ -307,14 +367,14 @@ impl Engine {
     }
 
     /// Состояние устройства, если оно уже играет по нашей команде; до этого команды некуда слать.
-    fn live(&self) -> Option<&Snap> {
+    pub(super) fn live(&self) -> Option<&Snap> {
         let ctl = self.remote.as_ref()?;
-        self.snap.as_ref().filter(|s| s.st.active.as_deref() == Some(ctl.id.as_str()))
+        self.view().filter(|s| s.st.active.as_deref() == Some(ctl.id.as_str()))
     }
 
     /// Не ждать ответа сервера: позиция и пауза в Shared сразу такие, как после команды.
     fn patch(&mut self, f: impl FnOnce(&mut RemoteState)) {
-        if let Some(snap) = &mut self.snap {
+        if let Some(snap) = self.view_mut() {
             snap.st.progress_ms = snap.st.position_ms(snap.at.elapsed());
             snap.at = Instant::now();
             f(&mut snap.st);
@@ -328,8 +388,13 @@ impl Engine {
         if snap.st.paused == paused {
             return;
         }
-        let msg = ynison::set_paused(&self.remote_id, &snap.st, paused, snap.at.elapsed());
-        if self.push(msg) {
+        let ynison_msg = (!self.station_mode()).then(|| ynison::set_paused(&self.remote_id, &snap.st, paused, snap.at.elapsed()));
+        let sent = match ynison_msg {
+            Some(msg) => self.push(msg),
+            None if paused => self.station_push(g::pause(), Sent::Pause),
+            None => self.station_push(g::resume(), Sent::Resume),
+        };
+        if sent {
             self.patch(|st| st.paused = paused);
         }
     }
@@ -338,14 +403,28 @@ impl Engine {
         let Some(snap) = self.live() else { return };
         let ms = (seconds.max(0.0) * 1000.0) as u64;
         let ms = if snap.st.duration_ms > 0 { ms.min(snap.st.duration_ms) } else { ms };
-        let msg = ynison::seek(&self.remote_id, &snap.st, ms);
-        if self.push(msg) {
+        let ynison_msg = (!self.station_mode()).then(|| ynison::seek(&self.remote_id, &snap.st, ms));
+        let sent = match ynison_msg {
+            Some(msg) => self.push(msg),
+            None => self.station_push(g::seek(ms as f32 / 1000.0), Sent::Seek(ms)),
+        };
+        if sent {
             self.patch(|st| st.progress_ms = ms);
         }
     }
 
     fn remote_step(&mut self, delta: i32) {
         let Some(snap) = self.live() else { return };
+        if self.station_mode() {
+            // Колонка сообщает только соседние треки: нет соседа — идти некуда.
+            let from = snap.st.current().map(|i| i.id.clone()).unwrap_or_default();
+            if snap.st.neighbour(delta).is_none() {
+                self.error(if delta > 0 { "Дальше в очереди ничего нет" } else { "Это первый трек очереди" });
+            } else {
+                self.station_push(if delta > 0 { g::next() } else { g::prev() }, Sent::Switch(from));
+            }
+            return;
+        }
         match ynison::step(&self.remote_id, &snap.st, delta) {
             Some(msg) => {
                 self.push(msg);
@@ -369,10 +448,14 @@ impl Engine {
             self.error("Громкость этого устройства отсюда не меняется");
             return;
         };
-        let msg = ynison::set_volume(&self.remote_id, device, volume);
+        let ynison_msg = (!self.station_mode()).then(|| ynison::set_volume(&self.remote_id, device, volume));
         let id = device.id.clone();
-        if self.push(msg) {
-            let v = volume.clamp(0.0, 1.0);
+        let v = volume.clamp(0.0, 1.0);
+        let sent = match ynison_msg {
+            Some(msg) => self.push(msg),
+            None => self.station_push(g::volume(v), Sent::Volume(v)),
+        };
+        if sent {
             self.patch(|st| {
                 if let Some(d) = st.devices.iter_mut().find(|d| d.id == id) {
                     d.volume = v;
@@ -385,12 +468,22 @@ impl Engine {
     fn remote_jump(&mut self, i: usize) {
         let Some(snap) = self.live() else { return };
         let Some(&row) = snap.st.upcoming(UPCOMING).get(i) else { return };
+        if self.station_mode() {
+            // Из очереди колонки известен только следующий трек: выбор строки — «дальше».
+            let from = snap.st.current().map(|i| i.id.clone()).unwrap_or_default();
+            self.station_push(g::next(), Sent::Switch(from));
+            return;
+        }
         let msg = ynison::change_track(&self.remote_id, &snap.st, row);
         self.push(msg);
     }
 
     fn remote_play_list(&mut self, source: Source, tracks: Vec<Track>, start: usize) {
         if tracks.is_empty() || self.live().is_none() {
+            return;
+        }
+        if self.station_mode() {
+            self.station_play_list(source, tracks, start);
             return;
         }
         let start = start.min(tracks.len() - 1);
@@ -435,6 +528,8 @@ impl Engine {
                 }
             }
             // Волну устройству не передать: подбор треков идёт здесь, по сессии этого приложения.
+            // Колонка играет станцию сама: подбор треков идёт у Яндекса.
+            Cmd::Wave(source) if self.station_mode() => self.station_wave(source),
             Cmd::Wave(_) | Cmd::TuneWave(_) => {
                 self.remote_pause(Some(true));
                 self.exit_remote(None);
@@ -450,6 +545,7 @@ impl Engine {
             Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Enqueue { .. } => {}
             Cmd::Leave(done) => {
                 // Устройство играет дальше, наше состояние не публикуем; связь приёмника закрываем.
+                self.drop_station();
                 self.shutdown_link();
                 let _ = done.send(());
             }
@@ -470,6 +566,16 @@ impl Engine {
         if self.remote.as_ref().is_some_and(|c| c.id == id) {
             return;
         }
+        if let Some(sid) = id.strip_prefix(STATION_PREFIX) {
+            self.take_station(sid.to_owned());
+            return;
+        }
+        if self.station_mode() {
+            self.error("Сначала верните игру на этот компьютер");
+            return;
+        }
+        // Колонка ещё не ответила, а человек выбрал другое устройство: её музыку остановим, если заиграет.
+        self.cancel_pending();
         let Some(snap) = &self.snap else {
             self.error("Список устройств ещё не получен");
             return;
@@ -513,18 +619,9 @@ impl Engine {
             Some(old) => old.format.clone(),
             None => std::mem::take(&mut self.sh().format),
         };
-        let mut ctl = Control {
-            id: id.clone(),
-            title: title.clone(),
-            seen_active: playing_there,
-            until: (!playing_there).then(|| Instant::now() + TAKE_OVER_WAIT),
-            tracks: HashMap::new(),
-            asked: HashSet::new(),
-            meta: 0,
-            shown: None,
-            upcoming_meta: 0,
-            format,
-        };
+        let mut ctl = Control::new(id.clone(), title.clone(), format, None);
+        ctl.seen_active = playing_there;
+        ctl.until = (!playing_there).then(|| Instant::now() + TAKE_OVER_WAIT);
         if let Some(old) = old {
             (ctl.tracks, ctl.asked, ctl.meta) = (old.tracks, old.asked, old.meta);
         }
@@ -536,6 +633,15 @@ impl Engine {
 
     /// Остановить устройство и продолжить здесь с того же трека и места.
     fn hand_back(&mut self) {
+        if self.remote.is_none() {
+            // Колонка ещё не ответила, а человек выбрал этот компьютер: если заиграет наше, её остановят.
+            self.cancel_pending();
+            return;
+        }
+        if self.station_mode() {
+            self.station_hand_back();
+            return;
+        }
         let (Some(snap), Some(_)) = (&self.snap, &self.remote) else { return };
         let st = &snap.st;
         let playing = st.playing().map(|mut p| {
@@ -544,12 +650,27 @@ impl Engine {
         });
         self.remote_pause(Some(true));
         self.exit_remote(None);
-        let (Some(playing), Some(api)) = (playing, self.api.clone()) else { return };
+        if let Some(playing) = playing {
+            self.ask_handback(playing);
+        }
+    }
+
+    /// Запросить у API то, что играло на устройстве: оно продолжится здесь.
+    pub(super) fn ask_handback(&mut self, playing: ynison::Playing) {
+        let Some(api) = self.api.clone() else { return };
         self.sh().loading = true;
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            let _ = tx.send(Msg::Handback(resume_from(&api, playing)));
-        });
+        #[cfg(test)]
+        {
+            let _ = api;
+            self.handback_asked = Some(playing);
+        }
+        #[cfg(not(test))]
+        {
+            let tx = self.tx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(Msg::Handback(crate::player::wave_session::resume_from(&api, playing)));
+            });
+        }
     }
 
     pub(super) fn on_handback(&mut self, res: crate::api::Res<Option<crate::player::wave_session::Resume>>) {
@@ -561,6 +682,7 @@ impl Engine {
                 // Продолжили здесь по просьбе человека: это тоже запуск музыки.
                 self.receiver_user_started();
                 self.switch_to(r, false);
+                self.phone_music = false;
             }
             res => {
                 self.sh().loading = !self.loaded && self.q.current.is_some();
@@ -592,6 +714,7 @@ impl Engine {
             let (loaded, pos) = (self.loaded, if self.loaded { self.pos() } else { 0.0 });
             let mut s = self.shared.lock().unwrap();
             s.remote = None;
+            s.station_offline = false;
             s.format = ctl.format;
             s.track_generation = self.gen;
             s.upcoming = Arc::default();

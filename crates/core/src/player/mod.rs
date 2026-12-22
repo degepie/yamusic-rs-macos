@@ -111,13 +111,38 @@ pub struct Shared {
     /// Устройство, которым управляем: track, playing, position, upcoming и volume тогда его.
     pub remote: Option<RemoteDevice>,
     pub remote_link: RemoteLink,
+    /// Связь с колонкой, которой управляем, оборвалась (у устройств Ynison это `remote_link`).
+    pub station_offline: bool,
+    /// Музыка здесь пришла с телефона (приёмник принял очередь), своего с тех пор не запускали:
+    /// на колонку её передавать нельзя, иначе получится «телефон → компьютер → колонка».
+    pub phone_music: bool,
 }
+
+impl Shared {
+    /// Связь с устройством, которым управляем, оборвалась и восстанавливается.
+    pub fn remote_retrying(&self) -> bool {
+        match &self.remote {
+            Some(r) if r.is_station() => self.station_offline,
+            Some(_) => self.remote_link == RemoteLink::Retrying,
+            None => false,
+        }
+    }
+}
+
+/// Колонки Яндекса в списке устройств отличаются от устройств Ynison этим началом id.
+pub const STATION_PREFIX: &str = "station:";
 
 /// Устройство, которое сейчас играет по нашей команде.
 #[derive(Clone, PartialEq, Debug)]
 pub struct RemoteDevice {
     pub id: String,
     pub title: String,
+}
+
+impl RemoteDevice {
+    pub fn is_station(&self) -> bool {
+        self.id.starts_with(STATION_PREFIX)
+    }
 }
 
 /// Соединение пульта. Постоянного соединения нет: `Off`, пока список устройств закрыт
@@ -225,10 +250,8 @@ enum Msg {
     PlaySent,
     Remote { link: u64, event: remote::Event },
     /// От колонки, которой управляем.
-    #[allow(dead_code)]
     Station { link: u64, event: station::Event },
     /// Колонки аккаунта и отвечает ли каждая в этой сети.
-    #[allow(dead_code)]
     Stations(Res<Vec<(crate::api::glagol::Station, bool)>>),
     /// Метаданные треков очереди чужого устройства.
     RemoteTracks(Res<Vec<Track>>),

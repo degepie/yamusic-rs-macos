@@ -416,6 +416,8 @@ impl Engine {
             if !take {
                 return;
             }
+            // Телефон выбрал компьютер: музыка играет здесь, а колонку, если она играет наше, останавливаем.
+            self.pause_station_if_ours();
             self.exit_remote(None);
         }
         if lost {
@@ -519,7 +521,7 @@ impl Engine {
     }
 
     /// Перейти на трек, который уже есть в очереди или истории: так же, как «дальше» и «назад» на месте.
-    fn receiver_step_to(&mut self, id: &str) -> bool {
+    pub(super) fn receiver_step_to(&mut self, id: &str) -> bool {
         if self.q.current.as_ref().is_some_and(|t| t.id == id) {
             return false;
         }
@@ -630,6 +632,7 @@ impl Engine {
                 let id = r.tracks.get(r.index).map(|t| t.id.clone());
                 if refresh {
                     if self.q.current.as_ref().map(|t| &t.id) == id.as_ref() {
+                        self.phone_music = true;
                         self.replace_queue(r);
                         self.apply_options(options);
                         self.arrange_tail(&order);
@@ -643,6 +646,8 @@ impl Engine {
                     r.position = snap.st.position_ms(snap.at.elapsed()) as f32 / 1000.0;
                 }
                 self.switch_to(r, paused);
+                // Очередь принята от телефона: дальше неё колонке не передать.
+                self.phone_music = true;
                 if let Some(rx) = self.receiver.as_mut() {
                     rx.synced = id;
                     rx.hold = false;
@@ -699,6 +704,20 @@ impl Engine {
             self.receiver_report(false);
         }
         self.receiver_volume();
+    }
+
+    /// Музыку забирает колонка: роль активного устройства освобождаем, но связь не рвём, чтобы компьютер
+    /// остался в списке телефона. Дальше, пока управляем колонкой, в Ynison ничего не публикуется.
+    pub(super) fn receiver_release(&mut self) {
+        if !self.online() || !self.receiver_active() {
+            return;
+        }
+        let me = self.remote_id.clone();
+        if let Some((duration_ms, position_ms)) = self.q.current.as_ref().map(|t| (t.duration_ms, (self.local_position() * 1000.0) as u64)) {
+            self.push_quiet(ynison::report_status(&me, true, position_ms, duration_ms));
+        }
+        self.push_quiet(ynison::set_active(&me, None));
+        self.receiver_lost(false);
     }
 
     /// Связь моргнула, сервер снял активное устройство, а мы играем присланное: вернуть роль и состояние.

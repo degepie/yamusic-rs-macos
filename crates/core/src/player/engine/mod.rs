@@ -7,6 +7,7 @@ mod output;
 mod progress;
 mod reactions;
 mod receiver;
+mod station;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use rodio::Sink;
 
+use crate::api::glagol::Station;
 use crate::api::{Api, Track};
 use crate::audio::decode::Decoded;
 use crate::audio::eq::EqParams;
@@ -123,9 +125,22 @@ pub(super) struct Engine {
     remote_gen: u64,
     /// Приёмник включён (`Cmd::Receiver`): постоянное соединение под настоящим id устройства.
     receiver: Option<receiver::Receiver>,
-    /// Токен колонок Яндекса (`Cmd::Speakers`); пока только запоминается, пользоваться им будет часть 2.
-    #[allow(dead_code)]
+    /// Токен колонок Яндекса (`Cmd::Speakers`).
     speakers: Option<String>,
+    /// Колонки аккаунта и отвечает ли каждая; обновляются при открытии списка устройств.
+    stations: Vec<(Station, bool)>,
+    stations_fetching: bool,
+    /// Колонка выбрана, но ещё не показала наш трек: звук здесь идёт, как шёл.
+    pending: Option<station::Pending>,
+    station_seq: u64,
+    /// Музыка здесь пришла с телефона и своего с тех пор не запускали: колонку выбрать нельзя.
+    phone_music: bool,
+    #[cfg(test)]
+    stations_asked: u32,
+    #[cfg(test)]
+    station_sent: Option<Receiver<serde_json::Value>>,
+    #[cfg(test)]
+    handback_asked: Option<crate::api::ynison::Playing>,
     /// Сервер не принял токен: до нового входа соединение не открываем.
     link_refused: bool,
     /// Прежнее соединение закрывается: новое с тем же id открываем после него.
@@ -197,6 +212,17 @@ impl Engine {
             remote_gen: 1 << 40,
             receiver: None,
             speakers: None,
+            stations: Vec::new(),
+            stations_fetching: false,
+            pending: None,
+            station_seq: 0,
+            phone_music: false,
+            #[cfg(test)]
+            stations_asked: 0,
+            #[cfg(test)]
+            station_sent: None,
+            #[cfg(test)]
+            handback_asked: None,
             link_refused: false,
             link_closing: None,
             fade_out: Arc::default(),
@@ -318,9 +344,10 @@ impl Engine {
         if !same && self.remote.is_none() {
             s.upcoming = self.q.upcoming(UPCOMING);
         }
-        if let (Some(ctl), Some(snap)) = (self.remote.as_mut(), self.snap.as_ref()) {
+        s.phone_music = self.phone_music;
+        if let Some(ctl) = self.remote.as_mut() {
             let settled = s.seek_request == self.handled_seek || s.track.is_none();
-            ctl.show(snap, settled, &mut self.remote_gen, &self.dislikes, &mut s);
+            ctl.show_view(self.snap.as_ref(), settled, &mut self.remote_gen, &self.dislikes, &mut s);
         }
     }
 
@@ -430,6 +457,7 @@ impl Engine {
         match msg {
             Msg::Cmd(c) => {
                 self.receiver_user_action(&c);
+                self.note_origin(&c);
                 if let Some(c) = self.route_remote(c) {
                     self.cmd(c);
                 }
@@ -493,8 +521,8 @@ impl Engine {
             },
             Msg::PlaySent => self.sh().plays_sent += 1,
             Msg::Remote { link, event } => self.on_remote_event(link, event),
-            // Каркас: разбирает часть «движок».
-            Msg::Station { .. } | Msg::Stations(_) => {}
+            Msg::Station { link, event } => self.on_station_event(link, event),
+            Msg::Stations(res) => self.on_stations(res),
             Msg::RemoteTracks(res) => self.on_remote_tracks(res),
             Msg::Handback(res) => self.on_handback(res),
             Msg::Received { request, paused, refresh, res } => self.on_received(request, paused, refresh, res),
@@ -604,6 +632,7 @@ impl Engine {
         match c {
             Cmd::Login(token) => {
                 self.account_retry = None;
+                self.pending = None;
                 // Новый токен — новое соединение, и прежний отказ уже не в счёт.
                 self.close_link();
                 self.link_refused = false;
@@ -627,6 +656,7 @@ impl Engine {
                 });
             }
             Cmd::Logout => {
+                self.pending = None;
                 self.devices_cmd(false);
                 self.account_retry = None;
                 self.reset();
@@ -650,6 +680,8 @@ impl Engine {
             Cmd::Devices(open) => self.devices_cmd(open),
             Cmd::PlayOn(target) => self.play_on(target),
             Cmd::Leave(done) => {
+                // Колонка, если она уже играет наше, играет дальше: соединение закрывается вместе с приложением.
+                self.pending = None;
                 // Сначала приёмник: ему нужны секунда-две на последнее сообщение и закрытие, весь выход укладывается в три секунды.
                 if self.receiver_wanted() {
                     // Под этим id уже есть соединение: второе вытеснило бы его.
@@ -771,7 +803,7 @@ impl Engine {
             Cmd::AllowExplicit(allow) => self.set_allow_explicit(allow),
             Cmd::Crossfade(over) => self.crossfade = over,
             Cmd::Receiver(name) => self.set_receiver(name),
-            Cmd::Speakers(token) => self.speakers = token,
+            Cmd::Speakers(token) => self.set_speakers(token),
             Cmd::Shuffle(on) => {
                 if self.q.set_shuffle(on) {
                     self.prefetch = None;

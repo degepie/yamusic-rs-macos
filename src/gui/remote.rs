@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use slint::{ComponentHandle, Image};
-use yamusic_core::player::{Cmd, DeviceKind, ListKind, RemoteLink, Shared, Source};
+use yamusic_core::player::{Cmd, DeviceKind, ListKind, RemoteLink, Shared, Source, STATION_PREFIX};
 
 use super::{with_ctx, App, Ctx, MenuEntry};
 
@@ -13,6 +13,7 @@ const HERE: &str = "dev-here";
 const WAIT: &str = "dev-wait";
 const READY: &str = "dev:";
 const OFFLINE: &str = "dev-off:";
+const PHONE: &str = "dev-phone:";
 const SPEAKERS: &str = "dev-speakers";
 const NONE: &str = "Устройств нет. Откройте Яндекс Музыку на телефоне или колонке";
 
@@ -31,7 +32,8 @@ impl Row {
     }
 }
 
-/// Строки списка: «Этот компьютер», подходящие устройства, недоступные в конце. Пока токена колонок
+/// Строки списка: «Этот компьютер», подходящие устройства, недоступные в конце. Колонка, пока музыка
+/// здесь пришла с телефона, неактивна с подписью «музыка с телефона»: проверка в движке главная, это подсказка. Пока токена колонок
 /// Яндекса нет (`speakers` — он есть), внизу пункт, который его подключает.
 pub(super) fn device_rows(s: &Shared, speakers: bool, tr: &dyn Fn(&str) -> String) -> Vec<Row> {
     let active = s.remote.as_ref().map(|r| r.id.as_str());
@@ -43,7 +45,11 @@ pub(super) fn device_rows(s: &Shared, speakers: bool, tr: &dyn Fn(&str) -> Strin
     }
     let title = |t: &str| if t.is_empty() { tr("Устройство") } else { t.to_owned() };
     for d in online {
-        rows.push(Row::new(format!("{READY}{}", d.id), title(&d.title), Some(d.kind), active == Some(d.id.as_str())));
+        if s.phone_music && d.id.starts_with(STATION_PREFIX) {
+            rows.push(Row::new(format!("{PHONE}{}", d.id), format!("{} · {}", title(&d.title), tr("музыка с телефона")), Some(d.kind), false));
+        } else {
+            rows.push(Row::new(format!("{READY}{}", d.id), title(&d.title), Some(d.kind), active == Some(d.id.as_str())));
+        }
     }
     for d in offline {
         rows.push(Row::new(format!("{OFFLINE}{}", d.id), format!("{} · {}", title(&d.title), tr("не в сети")), Some(d.kind), false));
@@ -58,7 +64,7 @@ pub(super) fn device_rows(s: &Shared, speakers: bool, tr: &dyn Fn(&str) -> Strin
 pub(super) fn label(s: &Shared, tr: &dyn Fn(&str) -> String) -> String {
     match (&s.remote, s.remote_link) {
         (None, _) => String::new(),
-        (Some(r), RemoteLink::Retrying) => format!("{} {}…", tr("Связь с"), r.title),
+        (Some(r), _) if s.remote_retrying() => format!("{} {}…", tr("Связь с"), r.title),
         (Some(r), _) => format!("{} {}", tr("Играет на"), r.title),
     }
 }
@@ -230,6 +236,8 @@ impl Ctx {
             HERE => self.player.send(Cmd::PlayOn(None)),
             WAIT => {}
             SPEAKERS => self.speakers_login_start(),
+            _ if id.starts_with(PHONE) => self.toast("Музыка пришла с телефона. Выберите колонку на телефоне"),
+            _ if id.starts_with(&format!("{OFFLINE}{STATION_PREFIX}")) => self.toast("Колонка не отвечает в этой сети. Проверьте, что компьютер и колонка в одной сети"),
             _ => {
                 if let Some(device) = id.strip_prefix(READY) {
                     self.player.send(Cmd::PlayOn(Some(device.to_owned())));
@@ -361,5 +369,42 @@ mod tests {
         let source = shown_source(&there, "Играет на Телефон");
         assert!(source.station().is_none(), "это не волна");
         assert!(matches!(&*source, Source::List { title, .. } if title == "Играет на Телефон"));
+    }
+
+    #[test]
+    fn station_is_greyed_out_while_the_music_came_from_the_phone() {
+        let devices = vec![device("p", "Телефон", DeviceKind::Phone, true, false), device("station:m", "Мини", DeviceKind::Speaker, true, false)];
+        let mut s = shared(devices, None, RemoteLink::Online);
+        let rows = device_rows(&s, true, &tr);
+        assert_eq!((rows[2].id.as_str(), rows[2].text.as_str(), rows[2].kind), ("dev:station:m", "Мини", Some(DeviceKind::Speaker)));
+        s.phone_music = true;
+        let rows = device_rows(&s, true, &tr);
+        assert_eq!(view(&rows), [("Этот компьютер", true), ("Телефон", false), ("Мини · музыка с телефона", false)]);
+        assert_eq!((rows[2].id.as_str(), rows[2].kind), ("dev-phone:station:m", Some(DeviceKind::Speaker)), "нажатие даёт подсказку, а не передачу");
+        // Телефон от этого не страдает, а подпись переводится.
+        let rows = device_rows(&s, true, &|t| format!("<{t}>"));
+        assert_eq!(rows[2].text, "Мини · <музыка с телефона>");
+        assert_eq!(rows[1].id, "dev:p");
+    }
+
+    #[test]
+    fn station_that_does_not_answer_is_offline_and_a_chosen_one_is_checked() {
+        let devices = vec![device("station:m", "Мини", DeviceKind::Speaker, true, true), device("station:l", "Лайт", DeviceKind::Speaker, true, false)];
+        let rows = device_rows(&shared(devices.clone(), None, RemoteLink::Online), true, &tr);
+        assert_eq!(view(&rows), [("Этот компьютер", true), ("Лайт", false), ("Мини · не в сети", false)]);
+        assert_eq!(rows[2].id, "dev-off:station:m");
+        let rows = device_rows(&shared(devices, Some("station:l"), RemoteLink::Off), true, &tr);
+        assert_eq!(view(&rows), [("Этот компьютер", false), ("Лайт", true), ("Мини · не в сети", false)]);
+    }
+
+    #[test]
+    fn station_label_follows_its_own_link_and_not_ynison() {
+        let devices = vec![device("station:m", "Мини", DeviceKind::Speaker, true, false)];
+        let mut s = shared(devices, Some("station:m"), RemoteLink::Retrying);
+        assert_eq!(label(&s, &tr), "Играет на Мини", "обрыв Ynison колонки не касается");
+        s.station_offline = true;
+        assert_eq!(label(&s, &tr), "Связь с Мини…");
+        s.remote_link = RemoteLink::Online;
+        assert_eq!(label(&s, &tr), "Связь с Мини…");
     }
 }
