@@ -2272,3 +2272,33 @@ fn next_track_does_not_inherit_the_finished_position() {
     super::output::prepare_sink(&mut sink, || rodio::Sink::new_idle().0);
     assert!(sink.get_pos().is_zero() && sink.is_paused());
 }
+
+#[test]
+fn lone_track_left_by_a_station_keeps_our_queue_and_replaces_the_stub_on_the_server() {
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 200_000})).unwrap();
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.e.q.source = Source::Wave;
+    r.e.q.list = None;
+    r.e.q.queue.extend([t(8), t(9)]);
+    r.e.loaded = true;
+    let stub = Frame { active: Some("me"), paused: false, index: 0, queue_v: 2, status_v: 2, kind: "VARIOUS", entity: "7", ids: &["7"], ..Frame::default() };
+    r.frame(stub);
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none(), "трек наш: список не запрашивается");
+    assert!(!r.e.paused && r.e.q.source == Source::Wave && r.e.q.list.is_none());
+    assert_eq!(r.e.q.queue.len(), 2, "волна продолжается");
+    r.e.receiver_report(false);
+    let sent = r.drain();
+    let queue = sent.iter().find(|m| action(m) == "update_player_state").map(|m| &m["update_player_state"]["player_state"]["player_queue"]).expect("наша очередь ушла");
+    assert_eq!((queue["entity_type"].clone(), queue["playable_list"].as_array().unwrap().len()), ("RADIO".into(), 3));
+}
+
+#[test]
+fn lone_foreign_track_takes_the_source_from_the_station_it_came_from() {
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.e.receiver.as_mut().unwrap().from_station = Some(("55".into(), "RADIO".into(), "user:onyourwave".into()));
+    r.frame(Frame { active: Some("me"), paused: false, index: 0, queue_v: 2, status_v: 2, kind: "VARIOUS", entity: "55", ids: &["55"], ..Frame::default() });
+    let (asked, _) = r.e.receiver.as_mut().unwrap().requested.take().expect("очередь запрошена");
+    assert_eq!((asked.entity_type.as_str(), asked.entity_id.as_str()), ("RADIO", "user:onyourwave"));
+}

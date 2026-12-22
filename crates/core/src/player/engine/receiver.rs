@@ -140,6 +140,10 @@ pub(super) struct Receiver {
     /// у приостановленного устройства. Сбрасывается запросом роли и паузой.
     started: bool,
     timing: Option<Timing>,
+    /// Запрошенная очередь — один трек без списка: серверу потом уйдёт наша.
+    lone: bool,
+    /// Трек, тип и id источника на колонке, с которой телефон перевёл музыку сюда.
+    pub(super) from_station: Option<(String, String, String)>,
     /// Порядок присланной очереди (id треков после текущего): применяется, когда она начнётся.
     order: Vec<String>,
     /// Когда мы последний раз отправили громкость: сервер вернёт её без автора.
@@ -174,6 +178,8 @@ impl Receiver {
             hold: false,
             started: false,
             timing: None,
+            lone: false,
+            from_station: None,
             order: Vec::new(),
             volume_sent: None,
             volume: None,
@@ -423,6 +429,10 @@ impl Engine {
             }
             // Телефон выбрал компьютер: музыка играет здесь, а колонку, если она играет наше, останавливаем.
             self.pause_station_if_ours();
+            let playing = self.station_playing();
+            if let Some(rx) = self.receiver.as_mut() {
+                rx.from_station = playing;
+            }
             self.exit_remote(None);
         }
         if take {
@@ -458,7 +468,11 @@ impl Engine {
         let Some(item) = st.current().filter(|i| i.track) else { return };
         let rx = self.receiver.as_ref();
         let synced = rx.and_then(|rx| rx.synced.as_deref()) == Some(item.id.as_str());
-        let same = synced && self.q.current.as_ref().is_some_and(|t| t.id == item.id);
+        // Музыку переводят с колонки: на сервере от неё один трек без списка. Если он наш, наша очередь
+        // остаётся и заменяет эту заглушку, чтобы её увидел и телефон.
+        let lone = new_queue && st.playing().is_some_and(|p| p.lone_track());
+        let current = self.q.current.as_ref().is_some_and(|t| t.id == item.id);
+        let same = current && (synced || lone);
         // Этот трек уже запрошен у API: пока ждём, кадры о нём старой музыкой не управляют
         // (пауза и перемотка учтутся при ответе); новую очередь запрашиваем заново.
         if !same && !new_queue && rx.is_some_and(|rx| rx.pending && rx.synced.as_deref() == Some(item.id.as_str())) {
@@ -467,7 +481,8 @@ impl Engine {
         if !same {
             // Телефон переключил трек внутри того же списка, а трек у нас уже есть: идём локально, без API.
             let pure = !entity_changed && !ids_changed;
-            if !(pure && self.receiver.as_ref().is_some_and(|rx| rx.synced.is_some()) && self.receiver_step_to(&item.id)) {
+            let known = lone || (pure && self.receiver.as_ref().is_some_and(|rx| rx.synced.is_some()));
+            if !(known && self.receiver_step_to(&item.id)) {
                 self.receiver_start(st, at, false);
                 return;
             }
@@ -492,7 +507,7 @@ impl Engine {
             self.receiver_start(st, at, false);
             return;
         }
-        let refresh = new_queue && (entity_changed || ids_changed) && !radio;
+        let refresh = new_queue && (entity_changed || ids_changed) && !radio && !lone;
         if refresh {
             self.receiver_start(st, at, true);
         }
@@ -519,9 +534,22 @@ impl Engine {
             }
         }
         // Повтор и порядок задаёт новая очередь; при паузе и перемотке они не трогаются.
-        if new_queue && !refresh {
+        if new_queue && !refresh && !lone {
             self.apply_options(options);
         }
+        if lone {
+            self.cancel_receive();
+            self.receiver_owns_queue();
+        }
+    }
+
+    /// Очередь на сервере заменить своей: `synced` пуст — отчёт пошлёт её целиком.
+    fn receiver_owns_queue(&mut self) {
+        if let Some(rx) = self.receiver.as_mut() {
+            rx.synced = None;
+            rx.hold = false;
+        }
+        self.publish_soon();
     }
 
     /// Звук включился после команды телефона: одна строка в журнал, без названий и id.
@@ -593,6 +621,13 @@ impl Engine {
     fn receiver_start(&mut self, st: &RemoteState, at: Instant, refresh: bool) {
         let Some(mut playing) = st.playing() else { return };
         playing.progress_ms = st.position_ms(at.elapsed());
+        let lone = playing.lone_track();
+        if let Some((track, kind, id)) = self.receiver.as_mut().and_then(|rx| rx.from_station.take()) {
+            // Колонка знает, какая волна или список на ней играли, а сервер — нет.
+            if lone && playing.track_id() == Some(track.as_str()) {
+                (playing.entity_type, playing.entity_id) = (kind, id);
+            }
+        }
         let paused = st.paused;
         let options = (
             match st.repeat.as_str() {
@@ -607,6 +642,7 @@ impl Engine {
         let request = rx.request;
         rx.pending = true;
         rx.options = options;
+        rx.lone = lone;
         rx.order = Self::phone_order(st);
         if !refresh && !paused {
             rx.timing = Some(Timing { since: Instant::now(), queue: "запрос к API", file: "?" });
@@ -637,7 +673,7 @@ impl Engine {
         let Some(rx) = self.receiver.as_mut().filter(|rx| rx.request == request) else { return };
         rx.pending = false;
         rx.loading = false;
-        let options = rx.options;
+        let (options, lone) = (rx.options, rx.lone);
         let order = std::mem::take(&mut rx.order);
         if self.remote.is_some() {
             return;
@@ -670,6 +706,9 @@ impl Engine {
                 }
                 self.apply_options(options);
                 self.arrange_tail(&order);
+                if lone {
+                    self.receiver_owns_queue();
+                }
             }
             res => {
                 if refresh {

@@ -519,6 +519,12 @@ impl Engine {
         }
     }
 
+    /// Трек, тип и id источника на колонке; `None`, если источника у неё нет.
+    pub(super) fn station_playing(&self) -> Option<(String, String, String)> {
+        let f = self.mode()?.frame.as_ref()?;
+        (!f.entity_id.is_empty() && f.entity_type != "VARIOUS").then(|| (f.track_id.clone(), f.entity_type.clone(), f.entity_id.clone()))
+    }
+
     /// Телефон выбрал компьютер: колонка получает паузу, если играет то, что включили мы. Чужую музыку не трогаем.
     pub(super) fn pause_station_if_ours(&mut self) {
         if let Some(m) = self.mode().filter(|m| m.ours && m.online) {

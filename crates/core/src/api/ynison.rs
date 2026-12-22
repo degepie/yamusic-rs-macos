@@ -78,6 +78,11 @@ pub struct Playing {
 }
 
 impl Playing {
+    /// Одинокий трек без списка: так очередь выглядит после колонки, даже если на ней играла волна.
+    pub fn lone_track(&self) -> bool {
+        self.entity_type == "VARIOUS" && self.track_ids.len() == 1
+    }
+
     pub fn track_id(&self) -> Option<&str> {
         self.track_ids.get(self.index).map(String::as_str)
     }

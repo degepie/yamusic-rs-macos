@@ -136,6 +136,15 @@ pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
 const RADIO_TAIL: usize = 20;
 
 /// Какие треки спрашивать у API: у списка все, у волны — текущий и хвост после него.
+/// Одинокий трек продолжается волной по нему, как в приложении Яндекса: список из одного трека играл бы по кругу.
+fn with_continuation(mut p: crate::api::ynison::Playing) -> crate::api::ynison::Playing {
+    if p.lone_track() {
+        p.entity_type = "RADIO".into();
+        p.entity_id = format!("track:{}", p.track_ids[0]);
+    }
+    p
+}
+
 fn ids_to_fetch(p: &crate::api::ynison::Playing) -> Vec<String> {
     if p.entity_type == "RADIO" {
         p.track_ids.iter().skip(p.index).take(RADIO_TAIL).cloned().collect()
@@ -145,6 +154,7 @@ fn ids_to_fetch(p: &crate::api::ynison::Playing) -> Vec<String> {
 }
 
 pub(super) fn resume_from(api: &Api, p: crate::api::ynison::Playing) -> Res<Option<Resume>> {
+    let p = with_continuation(p);
     let Some(current) = p.track_id() else { return Ok(None) };
     // Волна дальше подберёт треки сама, но те, что телефон уже поставил после текущего, играют первыми.
     let ids = ids_to_fetch(&p);
@@ -174,7 +184,7 @@ pub(super) fn resume_from(api: &Api, p: crate::api::ynison::Playing) -> Res<Opti
         "PLAYLIST" => Source::List { kind: ListKind::Playlist, title: String::new(), id: entity },
         "ALBUM" => Source::List { kind: ListKind::Album, title: album(&entity), id: entity },
         "ARTIST" => Source::List { kind: ListKind::Artist, title: artist(&entity), id: entity },
-        _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },
+        _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: "Сейчас играет".into() },
     };
     Ok(Some(Resume { source, tracks, index, position: p.progress_ms as f32 / 1000.0 }))
 }
@@ -632,6 +642,14 @@ mod tests {
 #[cfg(test)]
 mod radio_tail_tests {
     use super::*;
+
+    #[test]
+    fn lone_track_goes_on_as_its_wave_and_a_list_stays_a_list() {
+        let p = |ids: &[&str]| crate::api::ynison::Playing { entity_type: "VARIOUS".into(), track_ids: ids.iter().map(|i| i.to_string()).collect(), ..Default::default() };
+        let one = with_continuation(p(&["7"]));
+        assert_eq!((one.entity_type.as_str(), one.entity_id.as_str()), ("RADIO", "track:7"));
+        assert_eq!(with_continuation(p(&["7", "8"])).entity_type, "VARIOUS");
+    }
 
     #[test]
     fn radio_asks_for_the_current_track_and_the_tail_only() {
