@@ -132,26 +132,48 @@ impl Engine {
         self.exit_remote(Some(why));
     }
 
-    /// Нужно ли соединение: список открыт или управляем устройством.
-    pub(super) fn update_link(&mut self) {
-        let want = self.devices_open || self.remote.is_some();
-        match (want, self.link.is_some()) {
-            (true, false) => {
-                let Some(token) = self.api.as_ref().map(|api| api.token().to_string()) else { return };
-                self.link_seq += 1;
-                self.remote_id = ynison::remote_id();
-                self.link = Some(remote::open(self.link_seq, token, self.tx.clone()));
-                self.sh().remote_link = RemoteLink::Connecting;
-            }
-            (false, true) => {
-                self.link = None;
-                self.snap = None;
-                let mut s = self.sh();
-                s.devices = Arc::default();
-                s.remote_link = RemoteLink::Off;
-            }
-            _ => {}
+    /// Закрыть соединение (чисто: поток отправит закрытие) и забыть то, что с него пришло.
+    pub(super) fn close_link(&mut self, delay: Duration) {
+        if let Some(link) = self.link.take() {
+            // Следующее соединение с тем же id не должно прийти раньше, чем это закроется.
+            self.link_delay = delay;
+            drop(link);
         }
+        self.snap = None;
+        let mut s = self.sh();
+        s.devices = Arc::default();
+        s.remote_link = RemoteLink::Off;
+    }
+
+    /// Нужно ли соединение и какое. Приёмник: постоянное, под настоящим id, как только вход выполнен
+    /// и продолжение прочитало Ynison (оно подключается под тем же id). Иначе пульт: пока открыт
+    /// список или мы управляем устройством.
+    pub(super) fn update_link(&mut self) {
+        let receiving = self.receiver_wanted() && !self.link_refused && !self.resume_pending && !self.uid.is_empty();
+        let want = receiving || self.devices_open || self.remote.is_some();
+        let have = self.link.as_ref().map(|l| l.receiver);
+        if have.is_some() && (!want || have != Some(receiving)) {
+            self.close_link(Duration::ZERO);
+        }
+        if !want || self.link.is_some() {
+            return;
+        }
+        let Some(token) = self.api.as_ref().map(|api| api.token().to_string()) else { return };
+        self.link_seq += 1;
+        let role = match self.receiver.as_mut().filter(|_| receiving) {
+            Some(rx) => {
+                self.remote_id = ynison::device_id();
+                rx.reset();
+                remote::Role::Receiver { name: rx.name.clone(), volume: self.volume }
+            }
+            None => {
+                self.remote_id = ynison::remote_id();
+                remote::Role::Remote
+            }
+        };
+        let delay = std::mem::take(&mut self.link_delay);
+        self.link = Some(remote::open(self.link_seq, token, role, delay, self.tx.clone()));
+        self.sh().remote_link = RemoteLink::Connecting;
     }
 
     pub(super) fn devices_cmd(&mut self, open: bool) {
@@ -168,19 +190,34 @@ impl Engine {
                 {
                     let mut s = self.sh();
                     s.remote_link = RemoteLink::Online;
-                    if s.devices[..] != st.devices[..] {
+                    // У приёмника соединение постоянное: список устройств заполняется, только пока он нужен.
+                    if (self.devices_open || self.remote.is_some()) && s.devices[..] != st.devices[..] {
                         s.devices = st.devices.clone().into();
                     }
                 }
                 self.snap = Some(Snap { st: *st, at: Instant::now() });
+                if self.link.as_ref().is_some_and(|l| l.receiver) {
+                    self.on_receiver_frame();
+                }
                 if self.remote.is_some() {
                     self.check_target();
                     self.fetch_remote_tracks();
                 }
             }
-            Event::Offline => self.sh().remote_link = RemoteLink::Retrying,
+            Event::Offline => {
+                self.sh().remote_link = RemoteLink::Retrying;
+                if let Some(rx) = self.receiver.as_mut() {
+                    rx.offline();
+                }
+            }
+            // Приёмник работает в фоне: отказ на его сообщение — в лог, а не окном.
+            Event::Rejected(why) if self.link.as_ref().is_some_and(|l| l.receiver) => log(format!("приёмник: сервер отклонил: {why}")),
             Event::Rejected(why) => self.error(format!("Устройство не приняло команду: {why}")),
             Event::Gone(why) => {
+                if self.link.as_ref().is_some_and(|l| l.receiver) {
+                    // Токен не принят: до нового входа заново не стучимся.
+                    self.link_refused = true;
+                }
                 // Список закрывается вместе с соединением: заново его откроет `Devices(true)`.
                 self.devices_open = false;
                 self.link = None;
@@ -409,7 +446,8 @@ impl Engine {
             // Порядок и очередь устройства отсюда не меняются: настройка осталась бы только здесь, а в пульте она выключена.
             Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Enqueue { .. } => {}
             Cmd::Leave(done) => {
-                // Устройство играет дальше, наше состояние не публикуем.
+                // Устройство играет дальше, наше состояние не публикуем; связь приёмника закрываем.
+                self.shutdown_link();
                 let _ = done.send(());
             }
             c => return Some(c),
@@ -515,17 +553,7 @@ impl Engine {
             return;
         }
         match res {
-            Ok(Some(r)) => {
-                // Игра началась здесь: прежний локальный трек закрыт, очередь устройства становится нашей.
-                self.end_current(None, true, "other_track");
-                self.clear_queue();
-                self.q.list = None;
-                self.q.push_current_to_history();
-                self.stop_audio();
-                self.paused = false;
-                self.apply_resume(r);
-                self.sh().resumed = false;
-            }
+            Ok(Some(r)) => self.switch_to(r, false),
             res => {
                 self.sh().loading = !self.loaded && self.q.current.is_some();
                 match res {
@@ -534,6 +562,19 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Игра начинается здесь: прежний локальный трек закрыт, присланная очередь становится нашей.
+    /// `paused` — сразу играть или стоять на паузе, как на устройстве, с которого пришла очередь.
+    pub(super) fn switch_to(&mut self, r: crate::player::wave_session::Resume, paused: bool) {
+        self.end_current(None, true, "other_track");
+        self.clear_queue();
+        self.q.list = None;
+        self.q.push_current_to_history();
+        self.stop_audio();
+        self.paused = paused;
+        self.apply_resume(r);
+        self.sh().resumed = false;
     }
 
     /// Выйти из режима пульта: Shared снова про локальный плеер, здесь остаёмся на паузе.

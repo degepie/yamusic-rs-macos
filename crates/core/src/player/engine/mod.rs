@@ -6,6 +6,7 @@ mod loading;
 mod output;
 mod progress;
 mod reactions;
+mod receiver;
 #[cfg(test)]
 mod tests;
 
@@ -118,6 +119,12 @@ pub(super) struct Engine {
     remote: Option<control::Control>,
     /// Номер показанного трека устройства: по нему отсеиваются запоздалые перемотки.
     remote_gen: u64,
+    /// Приёмник включён (`Cmd::Receiver`): постоянное соединение под настоящим id устройства.
+    receiver: Option<receiver::Receiver>,
+    /// Сервер не принял токен: до нового входа соединение не открываем.
+    link_refused: bool,
+    /// Сколько подождать перед следующим подключением: прежнее соединение с тем же id должно закрыться.
+    link_delay: Duration,
 }
 
 impl Engine {
@@ -182,6 +189,9 @@ impl Engine {
             snap: None,
             remote: None,
             remote_gen: 1 << 40,
+            receiver: None,
+            link_refused: false,
+            link_delay: Duration::ZERO,
             fade_out: Arc::default(),
             fading: None,
             crossfade: Duration::ZERO,
@@ -313,6 +323,7 @@ impl Engine {
         self.check_broken();
         self.check_stall();
         self.check_remote();
+        self.receiver_tick();
         let playing = self.loaded && !self.paused;
         if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
             self.publish();
@@ -373,6 +384,7 @@ impl Engine {
             return;
         }
         self.errors_in_row = 0;
+        self.receiver_finished();
         if self.q.repeat == Repeat::One && self.current_buf.is_some() {
             if let Some(l) = &mut self.wave.listen {
                 l.repeated = true;
@@ -436,6 +448,8 @@ impl Engine {
                         let tx = self.tx.clone();
                         let (resume_api, resume_tx) = (api.clone(), tx.clone());
                         self.resume_pending = true;
+                        // Продолжение читает Ynison под этим же id: соединение приёмника откроется после ответа.
+                        self.update_link();
                         thread::spawn(move || {
                             let _ = resume_tx.send(Msg::Resume(fetch_resume(&resume_api)));
                         });
@@ -465,9 +479,11 @@ impl Engine {
             Msg::Remote { link, event } => self.on_remote_event(link, event),
             Msg::RemoteTracks(res) => self.on_remote_tracks(res),
             Msg::Handback(res) => self.on_handback(res),
+            Msg::Received { request, paused, res } => self.on_received(request, paused, res),
             Msg::Resume(res) => {
                 self.startup("ответ Ynison");
                 self.resume_pending = false;
+                self.update_link();
                 if self.remote.is_some() {
                     return;
                 }
@@ -570,6 +586,13 @@ impl Engine {
         match c {
             Cmd::Login(token) => {
                 self.account_retry = None;
+                // Новый токен — новое соединение, и прежний отказ уже не в счёт.
+                self.link = None;
+                self.snap = None;
+                self.link_refused = false;
+                if let Some(rx) = self.receiver.as_mut() {
+                    rx.reset();
+                }
                 self.reset();
                 self.reaction_writes.clear();
                 self.dislikes.lock().unwrap().clear();
@@ -599,10 +622,14 @@ impl Engine {
                 self.dislikes.lock().unwrap().clear();
                 self.sh().disliked = false;
                 self.likes_changed();
-                let mut s = self.sh();
-                s.status = Status::LoggedOut;
-                s.login.clear();
-                s.uid.clear();
+                {
+                    let mut s = self.sh();
+                    s.status = Status::LoggedOut;
+                    s.login.clear();
+                    s.uid.clear();
+                }
+                // Без входа приёмнику нечем подключаться: связь закрывается, и устройство уходит из списка.
+                self.update_link();
             }
             Cmd::Resume => self.resume(),
             Cmd::Devices(open) => self.devices_cmd(open),
@@ -611,7 +638,10 @@ impl Engine {
                 if let Some(job) = self.progress_job(false) {
                     job();
                 }
-                if let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) {
+                if self.receiver_wanted() {
+                    // Под этим id уже есть соединение: второе вытеснило бы его.
+                    self.receiver_leave();
+                } else if let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) {
                     if let Err(e) = crate::api::ynison::publish(api.token(), &crate::api::ynison::device_id(), &now) {
                         log(format!("ynison: {e}"));
                     }
@@ -715,7 +745,7 @@ impl Engine {
             }
             Cmd::AllowExplicit(allow) => self.set_allow_explicit(allow),
             Cmd::Crossfade(over) => self.crossfade = over,
-            Cmd::Receiver(_) => {}
+            Cmd::Receiver(name) => self.set_receiver(name),
             Cmd::Shuffle(on) => {
                 if self.q.set_shuffle(on) {
                     self.prefetch = None;

@@ -767,3 +767,344 @@ fn seek_requests_follow_the_remote_track() {
     r.e.handle(rx.recv().unwrap());
     assert!(r.drain().is_empty());
 }
+
+// ---- Приёмник ----
+
+/// Кадр Ynison глазами приёмника «me»: кто активен, кто и в какой версии менял очередь и статус.
+struct Frame {
+    active: Option<&'static str>,
+    paused: bool,
+    index: usize,
+    progress: u64,
+    queue_by: &'static str,
+    queue_v: u64,
+    status_by: &'static str,
+    status_v: u64,
+    volume: f64,
+    volume_by: &'static str,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Frame { active: None, paused: true, index: 1, progress: 10_000, queue_by: "phone", queue_v: 1, status_by: "phone", status_v: 1, volume: 0.5, volume_by: "" }
+    }
+}
+
+impl Rig {
+    /// Приёмник включён, соединение — приёмника под id «me».
+    fn receiver() -> Rig {
+        let mut r = Rig::new();
+        r.e.remote_id = "me".into();
+        r.e.devices_open = false;
+        r.e.receiver = Some(receiver::Receiver::new("Мак".into()));
+        r.e.link.as_mut().unwrap().receiver = true;
+        r
+    }
+
+    fn frame(&mut self, f: Frame) {
+        let item = |id: &str| serde_json::json!({ "playable_id": id, "playable_type": "TRACK", "title": format!("t{id}") });
+        let state = serde_json::json!({
+            "player_state": {
+                "status": {
+                    "paused": f.paused, "progress_ms": f.progress.to_string(), "duration_ms": "200000", "playback_speed": 1.0,
+                    "version": { "device_id": f.status_by, "version": f.status_v.to_string() },
+                },
+                "player_queue": {
+                    "entity_type": "PLAYLIST", "entity_id": "1:2", "current_playable_index": f.index,
+                    "playable_list": [item("1"), item("2"), item("3"), item("4")],
+                    "version": { "device_id": f.queue_by, "version": f.queue_v.to_string() },
+                },
+            },
+            "devices": [
+                { "info": { "device_id": "me", "title": "Мак", "type": "WEB" }, "volume_info": { "volume": f.volume, "version": { "device_id": f.volume_by } } },
+                { "info": { "device_id": "phone", "title": "Телефон", "type": "IOS" }, "capabilities": { "can_be_player": true } },
+            ],
+            "active_device_id_optional": f.active,
+        });
+        let st = crate::api::ynison::parse_state(&state, &["me-r", "me"]).unwrap();
+        self.e.handle(Msg::Remote { link: 1, event: Event::State(Box::new(st)) });
+    }
+
+    /// Первый кадр (база) и конец окна после подключения.
+    fn base(&mut self, f: Frame) {
+        self.frame(f);
+        self.e.receiver.as_mut().unwrap().settled();
+    }
+
+    /// Телефон выбрал нас и ответ API на присланную очередь пришёл: играем трек «2» с телефона.
+    fn phone_plays_here(&mut self) {
+        self.base(Frame::default());
+        self.frame(Frame { active: Some("me"), paused: false, queue_v: 2, status_v: 2, ..Frame::default() });
+        let (playing, paused) = self.e.receiver.as_mut().unwrap().requested.take().expect("очередь запрошена у API");
+        assert!(!paused);
+        assert_eq!((playing.track_ids.len(), playing.index), (4, 1));
+        let tracks: Vec<_> = (1..=4).map(|id| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 200_000})).unwrap()).collect();
+        let request = self.e.receiver.as_ref().unwrap().request_for_test();
+        let res = Ok(Some(Resume { source: Source::List { kind: crate::player::ListKind::Playlist, id: "1:2".into(), title: String::new() }, tracks, index: 1, position: 10.0 }));
+        self.e.handle(Msg::Received { request, paused: false, res });
+        self.drain();
+    }
+}
+
+#[test]
+fn receiver_first_frame_only_remembers_even_if_we_are_active_and_playing() {
+    let mut r = Rig::receiver();
+    r.frame(Frame { active: Some("me"), paused: false, ..Frame::default() });
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none());
+    assert!(r.e.paused && r.e.q.current.as_ref().is_some_and(|t| t.id == "7"), "локальное не тронуто");
+    // Следующий кадр, пока не прошли две секунды после подключения, тоже только база.
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 5, status_v: 5, ..Frame::default() });
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none());
+    assert!(r.drain().is_empty());
+}
+
+#[test]
+fn phone_choosing_us_starts_its_queue_from_its_position() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("2"));
+    assert!(!r.e.paused, "играем сразу");
+    assert_eq!(r.e.resume_at.as_ref().map(|(id, p)| (id.as_str(), *p)), Some(("2", 10.0)));
+    assert!(r.drain().is_empty(), "по команде телефона серверу ничего не пишем");
+}
+
+#[test]
+fn phone_choosing_us_on_pause_loads_the_track_paused() {
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.frame(Frame { active: Some("me"), paused: true, queue_v: 2, status_v: 2, ..Frame::default() });
+    let (_, paused) = r.e.receiver.as_mut().unwrap().requested.take().unwrap();
+    assert!(paused);
+}
+
+#[test]
+fn pause_resume_seek_and_volume_from_the_phone_are_executed() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    let active = |status_v, paused, progress| Frame { active: Some("me"), paused, progress, queue_v: 2, status_v, ..Frame::default() };
+    r.frame(active(3, true, 10_000));
+    assert!(r.e.paused, "пауза с телефона");
+    r.frame(active(4, false, 10_000));
+    assert!(!r.e.paused, "продолжение");
+    r.frame(active(5, false, 90_000));
+    assert_eq!(r.e.resume_at.as_ref().map(|(_, p)| *p), Some(90.0), "перемотка дальше порога");
+    r.frame(Frame { volume: 0.35, volume_by: "phone", ..active(5, false, 90_000) });
+    assert!((r.e.volume - 0.35).abs() < 1e-6);
+    assert!(r.drain().is_empty(), "эхо своих действий серверу не уходит");
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none(), "тот же трек не запрашивается заново");
+}
+
+#[test]
+fn small_drift_and_stale_retransmission_are_not_a_seek() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    r.e.resume_at = Some(("2".into(), 10.0));
+    let active = |status_v, progress| Frame { active: Some("me"), paused: false, progress, queue_v: 2, status_v, ..Frame::default() };
+    r.frame(active(3, 11_000));
+    assert_eq!(r.e.resume_at.as_ref().map(|(_, p)| *p), Some(10.0), "1 с — не перемотка");
+    r.e.loaded = true;
+    r.frame(active(4, 11_000));
+    assert!(r.drain().is_empty());
+}
+
+#[test]
+fn our_own_echo_is_not_a_command() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    // Сервер пересылает наш статус без автора: узнаём по тому, что мы только что слали.
+    r.e.paused = true;
+    r.e.receiver_report(true);
+    let sent = r.drain();
+    assert_eq!(sent.len(), 1);
+    let progress = sent[0]["update_playing_status"]["playing_status"]["progress_ms"].as_u64().unwrap();
+    r.e.paused = false;
+    r.frame(Frame { active: Some("me"), paused: true, queue_v: 2, status_by: "", status_v: 0, progress, ..Frame::default() });
+    assert!(!r.e.paused, "пересланный сервером статус без автора, совпавший с нашим, не команда");
+    // Версии с нашим автором: свои очередь и статус.
+    r.frame(Frame { active: Some("me"), paused: false, queue_by: "me", queue_v: 9, status_by: "me", status_v: 9, progress: 30_000, ..Frame::default() });
+    r.e.paused = false;
+    r.frame(Frame { active: Some("me"), paused: true, queue_by: "me", queue_v: 10, status_by: "me", status_v: 10, progress: 30_000, ..Frame::default() });
+    assert!(!r.e.paused, "своя пауза из эха не исполняется");
+}
+
+#[test]
+fn local_pause_and_seek_are_reported_while_we_are_active() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 2, status_v: 2, ..Frame::default() });
+    r.e.receiver.as_mut().unwrap().settled();
+    r.e.paused = true;
+    r.e.receiver_report(false);
+    let sent = r.drain();
+    assert_eq!(sent.iter().map(action).collect::<Vec<_>>(), ["update_playing_status"]);
+    assert_eq!(sent[0]["update_playing_status"]["playing_status"]["paused"], true);
+    assert_eq!(sent[0]["activity_interception_type"], "DO_NOT_INTERCEPT_BY_DEFAULT");
+    // Повтор того же состояния сервер уже знает.
+    r.e.receiver.as_mut().unwrap().settled();
+    r.e.receiver_report(false);
+    assert!(r.drain().is_empty());
+}
+
+#[test]
+fn finished_track_reports_the_end_and_then_the_next_index() {
+    let mut r = Rig::receiver();
+    r.base(Frame { active: Some("me"), queue_by: "me", status_by: "me", ..Frame::default() });
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 200_000})).unwrap();
+    let source = Source::List { kind: crate::player::ListKind::Playlist, id: "1:2".into(), title: String::new() };
+    r.cmd(Cmd::PlayList { source, tracks: vec![t(1), t(2), t(3), t(4)], start: 1, after: After::Loop });
+    r.drain();
+    r.e.receiver.as_mut().unwrap().mark_synced_for_test("2");
+    r.e.finish_track();
+    assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("3"));
+    r.e.receiver_report(false);
+    let sent = r.drain();
+    assert_eq!(sent.iter().map(action).collect::<Vec<_>>(), ["update_playing_status", "update_player_state"]);
+    let end = &sent[0]["update_playing_status"]["playing_status"];
+    assert_eq!((end["progress_ms"].clone(), end["duration_ms"].clone(), end["paused"].clone()), (200_000.into(), 200_000.into(), false.into()));
+    let queue = &sent[1]["update_player_state"]["player_state"]["player_queue"];
+    assert_eq!(queue["current_playable_index"], 2);
+    assert_eq!(queue["playable_list"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn losing_the_active_role_pauses_silently_but_local_play_is_left_alone() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    r.frame(Frame { active: Some("tv"), paused: false, queue_v: 3, queue_by: "tv", status_v: 3, status_by: "tv", ..Frame::default() });
+    assert!(r.e.paused, "играли как приёмник — пауза");
+    assert!(r.drain().is_empty(), "в общее состояние ничего не пишем");
+    r.e.receiver_report(true);
+    assert!(r.drain().is_empty(), "и позже тоже");
+
+    // Играли своё, пока активен был другой: его смена роли нас не касается.
+    let mut r = Rig::receiver();
+    r.base(Frame { active: Some("tv"), ..Frame::default() });
+    r.e.paused = false;
+    r.frame(Frame { active: Some("phone"), queue_v: 3, status_v: 3, ..Frame::default() });
+    assert!(!r.e.paused);
+    assert!(r.drain().is_empty());
+}
+
+#[test]
+fn local_play_takes_the_role_only_when_nobody_is_active() {
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.e.paused = false;
+    r.e.loaded = true;
+    r.e.receiver_report(false);
+    let sent = r.drain();
+    assert_eq!(sent.iter().map(action).collect::<Vec<_>>(), ["update_player_state", "update_playing_status"]);
+    assert_eq!(sent[0]["activity_interception_type"], "INTERCEPT_IF_NO_ONE_ACTIVE");
+    assert_eq!(sent[0]["update_player_state"]["player_state"]["player_queue"]["playable_list"][0]["playable_id"], "7");
+    assert_eq!(sent[1]["activity_interception_type"], "INTERCEPT_IF_NO_ONE_ACTIVE");
+    r.e.receiver_report(false);
+    assert!(r.drain().is_empty(), "один раз на трек");
+
+    let mut r = Rig::receiver();
+    r.base(Frame { active: Some("phone"), ..Frame::default() });
+    r.e.paused = false;
+    r.e.loaded = true;
+    r.e.receiver_report(false);
+    r.e.receiver_report(true);
+    assert!(r.drain().is_empty(), "активно другое устройство: роль не отбираем, его очередь не затираем");
+}
+
+#[test]
+fn publish_goes_through_the_receiver_link_and_opens_no_second_connection() {
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.e.paused = false;
+    r.e.loaded = true;
+    r.e.publish();
+    assert!(r.jobs.try_recv().is_err(), "отдельное соединение под тем же id вытеснило бы приёмник");
+    assert_eq!(r.drain().len(), 2);
+    let (done, wait) = mpsc::channel();
+    r.cmd(Cmd::Leave(done));
+    assert!(wait.try_recv().is_ok());
+    assert!(r.jobs.try_recv().is_err());
+    assert!(r.e.link.is_none(), "при выходе связь закрывается");
+    assert!(matches!(r.sent.try_recv(), Ok(_) | Err(mpsc::TryRecvError::Disconnected)));
+}
+
+#[test]
+fn local_volume_is_reported_with_our_own_id() {
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.e.volume = 0.2;
+    r.e.receiver.as_mut().unwrap().settled();
+    r.e.receiver_tick();
+    let sent = r.drain();
+    assert_eq!(sent.iter().map(action).collect::<Vec<_>>(), ["update_volume_info"]);
+    assert_eq!(sent[0]["update_volume_info"]["device_id"], "me");
+    assert_eq!(sent[0]["update_volume_info"]["volume_info"]["volume"], 0.2);
+    r.e.receiver.as_mut().unwrap().settled();
+    r.e.receiver_tick();
+    assert!(r.drain().is_empty(), "тот же уровень не повторяем");
+}
+
+#[test]
+fn controlling_another_device_mutes_the_receiver_until_we_are_chosen() {
+    let mut r = Rig::receiver();
+    r.base(Frame { active: Some("phone"), paused: false, ..Frame::default() });
+    r.cmd(Cmd::PlayOn(Some("phone".into())));
+    assert!(r.e.remote.is_some());
+    assert!(r.drain().is_empty(), "устройство уже играет — его очередь не трогаем");
+    r.frame(Frame { active: Some("phone"), paused: false, queue_v: 4, status_v: 4, progress: 50_000, ..Frame::default() });
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none());
+    r.cmd(Cmd::Next);
+    let sent = r.drain();
+    assert!(sent[0]["rid"].as_str().unwrap().starts_with("me-"), "команды пульта идут под тем же id: {sent:?}");
+    // Телефон выбрал нас: режим пульта закрывается, очередь телефона запрашивается.
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 5, status_v: 5, ..Frame::default() });
+    assert!(r.e.remote.is_none(), "вышли из режима пульта");
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_some());
+}
+
+#[test]
+fn handing_our_queue_to_a_device_while_receiving_does_not_drop_remote_mode() {
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.e.paused = false;
+    r.e.loaded = true;
+    r.cmd(Cmd::PlayOn(Some("phone".into())));
+    assert!(r.e.remote.is_some());
+    // Кадр с нашей же очередью, пока устройство ещё не выбрано: чужого автора нет, режим пульта остаётся.
+    r.frame(Frame { active: Some("me"), paused: false, queue_by: "me", queue_v: 8, status_by: "me", status_v: 8, ..Frame::default() });
+    assert!(r.e.remote.is_some());
+}
+
+#[test]
+fn disabling_the_receiver_and_logout_close_the_link_cleanly() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 2, status_v: 2, ..Frame::default() });
+    r.cmd(Cmd::Receiver(None));
+    assert!(r.e.receiver.is_none() && r.e.link.is_none(), "связь закрыта");
+    assert!(r.e.paused, "играли как приёмник — останавливаемся");
+    assert!(matches!(r.sent.try_recv(), Err(mpsc::TryRecvError::Disconnected)), "поток увидит закрытие и закроет сокет");
+    assert_eq!(r.e.sh().remote_link, RemoteLink::Off);
+
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.cmd(Cmd::Logout);
+    assert!(r.e.link.is_none() && r.e.receiver.is_some(), "приёмник остаётся включённым до нового входа");
+    assert!(matches!(r.sent.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+}
+
+#[test]
+fn link_stays_closed_after_the_token_is_refused() {
+    let mut r = Rig::receiver();
+    r.e.handle(Msg::Remote { link: 1, event: Event::Gone("нет доступа".into()) });
+    assert!(r.e.link.is_none() && r.e.link_refused);
+    r.e.update_link();
+    assert!(r.e.link.is_none() || !r.e.link.as_ref().unwrap().receiver, "второй раз приёмником не открываемся");
+}
+
+#[test]
+fn lost_connection_makes_the_next_frame_a_base_again() {
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.e.handle(Msg::Remote { link: 1, event: Event::Offline });
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 2, status_v: 2, ..Frame::default() });
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none(), "после переподключения сохранённое состояние не играем");
+}

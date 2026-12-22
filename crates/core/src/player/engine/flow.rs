@@ -228,6 +228,11 @@ impl Engine {
         if self.remote.is_some() {
             return;
         }
+        // Приёмник держит соединение под нашим id: пишем в него, второго не открываем.
+        if self.receiver_wanted() {
+            self.receiver_report(true);
+            return;
+        }
         let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) else { return };
         let _ = self.bg.send(Box::new(move || {
             if let Err(e) = crate::api::ynison::publish(api.token(), &crate::api::ynison::device_id(), &now) {
@@ -237,13 +242,8 @@ impl Engine {
     }
 
     pub(super) fn ynison_now(&self) -> Option<crate::api::ynison::Now> {
-        let current = self.q.current.as_ref()?;
-        let position = if self.loaded {
-            self.pos()
-        } else {
-            self.resume_at.as_ref().filter(|(id, _)| id == &current.id).map_or(0.0, |(_, seconds)| *seconds)
-        };
-        self.wave.ynison_now(&self.q, &self.uid, position)
+        self.q.current.as_ref()?;
+        self.wave.ynison_now(&self.q, &self.uid, self.local_position())
     }
 
     pub(super) fn apply_resume(&mut self, r: Resume) {

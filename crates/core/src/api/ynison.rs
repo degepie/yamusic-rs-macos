@@ -202,6 +202,13 @@ pub(crate) fn connect_remote(token: &str) -> Res<(Socket, Value)> {
     connect(token, &id, &hello(&id, true))
 }
 
+/// Соединение приёмника: под настоящим `device_id`, видимое в списке колонок и умеющее играть.
+/// Один id — одно соединение, поэтому остальной код Ynison при живой связи этим id не пользуется.
+pub(crate) fn connect_receiver(token: &str, name: &str, volume: f32) -> Res<(Socket, Value)> {
+    let id = device_id();
+    connect(token, &id, &hello_receiver(&id, name, volume))
+}
+
 /// Соединение с Ynison и текущее состояние, которое сервер присылает первым.
 fn connect(token: &str, device_id: &str, hello: &Value) -> Res<(Socket, Value)> {
     let info = json!({ "app_name": "Chrome", "type": 1 }).to_string();
@@ -287,6 +294,22 @@ fn hello(device_id: &str, remote: bool) -> Value {
         "player_action_timestamp_ms": 0,
         "activity_interception_type": "DO_NOT_INTERCEPT_BY_DEFAULT",
     })
+}
+
+/// Регистрация приёмника: та же пустая очередь с нулевой версией (чужую не затираем), но устройство
+/// видимое, умеет играть и менять громкость в 100 делений.
+fn hello_receiver(device_id: &str, name: &str, volume: f32) -> Value {
+    let mut msg = hello(device_id, true);
+    let device = &mut msg["update_full_state"]["device"];
+    if let Some(d) = device.as_object_mut() {
+        d.remove("is_shadow");
+    }
+    let volume = (f64::from(volume.clamp(0.0, 1.0)) * 1e4).round() / 1e4;
+    device["capabilities"] = json!({ "can_be_player": true, "can_be_remote_controller": true, "volume_granularity": 100 });
+    device["info"]["title"] = name.into();
+    device["volume"] = volume.into();
+    device["volume_info"] = json!({ "volume": volume });
+    msg
 }
 
 fn parse(state: &Value) -> Option<Playing> {
@@ -376,6 +399,18 @@ impl Device {
     }
 }
 
+impl OwnDevice {
+    fn parse(v: &Value, own: &[&str]) -> Option<Self> {
+        let id = v.pointer("/info/device_id").and_then(Value::as_str)?;
+        if !own.contains(&id) {
+            return None;
+        }
+        let volume = v.pointer("/volume_info/volume").or_else(|| v.get("volume")).and_then(as_f64).unwrap_or(0.0);
+        let volume_by = v.pointer("/volume_info/version/device_id").and_then(Value::as_str).unwrap_or_default();
+        Some(Self { id: id.to_string(), volume: volume.clamp(0.0, 1.0) as f32, volume_by: volume_by.to_string() })
+    }
+}
+
 /// Строка очереди, которую играет устройство.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -384,6 +419,16 @@ pub struct Item {
     pub title: String,
     /// Не трек (видеоклип и т. п.): приложение такое не играет.
     pub track: bool,
+}
+
+/// Наше устройство в общем списке: самих себя пульту не показываем, а приёмнику нужна своя громкость.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnDevice {
+    pub id: String,
+    /// От 0 до 1.
+    pub volume: f32,
+    /// Чья версия громкости: наша — эхо.
+    pub volume_by: String,
 }
 
 /// Общее состояние Ynison глазами пульта.
@@ -403,6 +448,17 @@ pub struct RemoteState {
     pub progress_ms: u64,
     pub duration_ms: u64,
     pub speed: f64,
+    /// Кто последним менял очередь и её номер версии: по автору приёмник отличает эхо от чужой команды.
+    pub queue_by: String,
+    pub queue_version: u64,
+    /// То же для статуса (пауза, позиция); у статуса, пересланного сервером, автор бывает пустым.
+    pub status_by: String,
+    pub status_version: u64,
+    /// `NONE`, `ONE` или `ALL`.
+    pub repeat: String,
+    pub shuffled: bool,
+    /// Наши записи из списка устройств (в `devices` их нет).
+    pub own: Vec<OwnDevice>,
     /// Очередь как пришла: ответы собираются из неё, меняя только нужное.
     queue: Value,
 }
@@ -448,6 +504,18 @@ pub fn parse_state(state: &Value, own: &[&str]) -> Option<RemoteState> {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|d| Device::parse(d, own)).collect())
         .unwrap_or_default();
+    let own_devices = state
+        .get("devices")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|d| OwnDevice::parse(d, own)).collect())
+        .unwrap_or_default();
+    let version_of = |v: &Value| {
+        let by = v.pointer("/version/device_id").and_then(Value::as_str).unwrap_or_default().to_string();
+        (by, v.pointer("/version/version").and_then(as_u64).unwrap_or(0))
+    };
+    let (queue_by, queue_version) = version_of(queue);
+    let (status_by, status_version) = version_of(status);
+    let shuffled = queue.pointer("/shuffle_optional/playable_indices").is_some() && order.iter().enumerate().any(|(i, o)| i != *o);
     let speed = status.get("playback_speed").and_then(as_f64).filter(|s| *s > 0.0).unwrap_or(1.0);
     Some(RemoteState {
         devices,
@@ -461,6 +529,13 @@ pub fn parse_state(state: &Value, own: &[&str]) -> Option<RemoteState> {
         progress_ms: status.get("progress_ms").and_then(as_u64).unwrap_or(0),
         duration_ms: status.get("duration_ms").and_then(as_u64).unwrap_or(0),
         speed,
+        queue_by,
+        queue_version,
+        status_by,
+        status_version,
+        repeat: queue.pointer("/options/repeat_mode").and_then(Value::as_str).unwrap_or("NONE").to_string(),
+        shuffled,
+        own: own_devices,
         queue: queue.clone(),
     })
 }
@@ -588,6 +663,27 @@ pub fn play_now(device_id: &str, now: &Now) -> Value {
     envelope(device_id, "update_player_state", player_state(device_id, now, false, ts), ts)
 }
 
+/// Приёмник сообщает статус. Воспроизведение, начатое нами, делает нас активными, только если
+/// активного нет: чужую игру оно не перехватывает.
+pub fn report_status(device_id: &str, paused: bool, progress_ms: u64, duration_ms: u64) -> Value {
+    let ts = stamp();
+    let body = json!({ "playing_status": status(device_id, paused, progress_ms, duration_ms, 1.0, ts) });
+    let msg = envelope(device_id, "update_playing_status", body, ts);
+    if paused { msg } else { intercept_if_idle(msg) }
+}
+
+/// Приёмник сообщает очередь и статус целиком: смена трека, а также запись «что играет здесь».
+pub fn report_state(device_id: &str, now: &Now, paused: bool) -> Value {
+    let ts = stamp();
+    envelope(device_id, "update_player_state", player_state(device_id, now, paused, ts), ts)
+}
+
+/// Действие сработает, только если сейчас нет активного устройства.
+pub fn intercept_if_idle(mut msg: Value) -> Value {
+    msg["activity_interception_type"] = "INTERCEPT_IF_NO_ONE_ACTIVE".into();
+    msg
+}
+
 /// Передать устройству то, что играет здесь: очередь на паузе, выбор устройства, снятие паузы.
 /// Порядок важен: устройство должно получить очередь до того, как станет активным.
 pub fn take_over(device_id: &str, target: &str, now: &Now) -> [Value; 3] {
@@ -607,10 +703,20 @@ pub struct ServerError {
     pub terminal: bool,
     /// Паузы перед повторами, которые сервер просит выдерживать.
     pub backoff_ms: Vec<u64>,
+    /// Токен не принят.
+    pub unauthorized: bool,
+    /// Это же устройство подключилось ещё раз.
+    pub displaced: bool,
+    /// Сервер просит не приходить столько секунд (0 — не просит).
+    pub go_away_secs: u64,
+    /// Сервер перебалансирует или не обслуживает: подключаться снова сразу.
+    pub rebalance: bool,
 }
 
 /// Код вытеснения: то же устройство подключилось ещё раз.
 const DISPLACED: &str = "400090001";
+/// Перебалансировка и «не обслуживается»: возвращаться сразу.
+const REBALANCE: [&str; 2] = ["300100001", "300100002"];
 
 pub fn server_error(frame: &Value) -> Option<ServerError> {
     let error = frame.get("error").filter(|e| e.is_object())?;
@@ -622,13 +728,15 @@ pub fn server_error(frame: &Value) -> Option<ServerError> {
     let code = |k: &str| error.get(k).and_then(as_u64);
     let unauthorized = matches!(code("grpc_code"), Some(16 | 7)) || matches!(code("http_code"), Some(401 | 403));
     let displaced = detail("ynison-error-code").and_then(Value::as_str) == Some(DISPLACED);
-    let go_away = detail("ynison-go-away-for-seconds").and_then(as_u64).is_some_and(|s| s > 0);
+    let go_away_secs = detail("ynison-go-away-for-seconds").and_then(as_u64).unwrap_or(0);
+    let go_away = go_away_secs > 0;
+    let rebalance = detail("ynison-error-code").and_then(Value::as_str).is_some_and(|c| REBALANCE.contains(&c));
     let backoff_ms = detail("ynison-backoff-millis")
         .and_then(Value::as_str)
         .map(|s| s.split(':').filter_map(|p| p.parse().ok()).collect())
         .unwrap_or_default();
     let message = error.get("message").and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or("ошибка Ynison");
-    Some(ServerError { message: message.to_string(), terminal: unauthorized || displaced || go_away, backoff_ms })
+    Some(ServerError { message: message.to_string(), terminal: unauthorized || displaced || go_away, backoff_ms, unauthorized, displaced, go_away_secs, rebalance })
 }
 
 /// Пауза перед попыткой `attempt` (с единицы): лестница сервера, а без неё — как у сайта.
@@ -636,6 +744,15 @@ pub fn reconnect_delay(attempt: u32, backoff_ms: &[u64]) -> Duration {
     const DEFAULT: [u64; 4] = [0, 1000, 5000, 30000];
     let steps: &[u64] = if backoff_ms.is_empty() { &DEFAULT } else { backoff_ms };
     Duration::from_millis(steps[(attempt.saturating_sub(1) as usize).min(steps.len() - 1)])
+}
+
+/// Пауза приёмника, который не сдаётся: лестница сервера, а когда она кончилась, — раз в пять минут.
+pub fn reconnect_delay_forever(attempt: u32, backoff_ms: &[u64]) -> Duration {
+    let steps = if backoff_ms.is_empty() { 4 } else { backoff_ms.len() };
+    if attempt as usize > steps {
+        return Duration::from_secs(300);
+    }
+    reconnect_delay(attempt, backoff_ms)
 }
 
 #[cfg(test)]
@@ -876,6 +993,68 @@ mod tests {
             assert_eq!(h["is_currently_active"], false);
             assert_eq!(h["player_state"]["player_queue"]["version"]["version"], 0, "чужую очередь не затираем");
         }
+    }
+
+    #[test]
+    fn receiver_hello_is_visible_and_can_play() {
+        let h = &hello_receiver("me", "Мак", 0.4)["update_full_state"];
+        let device = &h["device"];
+        assert!(device.get("is_shadow").is_none(), "приёмник виден в списке");
+        assert_eq!(device["capabilities"]["can_be_player"], true);
+        assert_eq!(device["capabilities"]["volume_granularity"], 100);
+        assert_eq!((device["info"]["device_id"].clone(), device["info"]["title"].clone()), ("me".into(), "Мак".into()));
+        assert_eq!(device["volume_info"]["volume"], 0.4);
+        assert_eq!(h["player_state"]["player_queue"]["version"]["version"], 0, "чужую очередь не затираем");
+        assert_eq!(h["is_currently_active"], false);
+    }
+
+    #[test]
+    fn state_carries_authors_versions_and_our_own_volume() {
+        let state = json!({
+            "player_state": {
+                "status": { "paused": true, "progress_ms": "5", "version": { "device_id": "phone", "version": "7" } },
+                "player_queue": {
+                    "playable_list": [{ "playable_id": "a", "playable_type": "TRACK" }, { "playable_id": "b", "playable_type": "TRACK" }],
+                    "current_playable_index": 0, "options": { "repeat_mode": "ALL" },
+                    "shuffle_optional": { "playable_indices": [1, 0] },
+                    "version": { "device_id": "me", "version": 12 },
+                },
+            },
+            "devices": [{ "info": { "device_id": "me" }, "volume_info": { "volume": 0.35, "version": { "device_id": "phone" } } }],
+        });
+        let st = parse_state(&state, &["me-r", "me"]).unwrap();
+        assert_eq!((st.queue_by.as_str(), st.queue_version, st.status_by.as_str(), st.status_version), ("me", 12, "phone", 7));
+        assert_eq!((st.repeat.as_str(), st.shuffled), ("ALL", true));
+        assert!(st.devices.is_empty(), "себя в списке нет");
+        assert_eq!(st.own, [OwnDevice { id: "me".into(), volume: 0.35, volume_by: "phone".into() }]);
+    }
+
+    #[test]
+    fn receiver_reports_wake_the_server_only_when_nobody_plays() {
+        let play = report_status("me", false, 5000, 100_000);
+        assert_eq!(play["activity_interception_type"], "INTERCEPT_IF_NO_ONE_ACTIVE");
+        assert_eq!(play["update_playing_status"]["playing_status"]["paused"], false);
+        assert_eq!(report_status("me", true, 5000, 100_000)["activity_interception_type"], "DO_NOT_INTERCEPT_BY_DEFAULT");
+        let state = report_state("me", &now(3, 2), false);
+        assert_eq!(state["update_player_state"]["player_state"]["player_queue"]["current_playable_index"], 2);
+        assert_eq!(state["activity_interception_type"], "DO_NOT_INTERCEPT_BY_DEFAULT");
+    }
+
+    #[test]
+    fn receiver_errors_say_what_to_wait_for() {
+        let frame = |details: Value| json!({ "error": { "details": details } });
+        let away = server_error(&frame(json!({ "ynison-go-away-for-seconds": "90" }))).unwrap();
+        assert_eq!((away.go_away_secs, away.unauthorized, away.displaced, away.rebalance), (90, false, false, false));
+        assert!(server_error(&frame(json!({ "ynison-error-code": "300100002" }))).unwrap().rebalance);
+        assert!(server_error(&frame(json!({ "ynison-error-code": "400090001" }))).unwrap().displaced);
+        assert!(server_error(&json!({ "error": { "grpc_code": 16 } })).unwrap().unauthorized);
+    }
+
+    #[test]
+    fn receiver_never_gives_up_but_slows_down_to_five_minutes() {
+        let secs = |a, b: &[u64]| reconnect_delay_forever(a, b).as_secs();
+        assert_eq!([1, 2, 3, 4, 5, 50].map(|a| secs(a, &[])), [0, 1, 5, 30, 300, 300]);
+        assert_eq!([1, 2, 3].map(|a| secs(a, &[10_000, 20_000])), [10, 20, 300]);
     }
 
     #[test]
