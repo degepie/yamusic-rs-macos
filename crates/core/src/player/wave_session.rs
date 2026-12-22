@@ -125,10 +125,22 @@ pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
 }
 
 /// То же по уже известному состоянию: так игра возвращается с другого устройства.
+/// Сколько треков присланной волны после текущего берём в очередь.
+const RADIO_TAIL: usize = 20;
+
+/// Какие треки спрашивать у API: у списка все, у волны — текущий и хвост после него.
+fn ids_to_fetch(p: &crate::api::ynison::Playing) -> Vec<String> {
+    if p.entity_type == "RADIO" {
+        p.track_ids.iter().skip(p.index).take(RADIO_TAIL).cloned().collect()
+    } else {
+        p.track_ids.clone()
+    }
+}
+
 pub(super) fn resume_from(api: &Api, p: crate::api::ynison::Playing) -> Res<Option<Resume>> {
     let Some(current) = p.track_id() else { return Ok(None) };
-    // Волна дальше подберёт треки сама, из её очереди нужен только текущий.
-    let ids = if p.entity_type == "RADIO" { vec![current.to_string()] } else { p.track_ids.clone() };
+    // Волна дальше подберёт треки сама, но те, что телефон уже поставил после текущего, играют первыми.
+    let ids = ids_to_fetch(&p);
     let tracks = api.tracks(&ids)?;
     let Some(index) = tracks.iter().position(|t| t.id == current) else { return Ok(None) };
     let track = &tracks[index];
@@ -555,5 +567,19 @@ mod tests {
         let first = report(&mut w);
         let again = report(&mut w);
         assert_eq!((early, first, again), (0, 1, 0));
+    }
+}
+
+#[cfg(test)]
+mod radio_tail_tests {
+    use super::*;
+
+    #[test]
+    fn radio_asks_for_the_current_track_and_the_tail_only() {
+        let ids: Vec<String> = (0..30).map(|i| i.to_string()).collect();
+        let p = |kind: &str| crate::api::ynison::Playing { entity_type: kind.into(), track_ids: ids.clone(), index: 2, ..Default::default() };
+        let radio = ids_to_fetch(&p("RADIO"));
+        assert_eq!((radio.len(), radio[0].as_str()), (RADIO_TAIL, "2"));
+        assert_eq!(ids_to_fetch(&p("PLAYLIST")).len(), 30);
     }
 }

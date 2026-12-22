@@ -185,6 +185,26 @@ impl Buf {
         self.state.lock().unwrap().done
     }
 
+    #[cfg(test)]
+    pub fn partial_for_test(have: u64, len: u64) -> Arc<Buf> {
+        let buf = Buf::new().unwrap();
+        *buf.state.lock().unwrap() = State { have, len: Some(len), done: false, err: None };
+        Arc::new(buf)
+    }
+
+    #[cfg(test)]
+    pub fn grow_for_test(&self, have: u64) {
+        self.state.lock().unwrap().have = have;
+    }
+
+    /// Докачано ли до доли файла `frac` (0..1) с запасом: тогда перемотка туда не заблокируется.
+    /// Место прикидывается по размеру, у файла с переменным битрейтом запас смягчает погрешность.
+    pub fn covers(&self, frac: f64) -> bool {
+        const MARGIN: u64 = 256 * 1024;
+        let st = self.state.lock().unwrap();
+        st.done || st.err.is_some() || st.len.is_some_and(|len| st.have >= ((len as f64 * frac.clamp(0.0, 1.0)) as u64).saturating_add(MARGIN))
+    }
+
     /// Ждёт, пока придёт больше `pos` байтов или загрузка закончится.
     fn wait_past(&self, pos: u64) -> io::Result<MutexGuard<'_, State>> {
         let mut st = self.state.lock().unwrap();

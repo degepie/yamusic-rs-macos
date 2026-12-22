@@ -218,7 +218,24 @@ impl Engine {
     }
 
     pub(super) fn publish_soon(&mut self) {
-        self.ynison_due = Some(Instant::now() + Duration::from_secs(1));
+        self.publish_in(Duration::ZERO);
+    }
+
+    /// Перемотка: частые изменения (ползунок) склеиваются в один отчёт.
+    pub(super) fn publish_seek(&mut self) {
+        self.publish_in(Duration::from_millis(250));
+    }
+
+    /// Активный приёмник сообщает сразу: телефон рисует подтверждение по нашему отчёту. Иначе —
+    /// через секунду после последнего изменения, чтобы не писать на каждый шаг.
+    fn publish_in(&mut self, fast: Duration) {
+        let due = if self.receiver_wanted() && self.receiver_active() {
+            let at = Instant::now() + fast;
+            self.ynison_due.map_or(at, |old| old.min(at))
+        } else {
+            Instant::now() + Duration::from_secs(1)
+        };
+        self.ynison_due = Some(due);
     }
 
     pub(super) fn publish(&mut self) {
@@ -256,6 +273,8 @@ impl Engine {
             }
             self.q.queue.push_back(track);
             self.play_from_queue();
+            // Хвост волны от телефона — первым; свою порцию дозаказываем после него.
+            self.q.queue.extend(r.tracks.into_iter().skip(r.index + 1));
             self.fetch_batch();
         } else {
             self.cmd(Cmd::PlayList { source: r.source, tracks: r.tracks, start: r.index, after: After::Loop });

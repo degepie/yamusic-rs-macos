@@ -51,8 +51,14 @@ impl Engine {
         }
         if self.prefetch.as_ref().is_some_and(|(key, _)| key.matches(&t.id)) {
             let (_, b) = self.prefetch.take().unwrap();
+            if let Some(rx) = self.receiver.as_mut() {
+                rx.file_from("заранее");
+            }
             self.play_loaded(b);
             return;
+        }
+        if let Some(rx) = self.receiver.as_mut() {
+            rx.file_from("с загрузкой");
         }
         if self.prefetching.as_ref().is_some_and(|key| key.matches(&t.id)) {
             return;
@@ -73,14 +79,21 @@ impl Engine {
         });
     }
 
+    /// Пора готовить следующий трек: за 45 секунд до конца, а у активного приёмника — сразу, чтобы
+    /// «дальше» с телефона включалось без ожидания.
+    pub(super) fn prefetch_due(&self) -> bool {
+        let eager = self.receiver_wanted() && self.receiver_active();
+        eager || {
+            let s = self.shared.lock().unwrap();
+            s.duration > 0.0 && s.duration - s.position <= 45.0
+        }
+    }
+
     pub(super) fn prefetch_next(&mut self) {
         if self.remote.is_some() {
             return;
         }
-        let near_end = {
-            let s = self.shared.lock().unwrap();
-            s.duration > 0.0 && s.duration - s.position <= 45.0
-        };
+        let near_end = self.prefetch_due();
         if !near_end {
             return;
         }
@@ -137,8 +150,12 @@ impl Engine {
         self.wave.remember_wave(&self.q.source, &self.uid, &t, &self.bg);
         self.progress_at = Instant::now();
         let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
+        let sought = resume.is_some();
         if let Some(pos) = resume.or_else(|| self.progress_of(&t)) {
             self.cmd(Cmd::Seek(pos));
+        }
+        if !paused {
+            self.receiver_sounding(sought);
         }
         self.publish_soon();
         self.prefetch_next();

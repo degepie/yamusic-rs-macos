@@ -262,6 +262,20 @@ impl QueueState {
         Some(p)
     }
 
+    /// Вернуться к треку из истории: всё сыгранное после него и текущий идут в очередь первыми.
+    pub fn go_back_to(&mut self, id: &str) -> bool {
+        let Some(at) = self.history.iter().rposition(|t| t.id == id) else { return false };
+        let mut tail = self.history.split_off(at);
+        let target = tail.remove(0);
+        tail.extend(self.current.take());
+        self.returned += tail.len();
+        for t in tail.into_iter().rev() {
+            self.queue.push_front(t);
+        }
+        self.current = Some(target);
+        true
+    }
+
     pub fn upcoming(&self, limit: usize) -> Arc<[Track]> {
         self.queue.iter().take(limit).cloned().collect()
     }

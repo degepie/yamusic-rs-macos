@@ -85,6 +85,8 @@ pub(super) struct Engine {
     q: QueueState,
     wave: WaveTracker,
     current_buf: Option<Arc<Buf>>,
+    /// Перемотка дальше докачанного: ждёт байтов, пока движок живёт дальше.
+    seek_wait: Option<f32>,
     resume_at: Option<(String, f32)>,
     /// После входа ждём из Ynison, что играло: Play до ответа включит этот трек, а не новую волну.
     resume_pending: bool,
@@ -163,6 +165,7 @@ impl Engine {
             q: QueueState::default(),
             wave: WaveTracker::default(),
             current_buf: None,
+            seek_wait: None,
             resume_at: None,
             resume_pending: false,
             born: Some(Instant::now()),
@@ -324,6 +327,11 @@ impl Engine {
         self.check_stall();
         self.check_remote();
         self.receiver_tick();
+        if let Some(sec) = self.seek_wait.filter(|s| self.seek_ready(*s)) {
+            self.seek_wait = None;
+            self.do_seek(sec);
+            self.publish_seek();
+        }
         let playing = self.loaded && !self.paused;
         if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
             self.publish();
@@ -667,16 +675,18 @@ impl Engine {
                     l.seek = true;
                 }
                 self.fading = None;
+                self.seek_wait = None;
                 if self.loaded {
-                    if let Some(s) = self.sink() {
-                        if let Err(e) = s.try_seek(Duration::from_secs_f32(sec.max(0.0))) {
-                            log(format!("seek: {e:?}"));
-                        }
-                    } else if self.held_pos.is_some() {
-                        self.held_pos = Some(sec.max(0.0));
+                    if self.seek_ready(sec) {
+                        self.do_seek(sec);
+                    } else {
+                        // Файл ещё не докачан до этого места: seek встал бы в ожидание и заморозил
+                        // громкость и паузу. Играем как играли и перематываем, когда байты придут.
+                        self.seek_wait = Some(sec);
+                        return;
                     }
                 }
-                self.publish_soon();
+                self.publish_seek();
             }
             Cmd::Volume(v) => {
                 self.volume = v.clamp(0.0, 1.0);

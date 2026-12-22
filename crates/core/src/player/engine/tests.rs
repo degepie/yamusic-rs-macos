@@ -1377,3 +1377,86 @@ fn role_taken_by_another_device_in_the_connect_window_pauses_the_reclaimed_music
     assert!(r.e.paused, "чужая роль в окне — пауза");
     assert!(!r.drain().iter().any(|m| action(m) == "update_active_device"));
 }
+
+#[test]
+fn active_receiver_reports_at_once_and_seeks_are_coalesced() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    r.e.loaded = true;
+    r.e.paused = false;
+    r.cmd(Cmd::PlayPause);
+    assert!(r.e.ynison_due.is_some_and(|d| d <= Instant::now() + Duration::from_millis(30)), "пауза — отчёт в этом же тике");
+    r.e.tick();
+    assert!(r.drain().iter().any(|m| action(m) == "update_playing_status"));
+    r.cmd(Cmd::Seek(50.0));
+    let due = r.e.ynison_due.expect("перемотка запланирована");
+    assert!(due > Instant::now() + Duration::from_millis(100) && due < Instant::now() + Duration::from_millis(400), "ползунок склеивается в 250 мс");
+    // Приёмник не активен: прежняя секунда.
+    let mut r = Rig::new();
+    r.e.paused = false;
+    r.e.loaded = true;
+    r.cmd(Cmd::PlayPause);
+    assert!(r.e.ynison_due.is_some_and(|d| d >= Instant::now() + Duration::from_millis(800)));
+}
+
+#[test]
+fn phone_switching_to_a_known_track_goes_locally_without_the_api() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    let ids = |r: &Rig| r.e.q.current.as_ref().map(|t| t.id.clone());
+    // Вперёд: «4» уже стоит в нашей очереди.
+    r.frame(Frame { active: Some("me"), paused: false, index: 3, queue_v: 3, status_v: 3, ..Frame::default() });
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none(), "запроса к API нет");
+    assert_eq!(ids(&r).as_deref(), Some("4"));
+    // Назад: «3» теперь в истории.
+    r.frame(Frame { active: Some("me"), paused: false, index: 2, queue_v: 4, status_v: 4, ..Frame::default() });
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_none());
+    assert_eq!(ids(&r).as_deref(), Some("3"));
+    // Неизвестный трек (другой список) по-прежнему идёт через API.
+    r.frame(Frame { active: Some("me"), paused: false, index: 2, queue_v: 5, status_v: 5, entity: "9:9", ..Frame::default() });
+    assert!(r.e.receiver.as_ref().unwrap().requested_for_test().is_some());
+}
+
+#[test]
+fn radio_tail_from_the_phone_plays_first() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 100_000})).unwrap();
+    e.apply_resume(Resume { source: Source::Wave, tracks: vec![t(7), t(8), t(9)], index: 0, position: 0.0 });
+    assert_eq!(e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
+    assert_eq!(e.q.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["8", "9"]);
+}
+
+#[test]
+fn seek_beyond_the_downloaded_part_does_not_block_the_engine() {
+    let mut r = Rig::new();
+    r.e.loaded = true;
+    r.e.paused = false;
+    r.e.sh().duration = 100.0;
+    let buf = crate::audio::stream::Buf::partial_for_test(1_000_000, 10_000_000);
+    r.e.current_buf = Some(buf.clone());
+    r.cmd(Cmd::Seek(90.0));
+    assert_eq!(r.e.seek_wait, Some(90.0), "ждёт байтов");
+    assert!(r.e.ynison_due.is_none());
+    r.cmd(Cmd::Volume(0.3));
+    assert_eq!(r.e.volume, 0.3, "громкость выполняется сразу");
+    r.cmd(Cmd::Seek(5.0));
+    assert!(r.e.seek_wait.is_none(), "докачанное место — сразу");
+    r.cmd(Cmd::Seek(90.0));
+    buf.grow_for_test(9_900_000);
+    r.e.tick();
+    assert!(r.e.seek_wait.is_none(), "после докачки перематываем");
+    assert!(r.e.ynison_due.is_some(), "и сообщаем позицию");
+}
+
+#[test]
+fn active_receiver_prepares_the_next_track_at_once() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    r.e.sh().duration = 200.0;
+    r.e.sh().position = 1.0;
+    assert!(r.e.prefetch_due());
+    let r = Rig::new();
+    r.e.sh().duration = 200.0;
+    r.e.sh().position = 1.0;
+    assert!(!r.e.prefetch_due(), "без приёмника — за 45 секунд до конца");
+}

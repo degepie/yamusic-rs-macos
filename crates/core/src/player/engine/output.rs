@@ -292,5 +292,23 @@ impl Engine {
         self.fading = None;
         self.loaded = false;
         self.held_pos = None;
+        self.seek_wait = None;
+    }
+
+    /// Можно ли перематывать на `sec`, не дожидаясь загрузки.
+    pub(super) fn seek_ready(&self, sec: f32) -> bool {
+        let Some(buf) = &self.current_buf else { return true };
+        let duration = self.sh().duration;
+        buf.covers(if duration > 0.0 { f64::from(sec / duration) } else { 0.0 })
+    }
+
+    pub(super) fn do_seek(&mut self, sec: f32) {
+        if let Some(s) = self.sink() {
+            if let Err(e) = s.try_seek(Duration::from_secs_f32(sec.max(0.0))) {
+                log(format!("seek: {e:?}"));
+            }
+        } else if self.held_pos.is_some() {
+            self.held_pos = Some(sec.max(0.0));
+        }
     }
 }

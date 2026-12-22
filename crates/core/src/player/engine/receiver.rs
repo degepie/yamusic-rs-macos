@@ -84,6 +84,13 @@ impl Seen {
     }
 }
 
+/// Команда телефона, включающая звук: когда пришла и как готовили очередь и файл (для журнала).
+struct Timing {
+    since: Instant,
+    queue: &'static str,
+    file: &'static str,
+}
+
 /// Что сервер считает нашим состоянием: от него считаем, нужно ли что-то сообщать.
 struct Known {
     id: Option<String>,
@@ -132,6 +139,7 @@ pub(super) struct Receiver {
     /// Человек сам включил музыку здесь и роль ещё не просили: только это даёт право забрать роль
     /// у приостановленного устройства. Сбрасывается запросом роли и паузой.
     started: bool,
+    timing: Option<Timing>,
     /// Порядок присланной очереди (id треков после текущего): применяется, когда она начнётся.
     order: Vec<String>,
     /// Когда мы последний раз отправили громкость: сервер вернёт её без автора.
@@ -165,6 +173,7 @@ impl Receiver {
             claim: None,
             hold: false,
             started: false,
+            timing: None,
             order: Vec::new(),
             volume_sent: None,
             volume: None,
@@ -191,6 +200,7 @@ impl Receiver {
         self.claim = None;
         self.hold = false;
         self.started = false;
+        self.timing = None;
         self.volume_sent = None;
         self.volume = None;
         self.intercepted = None;
@@ -236,6 +246,13 @@ impl Receiver {
         self.seen = None;
         self.claim = None;
         self.intercepted = None;
+    }
+
+    /// Откуда взялся файл: готовый заранее или загрузка с нуля.
+    pub fn file_from(&mut self, file: &'static str) {
+        if let Some(t) = self.timing.as_mut() {
+            t.file = file;
+        }
     }
 
     fn settling(&self) -> bool {
@@ -433,8 +450,17 @@ impl Engine {
             return;
         }
         if !same {
-            self.receiver_start(st, at, false);
-            return;
+            // Телефон переключил трек внутри того же списка, а трек у нас уже есть: идём локально, без API.
+            let pure = !entity_changed && !ids_changed;
+            if !(pure && self.receiver.as_ref().is_some_and(|rx| rx.synced.is_some()) && self.receiver_step_to(&item.id)) {
+                self.receiver_start(st, at, false);
+                return;
+            }
+            self.cancel_receive();
+            if let Some(rx) = self.receiver.as_mut() {
+                rx.synced = Some(item.id.clone());
+                rx.timing = (!st.paused).then(|| Timing { since: Instant::now(), queue: "своя", file: "?" });
+            }
         }
         let options = (
             match st.repeat.as_str() {
@@ -461,6 +487,9 @@ impl Engine {
                 self.pause_local();
             } else {
                 self.resume();
+                if self.loaded {
+                    log("приёмник: играет через 0 мс (очередь своя, файл загружен, перемотка нет)");
+                }
             }
         }
         if progress_changed && (position_ms as i64 - (self.local_position() * 1000.0) as i64).abs() > SEEK_DRIFT_MS {
@@ -475,6 +504,38 @@ impl Engine {
         if new_queue && !refresh {
             self.apply_options(options);
         }
+    }
+
+    /// Звук включился после команды телефона: одна строка в журнал, без названий и id.
+    pub(super) fn receiver_sounding(&mut self, sought: bool) {
+        let Some(t) = self.receiver.as_mut().and_then(|rx| rx.timing.take()) else { return };
+        log(format!(
+            "приёмник: играет через {} мс (очередь {}, файл {}, перемотка {})",
+            t.since.elapsed().as_millis(),
+            t.queue,
+            t.file,
+            if sought { "да" } else { "нет" }
+        ));
+    }
+
+    /// Перейти на трек, который уже есть в очереди или истории: так же, как «дальше» и «назад» на месте.
+    fn receiver_step_to(&mut self, id: &str) -> bool {
+        if self.q.current.as_ref().is_some_and(|t| t.id == id) {
+            return false;
+        }
+        if let Some(i) = self.q.queue.iter().position(|t| t.id == id) {
+            self.cmd(Cmd::Jump(i));
+            return true;
+        }
+        if self.q.history.iter().any(|t| t.id == id) {
+            self.end_current(Some("skip"), false, "back_skip");
+            self.stop_audio();
+            if self.q.go_back_to(id) {
+                self.start_current();
+                return true;
+            }
+        }
+        false
     }
 
     fn apply_options(&mut self, (repeat, shuffle): (Repeat, bool)) {
@@ -529,6 +590,9 @@ impl Engine {
         rx.pending = true;
         rx.options = options;
         rx.order = Self::phone_order(st);
+        if !refresh && !paused {
+            rx.timing = Some(Timing { since: Instant::now(), queue: "запрос к API", file: "?" });
+        }
         if !refresh {
             rx.synced = st.current().map(|i| i.id.clone());
             rx.loading = true;
@@ -707,7 +771,8 @@ impl Engine {
     /// Активны мы: смену трека, паузу и перемотку. Активного нет или чужое стоит на паузе: включённое
     /// здесь делает нас активными, иначе только запись очереди. Чужое играет: ничего, его состояние не затираем.
     pub(super) fn receiver_report(&mut self, refresh: bool) {
-        if self.remote.is_some() || !self.online() {
+        // Перемотка ждёт докачки: позиция здесь ещё старая, телефону её слать нельзя.
+        if self.remote.is_some() || !self.online() || self.seek_wait.is_some() {
             return;
         }
         let me = self.remote_id.clone();
