@@ -28,6 +28,8 @@ const FIRST_TRIES: u32 = 3;
 const FIRST_PAUSES: [Duration; 2] = if cfg!(test) { [Duration::from_millis(10); 2] } else { [Duration::from_secs(1), Duration::from_secs(2)] };
 /// Паузы между попытками после обрыва; последняя повторяется.
 const RETRY_PAUSES: [u64; 4] = [1, 2, 5, 10];
+/// Сеанс короче этого — не сеанс: колонка приняла и сразу закрыла, следующая попытка ждёт по лестнице.
+const HEALTHY: Duration = Duration::from_secs(10);
 /// Сколько после обрыва пытаемся вернуться, прежде чем сдаться.
 const RETRY_WINDOW: Duration = Duration::from_secs(60);
 
@@ -113,21 +115,22 @@ fn run(id: u64, token: &str, station: &Station, commands: &mpsc::Receiver<Value>
                     std::mem::take(&mut pending)
                 };
                 connected_once = true;
-                (fails, offline_sent) = (0, false);
+                offline_sent = false;
+                let started = Instant::now();
                 match session(&mut ws, &jwt, initial, commands, &emit) {
                     End::Closed => return,
                     End::Lost(why) => log(format!("колонка: {why}")),
                     End::Slept => log("колонка: компьютер просыпался"),
                 }
-                lost_at = Some(Instant::now());
-                if !offline_sent {
+                if started.elapsed() >= HEALTHY {
+                    (fails, lost_at) = (0, Some(Instant::now()));
                     offline_sent = true;
                     if !emit(Event::Offline) {
                         return;
                     }
+                    // После нормального сеанса первую попытку делаем сразу.
+                    continue;
                 }
-                // Просыпаемся — подключаемся сразу, иначе по лестнице.
-                continue;
             }
             Err(Fail::Denied) => {
                 emit(Event::Gone(DENIED_TEXT.into()));
