@@ -247,13 +247,14 @@ mod keychain {
         })
     }
 
-    fn read() -> BTreeMap<String, String> {
+    /// `Err` — Keychain не ответил (заперт, отказ пользователя): это не «записи нет».
+    fn read() -> Result<BTreeMap<String, String>, ()> {
         match copy(protected()) {
-            Ok(Some(raw)) => serde_json::from_slice(&raw).unwrap_or_default(),
-            Ok(None) => BTreeMap::new(),
+            Ok(Some(raw)) => Ok(serde_json::from_slice(&raw).unwrap_or_default()),
+            Ok(None) => Ok(BTreeMap::new()),
             Err(s) => {
                 log(format!("Keychain: не прочитать токены (OSStatus {s})"));
-                BTreeMap::new()
+                Err(())
             }
         }
     }
@@ -291,9 +292,22 @@ mod keychain {
         s == errSecSuccess
     }
 
-    fn with<R>(f: impl FnOnce(&mut BTreeMap<String, String>) -> R) -> R {
+    /// Содержимое записи из кэша; пустой кэш заполняется чтением. Чтение не вышло — кэш остаётся
+    /// пустым и `None`: писать поверх нельзя, это затёрло бы остальные токены, а следующее
+    /// обращение прочитает запись заново.
+    fn filled(
+        cache: &mut Option<BTreeMap<String, String>>,
+        read: impl FnOnce() -> Result<BTreeMap<String, String>, ()>,
+    ) -> Option<&mut BTreeMap<String, String>> {
+        if cache.is_none() {
+            *cache = Some(read().ok()?);
+        }
+        cache.as_mut()
+    }
+
+    fn with<R>(f: impl FnOnce(&mut BTreeMap<String, String>) -> R) -> Option<R> {
         let mut cache = CACHE.lock().unwrap();
-        f(cache.get_or_insert_with(read))
+        filled(&mut cache, read).map(f)
     }
 
     pub fn store(name: &str, plain: &str) -> bool {
@@ -311,10 +325,11 @@ mod keychain {
             }
             ok
         })
+        .unwrap_or(false)
     }
 
     pub fn load(name: &str) -> Option<String> {
-        with(|map| map.get(name).cloned())
+        with(|map| map.get(name).cloned()).flatten()
     }
 
     pub fn remove(name: &str) {
@@ -323,6 +338,39 @@ mod keychain {
                 write(map);
             }
         });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        }
+
+        #[test]
+        fn failed_read_is_not_cached_and_retried_next_time() {
+            let mut cache = None;
+            assert!(filled(&mut cache, || Err(())).is_none(), "после ошибки писать нельзя");
+            assert!(cache.is_none(), "пустая карта не запоминается, иначе запись затёрла бы остальные токены");
+            let got = filled(&mut cache, || Ok(map(&[("token", "a"), ("refresh", "b")]))).unwrap();
+            assert_eq!(got.len(), 2, "следующее обращение прочитало запись заново");
+        }
+
+        #[test]
+        fn missing_record_is_an_empty_map_not_an_error() {
+            let mut cache = None;
+            let got = filled(&mut cache, || Ok(BTreeMap::new())).unwrap();
+            assert!(got.is_empty());
+            assert!(cache.is_some());
+        }
+
+        #[test]
+        fn cached_record_is_not_read_again() {
+            let mut cache = Some(map(&[("token", "a")]));
+            let got = filled(&mut cache, || panic!("читать второй раз не нужно")).unwrap();
+            assert_eq!(got.get("token").map(String::as_str), Some("a"));
+        }
     }
 }
 
