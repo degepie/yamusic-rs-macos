@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use state::ListDownload;
+use yamusic_core::api::auth::Access;
 use yamusic_core::api::Track;
 use yamusic_core::config::{log, Config};
 use yamusic_core::data::net_store::Data;
@@ -40,21 +41,50 @@ pub(super) fn music_dir(cfg: &Config) -> std::path::PathBuf {
     sys::music_dir().join("Яндекс Музыка")
 }
 
+/// Номер текущего входа по коду: новый вход или закрытое окно обрывают опрос прежнего.
+static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl Ctx {
     // ---------- вход ----------
 
     /// Показать экран входа и запросить код устройства; дальше поток ждёт подтверждения.
     pub(super) fn login_start(self: &Rc<Self>) {
-        static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        self.login_flow(Access::Music);
+    }
+
+    /// Тот же экран кода для колонок: основной вход и его состояние не трогаем.
+    pub(super) fn speakers_login_start(self: &Rc<Self>) {
+        self.login_flow(Access::Speakers);
+    }
+
+    /// «Получить новый код»: для того входа, который сейчас на экране.
+    fn login_restart(self: &Rc<Self>) {
+        let speakers = self.ui().global::<App>().get_speakers_login();
+        self.login_flow(if speakers { Access::Speakers } else { Access::Music });
+    }
+
+    /// Закрыть окно кода колонок: опрос останавливается.
+    pub(super) fn speakers_login_cancel(self: &Rc<Self>) {
+        LOGIN_GEN.fetch_add(1, Ordering::SeqCst);
         let ui = self.ui();
         let app = ui.global::<App>();
-        app.set_logged_out(true);
+        app.set_speakers_login(false);
+        app.set_login_code(SharedString::new());
+        app.set_login_error(SharedString::new());
+    }
+
+    fn login_flow(self: &Rc<Self>, access: Access) {
+        let gen = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        let speakers = access == Access::Speakers;
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_speakers_login(speakers);
+        app.set_logged_out(!speakers);
         app.set_login_code(SharedString::new());
         app.set_login_error(SharedString::new());
         let weak = self.ui.clone();
         std::thread::spawn(move || {
-            let alive = || GEN.load(Ordering::SeqCst) == gen;
+            let alive = || LOGIN_GEN.load(Ordering::SeqCst) == gen;
             let set = move |code: String, err: String| {
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
@@ -67,7 +97,7 @@ impl Ctx {
                     }
                 });
             };
-            let dc = match yamusic_core::api::auth::device_code(env!("APP_NAME"), crate::platform::sys::hostname().as_deref()) {
+            let dc = match yamusic_core::api::auth::device_code_for(access, env!("APP_NAME"), crate::platform::sys::hostname().as_deref()) {
                 Ok(dc) => dc,
                 Err(e) => return set(String::new(), format!("Не удалось получить код: {e}")),
             };
@@ -82,7 +112,13 @@ impl Ctx {
                     yamusic_core::api::auth::Poll::Pending => continue,
                     yamusic_core::api::auth::Poll::Failed(e) => return set(String::new(), format!("Вход не удался: {e}")),
                     yamusic_core::api::auth::Poll::Done(t) => {
-                        let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.login_done(t)));
+                        // Окно могли закрыть, пока шёл последний запрос: токен тогда никому не нужен.
+                        if !alive() {
+                            return;
+                        }
+                        let _ = slint::invoke_from_event_loop(move || {
+                            with_ctx(|c| if speakers { c.speakers_done(t) } else { c.login_done(t) })
+                        });
                         return;
                     }
                 }
@@ -91,6 +127,47 @@ impl Ctx {
                 set(String::new(), "Код устарел".into());
             }
         });
+    }
+
+    /// Токен колонок получен: окно закрывается, токен сохраняется и уходит в движок.
+    fn speakers_done(self: &Rc<Self>, t: yamusic_core::api::auth::Token) {
+        // Окно закрыли раньше, чем дошёл ответ.
+        if !self.ui().global::<App>().get_speakers_login() {
+            return;
+        }
+        {
+            let mut st = self.st.borrow_mut();
+            st.cfg.set_speakers(t.access.clone(), t.refresh, t.expires_in.map(|s| yamusic_core::config::now_secs() + s));
+            st.cfg.save();
+        }
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_speakers_login(false);
+        app.set_login_code(SharedString::new());
+        app.set_speakers_connected(true);
+        self.player.send(Cmd::Speakers(Some(t.access)));
+        self.toast("Колонки Яндекса подключены");
+    }
+
+    /// «Отключить»: токен отзывается у Яндекса и стирается у нас.
+    fn speakers_disconnect(self: &Rc<Self>) {
+        self.forget_speakers();
+        self.ui().global::<App>().set_speakers_connected(false);
+        self.player.send(Cmd::Speakers(None));
+        self.toast("Колонки Яндекса отключены");
+    }
+
+    /// Стереть токены колонок везде и отозвать их на сервере; движок и интерфейс сообщают вызывающие.
+    fn forget_speakers(self: &Rc<Self>) {
+        let mut st = self.st.borrow_mut();
+        if let Some(token) = st.cfg.speakers_token.clone() {
+            std::thread::spawn(move || match yamusic_core::api::auth::revoke(&token) {
+                Ok(()) => log("колонки: токен отозван"),
+                Err(e) => log(format!("колонки: токен не отозван: {e}")),
+            });
+        }
+        st.cfg.forget_speakers();
+        st.cfg.save();
     }
 
     fn login_done(self: &Rc<Self>, t: yamusic_core::api::auth::Token) {
@@ -110,36 +187,63 @@ impl Ctx {
         self.player.send(Cmd::Login(t.access));
     }
 
-    /// Токен живёт около года: за месяц до конца продлеваем его в фоне.
+    /// Токен живёт около года: за месяц до конца продлеваем его в фоне. Токен колонок — вместе с ним.
     pub(super) fn refresh_token_if_needed(self: &Rc<Self>) {
-        let (refresh, expires) = {
+        let (main, speakers) = {
             let st = self.st.borrow();
-            (st.cfg.refresh_token.clone(), st.cfg.token_expires)
+            let now = yamusic_core::config::now_secs();
+            (
+                st.cfg.refresh_token.clone().filter(|_| renewal_due(st.cfg.token_expires, now)),
+                st.cfg.speakers_refresh.clone().filter(|_| renewal_due(st.cfg.speakers_expires, now)),
+            )
         };
-        let (Some(refresh), Some(expires)) = (refresh, expires) else { return };
-        if expires > yamusic_core::config::now_secs() + 30 * 86400 {
-            return;
+        if let Some(refresh) = main {
+            std::thread::spawn(move || match yamusic_core::api::auth::refresh(&refresh) {
+                Ok(t) => {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| {
+                            let mut st = c.st.borrow_mut();
+                            st.cfg.token = Some(t.access);
+                            if t.refresh.is_some() {
+                                st.cfg.refresh_token = t.refresh;
+                            }
+                            st.cfg.token_expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
+                            st.cfg.save();
+                        })
+                    });
+                }
+                Err(e) => log(format!("продление токена: {e}")),
+            });
         }
-        std::thread::spawn(move || match yamusic_core::api::auth::refresh(&refresh) {
-            Ok(t) => {
-                let _ = slint::invoke_from_event_loop(move || {
-                    with_ctx(|c| {
-                        let mut st = c.st.borrow_mut();
-                        st.cfg.token = Some(t.access);
-                        if t.refresh.is_some() {
-                            st.cfg.refresh_token = t.refresh;
-                        }
-                        st.cfg.token_expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
-                        st.cfg.save();
-                    })
-                });
-            }
-            Err(e) => log(format!("продление токена: {e}")),
-        });
+        if let Some(refresh) = speakers {
+            std::thread::spawn(move || match yamusic_core::api::auth::refresh(&refresh) {
+                Ok(t) => {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| {
+                            // Отключили, пока шёл запрос: новый токен никому не нужен.
+                            if c.st.borrow().cfg.speakers_token.is_none() {
+                                return;
+                            }
+                            let expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
+                            let mut st = c.st.borrow_mut();
+                            st.cfg.set_speakers(t.access.clone(), t.refresh, expires);
+                            st.cfg.save();
+                            drop(st);
+                            c.player.send(Cmd::Speakers(Some(t.access)));
+                        })
+                    });
+                }
+                Err(e) => log(format!("продление токена колонок: {e}")),
+            });
+        }
     }
 
     fn logout(self: &Rc<Self>) {
         self.player.send(Cmd::Logout);
+        // Выход из аккаунта стирает и токен колонок.
+        self.forget_speakers();
+        self.player.send(Cmd::Speakers(None));
+        self.ui().global::<App>().set_speakers_connected(false);
         {
             let mut st = self.st.borrow_mut();
             if let Some(token) = st.cfg.token.clone() {
@@ -337,6 +441,13 @@ impl Ctx {
                 st.cfg.wave_motion = on;
                 st.cfg.save();
             }
+            "speakers" => {
+                if app.get_speakers_connected() {
+                    self.speakers_disconnect();
+                } else {
+                    self.speakers_login_start();
+                }
+            }
             "receiver" => {
                 let on = !app.get_receiver();
                 app.set_receiver(on);
@@ -530,7 +641,8 @@ impl Ctx {
 pub(super) fn bind(app: &App) {
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
-    app.on_login_start(|| with_ctx(|c| c.login_start()));
+    app.on_login_start(|| with_ctx(|c| c.login_restart()));
+    app.on_speakers_login_cancel(|| with_ctx(|c| c.speakers_login_cancel()));
     app.on_login_open(|| sys::open_url("https://ya.ru/device"));
     app.on_login_copy(|| {
         with_ctx(|c| {
@@ -586,4 +698,18 @@ fn download_cancellation_belongs_to_the_selected_list() {
     assert!(likes.stop_for("10", Some("playlist:10:3")).is_some());
     assert!(likes.stop_for("20", Some("likes")).is_none());
     assert!(likes.stop_for("10", Some("likes")).is_some());
+}
+
+/// Пора ли продлевать токен: до конца меньше месяца. Срока нет — токен не продлеваем.
+fn renewal_due(expires: Option<u64>, now: u64) -> bool {
+    expires.is_some_and(|e| e <= now + 30 * 86400)
+}
+
+#[test]
+fn token_is_renewed_a_month_before_it_ends() {
+    let now = 1_000_000_000;
+    assert!(!renewal_due(None, now));
+    assert!(!renewal_due(Some(now + 31 * 86400), now));
+    assert!(renewal_due(Some(now + 30 * 86400), now));
+    assert!(renewal_due(Some(now - 1), now));
 }

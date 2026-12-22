@@ -493,7 +493,7 @@ export component AppWindow inherits Window {
         AccountMenu { }
     }
 
-    if App.logged-out: LoginScreen {
+    if App.logged-out || App.speakers-login: LoginScreen {
         x: 0;
         y: 0;
         width: parent.width;

@@ -29,6 +29,17 @@ pub struct Config {
     token_plain: Option<String>,
     /// Unix-время, когда токен истечёт.
     pub token_expires: Option<u64>,
+    /// Отдельный токен колонок Яндекса (право `quasar:glagol`) и его продление. Как основной
+    /// токен, на диске только в защищённом хранилище, открытым текстом не бывает никогда.
+    #[serde(skip)]
+    pub speakers_token: Option<String>,
+    #[serde(skip)]
+    pub speakers_refresh: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speakers_sealed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speakers_refresh_sealed: Option<String>,
+    pub speakers_expires: Option<u64>,
     pub volume: f32,
     pub discord_enabled: bool,
     pub discord_app_id: String,
@@ -118,6 +129,11 @@ impl Default for Config {
             refresh_sealed: None,
             token_plain: None,
             token_expires: None,
+            speakers_token: None,
+            speakers_refresh: None,
+            speakers_sealed: None,
+            speakers_refresh_sealed: None,
+            speakers_expires: None,
             volume: 0.6,
             discord_enabled: true,
             discord_app_id: String::new(),
@@ -158,6 +174,10 @@ impl Default for Config {
         }
     }
 }
+
+/// Как `seal` ссылается на запись «speakers» в связке ключей (src/platform/secret.rs). Где
+/// связки нет (Windows, Android), открыть по ней нечего, и токен колонок живёт только до входа заново.
+const SPEAKERS_LINK: &str = "keyring:speakers";
 
 /// Платформенный адаптер хранилища секретов.
 #[derive(Clone, Copy)]
@@ -259,6 +279,7 @@ impl Config {
             Err(_) => Config::default(),
         };
         let sec = secrets();
+        c.open_speakers(sec);
         c.token = c.token_sealed.as_deref().and_then(sec.open);
         c.refresh_token = c.refresh_sealed.as_deref().and_then(sec.open);
         c.musixmatch_token = c.musixmatch_sealed.as_deref().and_then(sec.open);
@@ -273,6 +294,50 @@ impl Config {
             c.save();
         }
         c
+    }
+
+    /// Токены колонок из хранилища. Нет ссылки в config.json, а запись «speakers» в хранилище есть
+    /// (токен уже сохранила проба) — берём её и запоминаем ссылку.
+    fn open_speakers(&mut self, sec: Secrets) {
+        if self.speakers_sealed.is_none() && (sec.open)(SPEAKERS_LINK).is_some() {
+            self.speakers_sealed = Some(SPEAKERS_LINK.into());
+        }
+        self.speakers_token = self.speakers_sealed.as_deref().and_then(sec.open);
+        self.speakers_refresh = self.speakers_refresh_sealed.as_deref().and_then(sec.open);
+    }
+
+    /// Спрятать токены колонок в `disk`; не вышло (спрятать негде) — на диск они не попадают.
+    fn seal_speakers(&self, disk: &mut Config, sec: Secrets) {
+        if let Some(t) = &self.speakers_token {
+            disk.speakers_sealed = (sec.seal)("speakers", t);
+        }
+        if let Some(t) = &self.speakers_refresh {
+            disk.speakers_refresh_sealed = (sec.seal)("speakers_refresh", t);
+        }
+    }
+
+    /// Новые токены колонок в память; в защищённое хранилище они попадают при `save`.
+    pub fn set_speakers(&mut self, access: String, refresh: Option<String>, expires: Option<u64>) {
+        self.speakers_token = Some(access);
+        if refresh.is_some() {
+            self.speakers_refresh = refresh;
+        }
+        self.speakers_expires = expires;
+    }
+
+    /// Отключить колонки: убрать токены и из памяти, и с диска, и из хранилища.
+    pub fn forget_speakers(&mut self) {
+        self.forget_speakers_in(secrets());
+    }
+
+    fn forget_speakers_in(&mut self, sec: Secrets) {
+        self.speakers_token = None;
+        self.speakers_refresh = None;
+        self.speakers_sealed = None;
+        self.speakers_refresh_sealed = None;
+        self.speakers_expires = None;
+        (sec.forget)("speakers");
+        (sec.forget)("speakers_refresh");
     }
 
     fn parse(s: &str) -> Option<Self> {
@@ -311,6 +376,7 @@ impl Config {
         if let Some(t) = &self.refresh_token {
             disk.refresh_sealed = (sec.seal)("refresh", t);
         }
+        self.seal_speakers(&mut disk, sec);
         // Токен Musixmatch открытым текстом на диск не пишется: нет защищённого места — живёт до выхода.
         if let Some(t) = &self.musixmatch_token {
             disk.musixmatch_sealed = (sec.seal)("musixmatch", t);
@@ -447,6 +513,94 @@ mod tests {
         let base = std::env::temp_dir().join(format!("yamusic-config-test-{}-{}-{}", std::process::id(), n, t));
         std::fs::create_dir_all(&base).unwrap();
         base
+    }
+
+    thread_local! {
+        static VAULT: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+    }
+
+    /// Хранилище для тестов: у каждого теста свой поток, значит, и своя копия.
+    fn fake_vault() -> Secrets {
+        fn seal(name: &str, plain: &str) -> Option<String> {
+            VAULT.with(|v| v.borrow_mut().insert(name.into(), plain.into()));
+            Some(format!("keyring:{name}"))
+        }
+        fn open(sealed: &str) -> Option<String> {
+            VAULT.with(|v| v.borrow().get(sealed.strip_prefix("keyring:")?).cloned())
+        }
+        fn forget(name: &str) {
+            VAULT.with(|v| v.borrow_mut().remove(name));
+        }
+        Secrets { open, seal, forget }
+    }
+
+    fn on_disk(c: &Config, sec: Secrets) -> (Config, String) {
+        let mut disk = c.clone();
+        c.seal_speakers(&mut disk, sec);
+        let s = serde_json::to_string(&disk).unwrap();
+        (disk, s)
+    }
+
+    #[test]
+    fn speakers_tokens_are_sealed_and_never_plain_on_disk() {
+        let sec = fake_vault();
+        let mut c = Config::default();
+        c.set_speakers("y0_speakers".into(), Some("refresh-speakers".into()), Some(42));
+        let (_, s) = on_disk(&c, sec);
+        assert!(!s.contains("y0_speakers"));
+        assert!(!s.contains("refresh-speakers"));
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v["speakers_sealed"], "keyring:speakers");
+        assert_eq!(v["speakers_refresh_sealed"], "keyring:speakers_refresh");
+        assert_eq!(v["speakers_expires"], 42);
+        assert!(v.get("speakers_token").is_none() && v.get("speakers_refresh").is_none());
+    }
+
+    #[test]
+    fn speakers_tokens_survive_restart_and_forget_clears_them() {
+        let sec = fake_vault();
+        let mut c = Config::default();
+        c.set_speakers("y0_speakers".into(), Some("refresh-speakers".into()), Some(7));
+        let (disk, s) = on_disk(&c, sec);
+        // Перезапуск: из файла только ссылки, значения возвращает хранилище.
+        let mut back = Config::parse(&s).unwrap();
+        assert!(back.speakers_token.is_none());
+        back.open_speakers(sec);
+        assert_eq!(back.speakers_token.as_deref(), Some("y0_speakers"));
+        assert_eq!(back.speakers_refresh.as_deref(), Some("refresh-speakers"));
+        assert_eq!(back.speakers_expires, Some(7));
+        assert_eq!(disk.speakers_sealed, back.speakers_sealed);
+        back.forget_speakers_in(sec);
+        let (_, s) = on_disk(&back, sec);
+        assert!(!s.contains("speakers_sealed") && !s.contains("speakers_refresh_sealed"));
+        assert!(back.speakers_token.is_none() && back.speakers_refresh.is_none() && back.speakers_expires.is_none());
+        let mut again = Config::parse(&s).unwrap();
+        again.open_speakers(sec);
+        assert!(again.speakers_token.is_none(), "запись из хранилища стёрта");
+    }
+
+    #[test]
+    fn speakers_token_saved_by_probe_is_picked_up_without_link_in_file() {
+        let sec = fake_vault();
+        (sec.seal)("speakers", "y0_probe");
+        let mut c = Config::parse("{}").unwrap();
+        assert!(c.speakers_sealed.is_none());
+        c.open_speakers(sec);
+        assert_eq!(c.speakers_token.as_deref(), Some("y0_probe"));
+        assert_eq!(c.speakers_sealed.as_deref(), Some("keyring:speakers"));
+        // Записи нет — ничего не выдумываем.
+        let mut none = Config::default();
+        (sec.forget)("speakers");
+        none.open_speakers(sec);
+        assert!(none.speakers_token.is_none() && none.speakers_sealed.is_none());
+    }
+
+    #[test]
+    fn speakers_token_without_vault_stays_in_memory_only() {
+        let mut c = Config::default();
+        c.set_speakers("y0_speakers".into(), None, None);
+        let (_, s) = on_disk(&c, Secrets::noop());
+        assert!(!s.contains("y0_speakers"));
     }
 
     #[test]

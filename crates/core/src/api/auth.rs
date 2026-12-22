@@ -7,6 +7,24 @@ use std::time::Duration;
 
 /// Права токена, которые просим при входе.
 const SCOPE: &str = "music:content music:read music:write";
+/// Только пульт колонок Яндекса: основной вход эти права не расширяют.
+const SPEAKERS_SCOPE: &str = "quasar:glagol";
+
+/// Для чего входим: основной вход или отдельный токен колонок.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Access {
+    Music,
+    Speakers,
+}
+
+impl Access {
+    fn scope(self) -> &'static str {
+        match self {
+            Access::Music => SCOPE,
+            Access::Speakers => SPEAKERS_SCOPE,
+        }
+    }
+}
 
 pub struct DeviceCode {
     pub device_code: String,
@@ -54,13 +72,31 @@ pub fn device_id() -> String {
     id
 }
 
+/// Свой id для токена колонок: у Яндекса токены одного устройства связаны, и второй вход
+/// с тем же id мог бы отозвать основной токен.
+fn speakers_device_id_of(base: &str) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(format!("{base}:speakers").as_bytes()).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn device_id_for(access: Access) -> String {
+    match access {
+        Access::Music => device_id(),
+        Access::Speakers => speakers_device_id_of(&device_id()),
+    }
+}
+
 pub fn device_code(app_name: &str, hostname: Option<&str>) -> Result<DeviceCode, String> {
-    let id = device_id();
+    device_code_for(Access::Music, app_name, hostname)
+}
+
+pub fn device_code_for(access: Access, app_name: &str, hostname: Option<&str>) -> Result<DeviceCode, String> {
+    let id = device_id_for(access);
     let host = hostname.filter(|h| !h.is_empty()).unwrap_or("PC");
     // Это имя Яндекс показывает при вводе кода и в списке устройств аккаунта.
     let name = format!("{app_name} ({host})");
     let v = post(
-        &[("client_id", OAUTH_CLIENT_ID), ("device_id", &id), ("device_name", &name), ("scope", SCOPE)],
+        &[("client_id", OAUTH_CLIENT_ID), ("device_id", &id), ("device_name", &name), ("scope", access.scope())],
         "/device/code",
     )?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
@@ -134,4 +170,28 @@ pub fn refresh(refresh_token: &str) -> Result<Token, String> {
         "/token",
     )?;
     token_from(&v).ok_or_else(|| v.get("error_description").and_then(|e| e.as_str()).unwrap_or("не удалось продлить вход").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speakers_scope_is_separate_and_minimal() {
+        assert_eq!(Access::Speakers.scope(), "quasar:glagol");
+        assert_ne!(Access::Speakers.scope(), Access::Music.scope());
+        assert!(!Access::Music.scope().contains("quasar"));
+        assert!(!Access::Speakers.scope().contains("music"));
+    }
+
+    #[test]
+    fn speakers_device_id_differs_from_main_and_is_stable() {
+        let main = "0123456789abcdef0123456789abcdef";
+        let id = speakers_device_id_of(main);
+        assert_eq!(id.len(), 32);
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(id, main);
+        assert_eq!(id, speakers_device_id_of(main));
+        assert_ne!(id, speakers_device_id_of("fedcba9876543210fedcba9876543210"));
+    }
 }

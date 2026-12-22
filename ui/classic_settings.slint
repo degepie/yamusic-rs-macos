@@ -354,6 +354,17 @@ export component ClassicSettings inherits Rectangle {
                         on: App.receiver;
                         clicked => { App.setting("receiver"); }
                     }
+                    VerticalLayout {
+                        padding-bottom: 32px;
+                        Heading { text: T.t("Колонки Яндекса"); }
+                        Rectangle { height: 10px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            Note { text: App.speakers-connected ? T.t("Подключены") : T.t("Плеер получит только право управлять колонками"); }
+                        }
+                        Rectangle { height: 10px; }
+                        RoundAction { text: App.speakers-connected ? T.t("Отключить") : T.t("Подключить"); clicked => { App.setting("speakers"); } }
+                    }
                     SwitchItem {
                         title: T.t("Искать тексты на других сервисах");
                         desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB, Genius и NetEase, а с токеном — и на Musixmatch");

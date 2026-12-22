@@ -265,6 +265,40 @@ component SettingItem inherits Rectangle {
     }
 }
 
+// «Колонки Яндекса»: подключены ли и кнопка на другое состояние.
+component SpeakersItem inherits Rectangle {
+    height: 54px;
+    Label {
+        x: 0;
+        y: 4px;
+        width: parent.width - btn.width - 16px;
+        height: 24px;
+        text: T.t("Колонки Яндекса");
+        vertical-alignment: center;
+        font-size: 16px;
+        font-weight: 700;
+        color: Theme.controls-color-primary-text-enabled-variant;
+    }
+    Label {
+        x: 0;
+        y: 32px;
+        width: parent.width - btn.width - 16px;
+        height: 18px;
+        text: App.speakers-connected ? T.t("Подключены") : T.t("Плеер получит только право управлять колонками");
+        overflow: elide;
+        font-size: 12px;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled;
+    }
+    btn := PillButton {
+        x: parent.width - self.width;
+        y: (parent.height - self.height) / 2;
+        height: 32px;
+        text: App.speakers-connected ? T.t("Отключить") : T.t("Подключить");
+        clicked => { App.setting("speakers"); }
+    }
+}
+
 // Поле личного токена Musixmatch: маска как у пароля, сохранение через секунду после вставки или ввода,
 // по Enter и при уходе фокуса.
 component TokenField inherits Rectangle {
@@ -563,6 +597,7 @@ export component SettingsPage inherits Rectangle {
                 on: App.receiver;
                 clicked => { App.setting("receiver"); }
             }
+            SpeakersItem {}
             SettingItem {
                 title: T.t("Папка для скачивания");
                 desc: App.download-dir;
@@ -711,7 +746,7 @@ export component LoginScreen inherits Rectangle {
         }
         Rectangle { height: 32px; }
         Label {
-            text: T.t("Войдите в Яндекс Музыку");
+            text: App.speakers-login ? T.t("Колонки Яндекса") : T.t("Войдите в Яндекс Музыку");
             horizontal-alignment: center;
             font-family: "YS Music Headline";
             font-size: Theme.font-size-headline-xl;
@@ -719,6 +754,15 @@ export component LoginScreen inherits Rectangle {
             color: root.ink;
         }
         Rectangle { height: 12px; }
+        if App.speakers-login: Label {
+            text: T.t("Плеер получит только право управлять колонками");
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            font-size: Theme.font-size-label-l;
+            font-weight: 700;
+            color: root.ink;
+        }
+        if App.speakers-login: Rectangle { height: 8px; }
         Label {
             text: App.login-code == "" ? T.t("Нужен аккаунт Яндекса. Код для входа появится через пару секунд")
                 : T.t("Откройте ya.ru/device в браузере на компьютере или телефоне и введите код");
@@ -781,6 +825,10 @@ export component LoginScreen inherits Rectangle {
                 primary: true;
                 text: T.t("Получить новый код");
                 clicked => { App.login-start(); }
+            }
+            if App.speakers-login: PillButton {
+                text: T.t("Закрыть");
+                clicked => { App.speakers-login-cancel(); }
             }
         }
         Rectangle { height: 20px; }

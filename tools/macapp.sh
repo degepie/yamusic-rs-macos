@@ -37,6 +37,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleURLName</key><string>io.github.yamusic-rs</string>
     <key>CFBundleURLSchemes</key><array><string>yandexmusic</string></array>
   </dict></array>
+  <key>NSLocalNetworkUsageDescription</key><string>Чтобы включать музыку на Яндекс Станции в вашей сети</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict></plist>

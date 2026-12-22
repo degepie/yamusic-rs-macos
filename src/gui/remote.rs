@@ -13,6 +13,7 @@ const HERE: &str = "dev-here";
 const WAIT: &str = "dev-wait";
 const READY: &str = "dev:";
 const OFFLINE: &str = "dev-off:";
+const SPEAKERS: &str = "dev-speakers";
 const NONE: &str = "Устройств нет. Откройте Яндекс Музыку на телефоне или колонке";
 
 /// Строка списка устройств.
@@ -30,8 +31,9 @@ impl Row {
     }
 }
 
-/// Строки списка: «Этот компьютер», подходящие устройства, недоступные в конце.
-pub(super) fn device_rows(s: &Shared, tr: &dyn Fn(&str) -> String) -> Vec<Row> {
+/// Строки списка: «Этот компьютер», подходящие устройства, недоступные в конце. Пока токена колонок
+/// Яндекса нет (`speakers` — он есть), внизу пункт, который его подключает.
+pub(super) fn device_rows(s: &Shared, speakers: bool, tr: &dyn Fn(&str) -> String) -> Vec<Row> {
     let active = s.remote.as_ref().map(|r| r.id.as_str());
     let mut rows = vec![Row::new(HERE, tr("Этот компьютер"), Some(DeviceKind::Computer), active.is_none())];
     let (online, offline): (Vec<_>, Vec<_>) = s.devices.iter().filter(|d| d.can_play).partition(|d| !d.offline);
@@ -45,6 +47,9 @@ pub(super) fn device_rows(s: &Shared, tr: &dyn Fn(&str) -> String) -> Vec<Row> {
     }
     for d in offline {
         rows.push(Row::new(format!("{OFFLINE}{}", d.id), format!("{} · {}", title(&d.title), tr("не в сети")), Some(d.kind), false));
+    }
+    if !speakers {
+        rows.push(Row::new(SPEAKERS, tr("Подключить колонки Яндекса…"), Some(DeviceKind::Speaker), false));
     }
     rows
 }
@@ -169,7 +174,7 @@ impl Ctx {
             self.player.send(Cmd::Devices(open));
         }
         if open {
-            let rows = device_rows(s, &|t| crate::i18n::tr(t));
+            let rows = device_rows(s, self.st.borrow().cfg.speakers_token.is_some(), &|t| crate::i18n::tr(t));
             if self.st.borrow().remote.shown.as_ref() != Some(&rows) {
                 let at = self.st.borrow().remote.at;
                 self.render_devices(rows, at);
@@ -200,7 +205,7 @@ impl Ctx {
 
     /// Открыть список устройств у точки.
     pub(super) fn open_devices(self: &Rc<Self>, at: (f32, f32, bool)) {
-        let rows = device_rows(&self.player.state(), &|t| crate::i18n::tr(t));
+        let rows = device_rows(&self.player.state(), self.st.borrow().cfg.speakers_token.is_some(), &|t| crate::i18n::tr(t));
         self.render_devices(rows, at);
         let was_open = std::mem::replace(&mut self.st.borrow_mut().remote.link_open, true);
         self.st.borrow_mut().remote.active = true;
@@ -224,6 +229,7 @@ impl Ctx {
             }
             HERE => self.player.send(Cmd::PlayOn(None)),
             WAIT => {}
+            SPEAKERS => self.speakers_login_start(),
             _ => {
                 if let Some(device) = id.strip_prefix(READY) {
                     self.player.send(Cmd::PlayOn(Some(device.to_owned())));
@@ -274,12 +280,27 @@ mod tests {
     #[test]
     fn this_computer_is_first_and_checked_until_a_device_is_picked() {
         let devices = vec![device("p", "Телефон", DeviceKind::Phone, true, false), device("s", "Колонка", DeviceKind::Speaker, true, false)];
-        let rows = device_rows(&shared(devices.clone(), None, RemoteLink::Online), &tr);
+        let rows = device_rows(&shared(devices.clone(), None, RemoteLink::Online), true, &tr);
         assert_eq!(view(&rows), [("Этот компьютер", true), ("Телефон", false), ("Колонка", false)]);
         assert_eq!(rows[1].id, "dev:p");
         assert_eq!(rows[1].kind, Some(DeviceKind::Phone));
-        let rows = device_rows(&shared(devices, Some("s"), RemoteLink::Online), &tr);
+        let rows = device_rows(&shared(devices, Some("s"), RemoteLink::Online), true, &tr);
         assert_eq!(view(&rows), [("Этот компьютер", false), ("Телефон", false), ("Колонка", true)]);
+    }
+
+    #[test]
+    fn connect_item_is_last_until_speakers_token_exists() {
+        let devices = vec![device("p", "Телефон", DeviceKind::Phone, true, false), device("o", "Старый", DeviceKind::Phone, true, true)];
+        let without = device_rows(&shared(devices.clone(), None, RemoteLink::Online), false, &tr);
+        let last = without.last().unwrap();
+        assert_eq!((last.id.as_str(), last.text.as_str(), last.kind, last.checked), ("dev-speakers", "Подключить колонки Яндекса…", Some(DeviceKind::Speaker), false));
+        assert_eq!(without.len(), 4, "внизу, после недоступных");
+        let with = device_rows(&shared(devices, None, RemoteLink::Online), true, &tr);
+        assert_eq!(with.len(), 3);
+        assert!(with.iter().all(|r| r.id != "dev-speakers"));
+        // Пункт есть и в пустом списке.
+        let empty = device_rows(&shared(Vec::new(), None, RemoteLink::Online), false, &tr);
+        assert_eq!(empty.last().unwrap().id, "dev-speakers");
     }
 
     #[test]
@@ -289,7 +310,7 @@ mod tests {
             device("o", "Старый телефон", DeviceKind::Phone, true, true),
             device("t", "Телевизор", DeviceKind::Tv, true, false),
         ];
-        let rows = device_rows(&shared(devices, None, RemoteLink::Online), &tr);
+        let rows = device_rows(&shared(devices, None, RemoteLink::Online), true, &tr);
         assert_eq!(view(&rows), [("Этот компьютер", true), ("Телевизор", false), ("Старый телефон · не в сети", false)]);
         assert_eq!(rows[2].id, "dev-off:o", "нажатие на недоступное даёт подсказку, а не передачу");
     }
@@ -297,19 +318,19 @@ mod tests {
     #[test]
     fn empty_list_explains_itself_depending_on_the_link() {
         for link in [RemoteLink::Off, RemoteLink::Connecting, RemoteLink::Retrying] {
-            let rows = device_rows(&shared(Vec::new(), None, link), &tr);
+            let rows = device_rows(&shared(Vec::new(), None, link), true, &tr);
             assert_eq!(view(&rows), [("Этот компьютер", true), ("Ищем устройства…", false)], "{link:?}");
         }
-        let rows = device_rows(&shared(Vec::new(), None, RemoteLink::Online), &tr);
+        let rows = device_rows(&shared(Vec::new(), None, RemoteLink::Online), true, &tr);
         assert_eq!(view(&rows)[1].0, "Устройств нет. Откройте Яндекс Музыку на телефоне или колонке");
         // Устройства, которые не умеют играть, — всё равно что никаких.
-        let rows = device_rows(&shared(vec![device("w", "Часы", DeviceKind::Watch, false, false)], None, RemoteLink::Online), &tr);
+        let rows = device_rows(&shared(vec![device("w", "Часы", DeviceKind::Watch, false, false)], None, RemoteLink::Online), true, &tr);
         assert_eq!(rows.len(), 2);
     }
 
     #[test]
     fn unnamed_device_gets_a_placeholder_and_titles_are_translated() {
-        let rows = device_rows(&shared(vec![device("x", "", DeviceKind::Other, true, true)], None, RemoteLink::Online), &|t| format!("<{t}>"));
+        let rows = device_rows(&shared(vec![device("x", "", DeviceKind::Other, true, true)], None, RemoteLink::Online), true, &|t| format!("<{t}>"));
         assert_eq!(rows[1].text, "<Устройство> · <не в сети>");
         assert_eq!(rows[0].text, "<Этот компьютер>");
     }

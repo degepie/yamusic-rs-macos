@@ -123,6 +123,9 @@ pub(super) struct Engine {
     remote_gen: u64,
     /// Приёмник включён (`Cmd::Receiver`): постоянное соединение под настоящим id устройства.
     receiver: Option<receiver::Receiver>,
+    /// Токен колонок Яндекса (`Cmd::Speakers`); пока только запоминается, пользоваться им будет часть 2.
+    #[allow(dead_code)]
+    speakers: Option<String>,
     /// Сервер не принял токен: до нового входа соединение не открываем.
     link_refused: bool,
     /// Прежнее соединение закрывается: новое с тем же id открываем после него.
@@ -193,6 +196,7 @@ impl Engine {
             remote: None,
             remote_gen: 1 << 40,
             receiver: None,
+            speakers: None,
             link_refused: false,
             link_closing: None,
             fade_out: Arc::default(),
@@ -765,6 +769,7 @@ impl Engine {
             Cmd::AllowExplicit(allow) => self.set_allow_explicit(allow),
             Cmd::Crossfade(over) => self.crossfade = over,
             Cmd::Receiver(name) => self.set_receiver(name),
+            Cmd::Speakers(token) => self.speakers = token,
             Cmd::Shuffle(on) => {
                 if self.q.set_shuffle(on) {
                     self.prefetch = None;

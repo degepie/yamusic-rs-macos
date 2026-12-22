@@ -228,6 +228,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     if let Some(t) = cfg.token.clone() {
         player.send(Cmd::Login(t));
     }
+    player.send(Cmd::Speakers(cfg.speakers_token.clone()));
 
     let tracks = Rc::new(VecModel::<TrackItem>::default());
     let app = ui.global::<App>();
@@ -273,6 +274,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);
     app.set_receiver(cfg.receiver);
+    app.set_speakers_connected(cfg.speakers_token.is_some());
     app.set_gpu_available(cfg!(any(target_os = "linux", target_os = "macos")));
     app.set_gpu_render(cfg.gpu_render);
     app.set_crossfade(cfg.crossfade_secs > 0);

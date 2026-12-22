@@ -582,6 +582,11 @@ export global App {
     in property <[string]> login-code-chars;
     in property <string> login-error;
     callback login-start();
+    // Окно кода для колонок Яндекса: тот же экран входа, но его можно закрыть.
+    in property <bool> speakers-login;
+    callback speakers-login-cancel();
+    // Токен колонок Яндекса есть: в настройках «Подключены», в меню устройств нет пункта подключения.
+    in property <bool> speakers-connected;
     callback login-open();
     callback login-copy();
     callback account-action(string);
