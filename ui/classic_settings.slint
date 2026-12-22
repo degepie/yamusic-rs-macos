@@ -349,6 +349,12 @@ export component ClassicSettings inherits Rectangle {
                         }
                     }
                     SwitchItem {
+                        title: T.t("Принимать музыку с телефона");
+                        desc: T.t("Компьютер виден среди колонок в приложении Яндекс Музыки");
+                        on: App.receiver;
+                        clicked => { App.setting("receiver"); }
+                    }
+                    SwitchItem {
                         title: T.t("Искать тексты на других сервисах");
                         desc: T.t("Если у Яндекса нет текста, название и исполнитель трека уйдут на LRCLIB, Genius и NetEase, а с токеном — и на Musixmatch");
                         on: App.lyrics-ext;

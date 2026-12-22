@@ -557,6 +557,13 @@ export component SettingsPage inherits Rectangle {
                 }
             }
             SettingItem {
+                title: T.t("Принимать музыку с телефона");
+                desc: T.t("Компьютер виден среди колонок в приложении Яндекс Музыки");
+                toggle: true;
+                on: App.receiver;
+                clicked => { App.setting("receiver"); }
+            }
+            SettingItem {
                 title: T.t("Папка для скачивания");
                 desc: App.download-dir;
                 clicked => { App.setting("download-dir"); }

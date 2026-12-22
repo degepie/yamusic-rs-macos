@@ -551,6 +551,11 @@ pub fn hostname() -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|n| !n.is_empty())
 }
 
+/// Имя для списка колонок: на macOS это то же имя компьютера.
+pub fn device_name() -> Option<String> {
+    hostname()
+}
+
 thread_local! {
     static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
 }

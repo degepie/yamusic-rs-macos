@@ -337,6 +337,14 @@ impl Ctx {
                 st.cfg.wave_motion = on;
                 st.cfg.save();
             }
+            "receiver" => {
+                let on = !app.get_receiver();
+                app.set_receiver(on);
+                self.player.send(receiver_cmd(on));
+                let mut st = self.st.borrow_mut();
+                st.cfg.receiver = on;
+                st.cfg.save();
+            }
             "nav-trends" | "nav-concerts" | "nav-nonmusic" => {
                 let mut st = self.st.borrow_mut();
                 let cfg = &mut st.cfg;
@@ -538,6 +546,28 @@ pub(super) fn bind(app: &App) {
             c.download_tracks(folder, naming, l.tracks.clone());
         })
     });
+}
+
+/// Имя приёмника в списке колонок: имя компьютера, не длиннее 60 символов, пустое — название приложения.
+fn receiver_name(raw: Option<String>) -> String {
+    let name: String = raw.as_deref().unwrap_or("").trim().chars().take(60).collect();
+    let name = name.trim_end();
+    if name.is_empty() { env!("APP_NAME").to_string() } else { name.to_string() }
+}
+
+/// Команда приёмнику: имя включает его, `None` выключает. Одна для запуска и для переключателя.
+pub fn receiver_cmd(on: bool) -> Cmd {
+    Cmd::Receiver(on.then(|| receiver_name(sys::device_name())))
+}
+
+#[cfg(test)]
+#[test]
+fn receiver_name_is_trimmed_and_never_empty() {
+    assert_eq!(receiver_name(Some(" Мак Ивана ".into())), "Мак Ивана");
+    assert_eq!(receiver_name(None), env!("APP_NAME"));
+    assert_eq!(receiver_name(Some("  ".into())), env!("APP_NAME"));
+    // Длина считается по символам, а не по байтам.
+    assert_eq!(receiver_name(Some("я".repeat(100))).chars().count(), 60);
 }
 
 #[cfg(test)]

@@ -544,6 +544,11 @@ pub fn hostname() -> Option<String> {
     std::env::var("COMPUTERNAME").ok()
 }
 
+/// Имя для списка колонок: на Windows то же, что имя компьютера.
+pub fn device_name() -> Option<String> {
+    hostname()
+}
+
 /// Скопировать текст в буфер обмена.
 pub fn copy_text(text: &str) {
     const CF_UNICODETEXT: u32 = 13;

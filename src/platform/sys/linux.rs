@@ -208,6 +208,39 @@ pub fn hostname() -> Option<String> {
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
 
+/// Имя для списка колонок в приложении Яндекс Музыки: «красивое» имя из /etc/machine-info, иначе hostname.
+pub fn device_name() -> Option<String> {
+    let info = std::fs::read_to_string("/etc/machine-info").unwrap_or_default();
+    pretty_hostname(&info).or_else(hostname)
+}
+
+fn pretty_hostname(info: &str) -> Option<String> {
+    let v = info.lines().find_map(|l| l.trim().strip_prefix("PRETTY_HOSTNAME="))?;
+    let v = v.trim();
+    // Значение бывает в кавычках; внутри допустимы экранированные \" и \\.
+    let v = match v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).or_else(|| v.strip_prefix('\'').and_then(|v| v.strip_suffix('\''))) {
+        Some(q) => q.replace("\\\"", "\"").replace("\\\\", "\\"),
+        None => v.to_string(),
+    };
+    Some(v.trim().to_string()).filter(|n| !n.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pretty_hostname;
+
+    #[test]
+    fn pretty_hostname_parsing() {
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\"Ноутбук Ивана\"\nICON_NAME=computer\n"), Some("Ноутбук Ивана".into()));
+        assert_eq!(pretty_hostname("ICON_NAME=computer\nPRETTY_HOSTNAME=plain\n"), Some("plain".into()));
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME='single q'"), Some("single q".into()));
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\"a \\\"b\\\"\""), Some("a \"b\"".into()));
+        assert_eq!(pretty_hostname("PRETTY_HOSTNAME=\"\"\n"), None);
+        assert_eq!(pretty_hostname("CHASSIS=laptop\n"), None);
+        assert_eq!(pretty_hostname(""), None);
+    }
+}
+
 thread_local! {
     /// На X11 текст живёт в буфере, пока жив его владелец, поэтому буфер держим всё время.
     static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };

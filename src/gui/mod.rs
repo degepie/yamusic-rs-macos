@@ -223,6 +223,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         player.send(Cmd::Loudness(Loudness::Decibels));
     }
     player.send(Cmd::Crossfade(cfg.crossfade()));
+    // До Login: к подключению имя приёмника уже должно быть известно.
+    player.send(modals::receiver_cmd(cfg.receiver));
     if let Some(t) = cfg.token.clone() {
         player.send(Cmd::Login(t));
     }
@@ -270,6 +272,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     keys::init(&app, &cfg.hotkeys);
     app.set_log_volume(cfg.log_volume);
     app.set_wave_motion(cfg.wave_motion);
+    app.set_receiver(cfg.receiver);
     app.set_gpu_available(cfg!(any(target_os = "linux", target_os = "macos")));
     app.set_gpu_render(cfg.gpu_render);
     app.set_crossfade(cfg.crossfade_secs > 0);
