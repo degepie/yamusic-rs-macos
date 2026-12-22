@@ -205,8 +205,8 @@ export component ClassicPlayer inherits Rectangle {
         }
         property <length> limit: max(0px, self.width - root.text-x - 16px - 154px);
         property <length> artists-w: App.artist-list.length > 0 ? artists-links.content-width : artists-plain.preferred-width;
-        // Подпись пульта стоит за исполнителями, кнопки отодвигаются вместе с текстом.
-        property <length> tag-w: App.remote-on ? rtag.content-width + 12px : 0px;
+        // Подпись устройства стоит за исполнителями, кнопки отодвигаются вместе с текстом.
+        property <length> tag-w: App.device-on ? rtag.content-width + 12px : 0px;
         property <length> text-w: min(limit, max(title.preferred-width, artists-w + tag-w));
         title := ClassicLabel {
             x: root.text-x;
@@ -259,7 +259,7 @@ export component ClassicPlayer inherits Rectangle {
             }
         }
         rtag := RemoteTag {
-            visible: App.remote-on;
+            visible: App.device-on;
             x: root.text-x + artists-w + 12px;
             y: 26px;
             width: max(0px, min(self.content-width, limit - artists-w - 12px));

@@ -1,12 +1,12 @@
-// Пульт: подпись «Играет на …».
+// Подпись «Играет на …» или «Играет здесь · музыка с телефона».
 
 import { Theme } from "theme.slint";
 import { Label } from "widgets.slint";
 import { App } from "state.slint";
 
-// Подпись режима пульта; нажатие открывает список устройств там же, где стоит подпись.
+// Нажатие открывает список устройств там же, где стоит подпись.
 export component RemoteTag inherits Rectangle {
-    in property <string> text: App.remote-label;
+    in property <string> text: App.device-label;
     in property <string> font-family: "YS Text";
     in property <length> font-size: Theme.font-size-label-m;
     in property <int> font-weight: 600;

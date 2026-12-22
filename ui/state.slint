@@ -131,6 +131,11 @@ export global App {
     // Пульт: «Играет на …» или «Связь с …»; пусто, пока музыка играет на этом компьютере.
     in property <string> remote-label;
     out property <bool> remote-on: remote-label != "";
+    // Музыку сюда прислал телефон и управляет ею; иначе пусто.
+    in property <string> phone-label;
+    // Подпись под треком: где играет музыка, если это не просто «здесь».
+    out property <string> device-label: remote-on ? remote-label : phone-label;
+    out property <bool> device-on: device-label != "";
     // Громкость устройства отсюда не меняется (iPhone): ползунок и колёсико не действуют.
     in property <bool> volume-locked;
     // Список устройств у точки (x, y); `below` — под ней, иначе над.

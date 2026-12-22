@@ -286,8 +286,8 @@ component Poster inherits Rectangle {
         ink-hover: #ffffffe6;
         clicked(i) => { App.open-current-artist(i); }
     }
-    // Музыка на другом устройстве: подпись под исполнителями, нажатие открывает список.
-    if App.remote-on: RemoteTag {
+    // Где играет музыка: подпись под исполнителями, нажатие открывает список.
+    if App.device-on: RemoteTag {
         y: 470px;
         height: 18px;
         width: min(self.content-width, parent.width);

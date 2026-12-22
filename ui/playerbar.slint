@@ -171,8 +171,8 @@ export component PlayerBar inherits Rectangle {
                 ink-hover: #ffffffe6;
                 clicked(i) => { App.open-current-artist(i); }
             }
-            // Музыка на другом устройстве: подпись за исполнителями, если в строке есть место.
-            if on && App.remote-on: RemoteTag {
+            // Где играет музыка: подпись за исполнителями, если в строке есть место.
+            if on && App.device-on: RemoteTag {
                 x: artists.x + artists.width + 12px;
                 y: 40px;
                 width: min(self.content-width, c - 188px - 16px - self.x);
@@ -345,8 +345,8 @@ export component MiniPlayer inherits Rectangle {
                 color: #ffffff80;
             }
             // Список устройств в плашке не поместился бы, поэтому подпись только показывает режим.
-            if on && App.remote-on: Text {
-                text: App.remote-label;
+            if on && App.device-on: Text {
+                text: App.device-label;
                 overflow: elide;
                 font-size: Theme.font-size-label-m;
                 font-weight: 600;

@@ -5,6 +5,7 @@ import { Icons, Icon, HoverIcon, BarButton, Cover, ScrollBar, FadeOnKey, LikePop
 import { T, App } from "state.slint";
 import { WheelEntry, WaveOption } from "models.slint";
 import { VolumePopup } from "popups.slint";
+import { RemoteTag } from "remote.slint";
 
 component GlassButton inherits Rectangle {
     in property <image> icon;
@@ -520,7 +521,9 @@ export component WavePage inherits Rectangle {
     property <length> blob: root.width * 0.6 * 1.107;
     // Пока грузится следующий трек, волна не на паузе (#287).
     property <bool> paused: App.has-track && !App.playing && (App.user-paused || !App.loading);
-    property <length> title-y: App.wave-context ? 84px : 98px;
+    // Музыка с телефона: подпись под источником (на другом устройстве её показывает «челка»).
+    property <bool> phone-tag: App.has-track && App.device-on && !App.remote-on;
+    property <length> title-y: App.wave-context ? (phone-tag ? 106px : 84px) : 98px;
     // Высота окна и сдвиги по замерам оригинала при 700–1100: плеер прижат к низу (H − 248),
     // заголовок и пятно — к середине; ниже 800 отступы меньше.
     property <length> wh: root.height + 20px;
@@ -668,6 +671,14 @@ export component WavePage inherits Rectangle {
         font-size: Theme.font-size-headline-s;
         font-weight: 700;
         color: #ffff00;
+    }
+    if phone-tag: RemoteTag {
+        y: App.wave-context ? 80px : 68px;
+        width: min(self.content-width, text-w);
+        x: cx - self.width / 2;
+        height: 20px;
+        below: true;
+        ink: #ffffffb3;
     }
     // Сохраняем размер оригинала, пока заголовок помещается в одну строку.
     if !App.has-track || paused: Rectangle {

@@ -69,6 +69,14 @@ pub(super) fn label(s: &Shared, tr: &dyn Fn(&str) -> String) -> String {
     }
 }
 
+/// Подпись, пока музыкой здесь управляет телефон; иначе пусто.
+fn phone_label(s: &Shared, tr: &dyn Fn(&str) -> String) -> String {
+    if s.remote.is_some() || !s.phone_music {
+        return String::new();
+    }
+    format!("{} · {}", tr("Играет здесь"), tr("музыка с телефона"))
+}
+
 /// Устройство, которым управляем, не принимает громкость (так отвечает iPhone).
 pub(super) fn volume_locked(s: &Shared) -> bool {
     let Some(r) = &s.remote else { return false };
@@ -138,6 +146,7 @@ impl Ctx {
         let app = ui.global::<App>();
         let label = label(s, &tr);
         app.set_remote_label(label.as_str().into());
+        app.set_phone_label(phone_label(s, &tr).into());
         app.set_volume_locked(volume_locked(s));
         #[cfg(target_os = "macos")]
         crate::platform::speaker_volume::follow(s.remote.as_ref().filter(|r| r.is_station()).map(|_| s.volume), send_volume);
@@ -396,6 +405,18 @@ mod tests {
         let rows = device_rows(&s, true, &|t| format!("<{t}>"));
         assert_eq!(rows[2].text, "Мини · <музыка с телефона>");
         assert_eq!(rows[1].id, "dev:p");
+    }
+
+    #[test]
+    fn phone_label_is_shown_only_while_the_phone_music_plays_here() {
+        let devices = vec![device("station:m", "Мини", DeviceKind::Speaker, true, false)];
+        let mut s = shared(devices.clone(), None, RemoteLink::Online);
+        assert_eq!(phone_label(&s, &tr), "", "своя музыка здесь");
+        s.phone_music = true;
+        assert_eq!(phone_label(&s, &tr), "Играет здесь · музыка с телефона");
+        let mut there = shared(devices, Some("station:m"), RemoteLink::Online);
+        there.phone_music = true;
+        assert_eq!(phone_label(&there, &tr), "", "там своя подпись — «Играет на …»");
     }
 
     #[test]

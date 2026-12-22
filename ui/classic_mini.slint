@@ -80,12 +80,12 @@ export component ClassicMini inherits Rectangle {
     }
 
     // Список устройств в мини-режиме не поместился бы: подпись только показывает, где играет музыка.
-    if with-text && App.remote-on: Text {
+    if with-text && App.device-on: Text {
         x: 12px;
         y: root.mid - 36px;
         width: parent.width - 24px;
         height: 14px;
-        text: App.remote-label;
+        text: App.device-label;
         overflow: elide;
         horizontal-alignment: center;
         vertical-alignment: center;
