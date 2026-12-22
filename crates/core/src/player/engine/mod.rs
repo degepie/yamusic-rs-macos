@@ -106,6 +106,8 @@ pub(super) struct Engine {
     loaded: bool,
     paused: bool,
     volume: f32,
+    /// Громкость системы (`Cmd::SystemVolume`).
+    system_volume: Option<f32>,
     loudness: Loudness,
     prefetch: Option<(PrefetchKey, Audio)>,
     prefetching: Option<PrefetchKey>,
@@ -199,6 +201,7 @@ impl Engine {
             loaded: false,
             paused: true,
             volume: 0.6,
+            system_volume: None,
             loudness: Loudness::Square,
             prefetch: None,
             prefetching: None,
@@ -747,6 +750,7 @@ impl Engine {
                 self.volume = v.clamp(0.0, 1.0);
                 self.apply_volume();
             }
+            Cmd::SystemVolume(v) => self.system_volume = v,
             Cmd::Loudness(l) => {
                 self.loudness = l;
                 self.apply_volume();

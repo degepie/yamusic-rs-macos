@@ -1,5 +1,6 @@
 //! Громкость компьютера и колонки как одна, пока управляем колонкой (macOS): клавиши громкости меняют
 //! колонку, ползунок системы показывает её уровень. Вернули музыку сюда — громкость прежняя.
+//! Пока музыка играет здесь, телефон видит и меняет ту же громкость системы, а не громкость плеера.
 //! Систему слушаем через CoreAudio: разрешений это не требует, перехватывать клавиши не нужно.
 
 /// Меньше этого уровни считаем одинаковыми.
@@ -7,6 +8,14 @@ const SAME: f32 = 0.005;
 /// Колонка округляет громкость по-своему: такую разницу обратно в систему не пишем, иначе
 /// следующее нажатие клавиши возвращало бы её на прежнее место.
 const ROUNDING: f32 = 0.06;
+
+/// Уровень остался прежним.
+fn same(a: Option<f32>, b: Option<f32>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() < SAME,
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
 
 /// Какой уровень кому передать. Без вызовов системы: их делает `imp`.
 #[derive(Clone, Copy, Debug)]
@@ -38,7 +47,7 @@ impl Follow {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::{follow, set};
+pub use imp::{follow, set, set_here, watch};
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -102,23 +111,38 @@ mod imp {
         send: fn(f32),
     }
 
+    /// Метки слушателей: колонка и постоянный присмотр снимаются отдельно, хотя функция у них одна.
+    const STATION: usize = 1;
+    const HERE: usize = 2;
+
+    /// Слушать смену выхода по умолчанию.
+    fn listen_output(tag: usize) {
+        // SAFETY: слушатель — статическая функция, метка — только число.
+        unsafe { AudioObjectAddPropertyListener(SYSTEM, &DEFAULT_OUTPUT, changed, tag as *mut c_void) };
+    }
+
+    fn default_output() -> Option<u32> {
+        get::<u32>(SYSTEM, &DEFAULT_OUTPUT).filter(|d| *d != 0)
+    }
+
     /// Выход компьютера и его громкость до колонки.
     struct Output {
+        tag: usize,
         device: u32,
         volume: f32,
         muted: bool,
     }
 
     impl Output {
-        fn open() -> Option<Self> {
-            let device = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).filter(|d| *d != 0)?;
+        fn open(tag: usize) -> Option<Self> {
+            let device = default_output()?;
             let volume = get::<f32>(device, &VOLUME)?;
             let muted = get::<u32>(device, &MUTE).is_some_and(|m| m != 0);
             for address in [&VOLUME, &MUTE] {
-                // SAFETY: слушатель — статическая функция без данных, снимается в `close`.
-                unsafe { AudioObjectAddPropertyListener(device, address, changed, std::ptr::null_mut()) };
+                // SAFETY: слушатель — статическая функция, метка — только число; снимается в `stop`.
+                unsafe { AudioObjectAddPropertyListener(device, address, changed, tag as *mut c_void) };
             }
-            Some(Self { device, volume, muted })
+            Some(Self { tag, device, volume, muted })
         }
 
         fn level(&self) -> Option<f32> {
@@ -135,12 +159,16 @@ mod imp {
             self.level().unwrap_or(level)
         }
 
+        fn stop(&self) {
+            for address in [&VOLUME, &MUTE] {
+                // SAFETY: та же пара «функция, метка», что в `open`.
+                unsafe { AudioObjectRemovePropertyListener(self.device, address, changed, self.tag as *mut c_void) };
+            }
+        }
+
         /// Вернуть всё как было до колонки.
         fn close(self) {
-            for address in [&VOLUME, &MUTE] {
-                // SAFETY: та же пара «функция, данные», что в `open`.
-                unsafe { AudioObjectRemovePropertyListener(self.device, address, changed, std::ptr::null_mut()) };
-            }
+            self.stop();
             put(self.device, &VOLUME, self.volume);
             put(self.device, &MUTE, u32::from(self.muted));
         }
@@ -148,25 +176,85 @@ mod imp {
 
     thread_local! {
         static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
+        static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
+    }
+
+    /// Громкость системы, которую видит телефон, пока музыка играет здесь.
+    struct Watch {
+        /// `None` — у выхода нет громкости: телефон меняет громкость плеера.
+        output: Option<Output>,
+        level: Option<f32>,
+        /// Сообщить плееру громкость системы.
+        send: fn(Option<f32>),
+    }
+
+    /// Следить за громкостью системы до конца работы приложения.
+    pub fn watch(send: fn(Option<f32>)) {
+        listen_output(HERE);
+        let output = Output::open(HERE);
+        let level = output.as_ref().and_then(Output::level);
+        WATCH.set(Some(Watch { output, level, send }));
+        send(level);
+    }
+
+    /// Телефон сменил громкость. Пока играет колонка, ползунок системы показывает её: тогда не трогаем.
+    pub fn set_here(level: f32) {
+        let station = ACTIVE.with_borrow(Option::is_some);
+        let back = WATCH.with_borrow_mut(|w| {
+            let w = w.as_mut()?;
+            if station {
+                return Some((w.send, w.level));
+            }
+            w.level = w.output.as_ref().map(|o| o.set(level));
+            None
+        });
+        if let Some((send, level)) = back {
+            send(level);
+        }
+    }
+
+    /// Сменились выход или громкость системы: сообщить плееру. Свои же изменения не возвращаем.
+    fn check_here() {
+        if ACTIVE.with_borrow(Option::is_some) {
+            return;
+        }
+        let out = WATCH.with_borrow_mut(|w| {
+            let w = w.as_mut()?;
+            if default_output() != w.output.as_ref().map(|o| o.device) {
+                if let Some(old) = w.output.take() {
+                    old.stop();
+                }
+                w.output = Output::open(HERE);
+            }
+            let level = w.output.as_ref().and_then(Output::level);
+            if super::same(level, w.level) {
+                return None;
+            }
+            w.level = level;
+            Some((w.send, level))
+        });
+        if let Some((send, level)) = out {
+            send(level);
+        }
     }
 
     /// Сверка: `Some` — управляем колонкой с такой громкостью, `None` — музыка здесь или мы выходим.
     pub fn follow(station: Option<f32>, send: fn(f32)) {
+        let returned = station.is_none() && ACTIVE.with_borrow(Option::is_some);
         ACTIVE.with_borrow_mut(|active| match (station, active.as_mut()) {
             (None, None) => {}
             (None, Some(_)) => {
                 if let Some(a) = active.take() {
                     // SAFETY: снимаем то, что поставили при начале.
-                    unsafe { AudioObjectRemovePropertyListener(SYSTEM, &DEFAULT_OUTPUT, changed, std::ptr::null_mut()) };
+                    unsafe { AudioObjectRemovePropertyListener(SYSTEM, &DEFAULT_OUTPUT, changed, STATION as *mut c_void) };
                     if let Some(output) = a.output {
                         output.close();
                     }
                 }
             }
             (Some(level), None) => {
-                // SAFETY: слушатель — статическая функция без данных.
-                unsafe { AudioObjectAddPropertyListener(SYSTEM, &DEFAULT_OUTPUT, changed, std::ptr::null_mut()) };
-                let output = Output::open();
+                listen_output(STATION);
+                let output = Output::open(STATION);
                 let here = output.as_ref().map_or(level, |o| o.set(level));
                 *active = Some(Active { output, follow: Follow { here, there: level }, send });
             }
@@ -176,6 +264,9 @@ mod imp {
                 }
             }
         });
+        if returned {
+            check_here();
+        }
     }
 
     /// Громкость колонки сменили в самом плеере: система показывает её сразу.
@@ -197,12 +288,11 @@ mod imp {
     fn on_change() {
         let out = ACTIVE.with_borrow_mut(|active| {
             let a = active.as_mut()?;
-            let device = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).filter(|d| *d != 0);
-            if device != a.output.as_ref().map(|o| o.device) {
+            if default_output() != a.output.as_ref().map(|o| o.device) {
                 if let Some(old) = a.output.take() {
                     old.close();
                 }
-                a.output = Output::open();
+                a.output = Output::open(STATION);
                 let there = a.follow.there;
                 a.set(there);
                 return None;
@@ -213,12 +303,19 @@ mod imp {
         if let Some((send, level)) = out {
             send(level);
         }
+        check_here();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Follow;
+    use super::{same, Follow};
+
+    #[test]
+    fn output_without_volume_differs_from_any_level() {
+        assert!(same(Some(0.25), Some(0.252)) && same(None, None));
+        assert!(!same(Some(0.25), Some(0.3)) && !same(None, Some(0.0)));
+    }
 
     #[test]
     fn keys_change_the_station_and_our_own_changes_do_not_come_back() {

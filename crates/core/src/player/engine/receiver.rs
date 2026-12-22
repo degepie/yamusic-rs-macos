@@ -420,7 +420,7 @@ impl Engine {
         let lost = prev.active && !active;
 
         if let Some(p) = volume {
-            self.cmd(Cmd::Volume(p as f32 / 100.0));
+            self.set_device_volume(p as f32 / 100.0);
         }
         if self.remote.is_some() {
             // Управляем другим устройством: приёмник молчит, пока нас не выберут с телефона.
@@ -810,9 +810,27 @@ impl Engine {
         true
     }
 
+    /// Громкость этого компьютера глазами телефона.
+    pub(super) fn device_volume(&self) -> f32 {
+        self.system_volume.unwrap_or(self.volume)
+    }
+
+    /// Громкость сменил телефон. Системную ставит интерфейс: он следит и за клавишами.
+    fn set_device_volume(&mut self, v: f32) {
+        if self.system_volume.is_none() {
+            self.cmd(Cmd::Volume(v));
+            return;
+        }
+        self.system_volume = Some(v);
+        let mut s = self.sh();
+        let n = s.phone_volume.map_or(0, |(_, n)| n) + 1;
+        s.phone_volume = Some((v, n));
+    }
+
     fn receiver_volume(&mut self) {
-        let pct = (self.volume * 100.0).round() as u32;
-        let (me, volume) = (self.remote_id.clone(), self.volume);
+        let volume = self.device_volume();
+        let pct = (volume * 100.0).round() as u32;
+        let me = self.remote_id.clone();
         let Some(rx) = self.receiver.as_mut().filter(|rx| !rx.settling()) else { return };
         if rx.volume.is_none_or(|v| v == pct) || rx.volume_at.elapsed() < VOLUME_EVERY {
             return;

@@ -224,6 +224,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     yamusic_core::api::ALLOW_EXPLICIT.store(cfg.allow_explicit, Ordering::Relaxed);
     let player = Player::spawn(notifier());
     player.send(Cmd::Volume(cfg.volume));
+    #[cfg(target_os = "macos")]
+    remote::watch_volume(&player);
     if cfg.log_volume {
         player.send(Cmd::Loudness(Loudness::Decibels));
     }

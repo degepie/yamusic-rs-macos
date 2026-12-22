@@ -217,10 +217,11 @@ impl Engine {
         }
         let Some(token) = self.api.as_ref().map(|api| api.token().to_string()) else { return };
         self.link_seq += 1;
+        let volume = self.device_volume();
         let role = match self.receiver.as_mut().filter(|_| receiving) {
             Some(rx) => {
                 self.remote_id = ynison::device_id();
-                remote::Role::Receiver { name: rx.name.clone(), volume: self.volume }
+                remote::Role::Receiver { name: rx.name.clone(), volume }
             }
             None => {
                 self.remote_id = ynison::remote_id();

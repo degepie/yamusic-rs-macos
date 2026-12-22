@@ -2302,3 +2302,22 @@ fn lone_foreign_track_takes_the_source_from_the_station_it_came_from() {
     let (asked, _) = r.e.receiver.as_mut().unwrap().requested.take().expect("очередь запрошена");
     assert_eq!((asked.entity_type.as_str(), asked.entity_id.as_str()), ("RADIO", "user:onyourwave"));
 }
+
+#[test]
+fn phone_changes_the_system_volume_and_sees_it_instead_of_the_players() {
+    let mut r = Rig::receiver();
+    r.cmd(Cmd::SystemVolume(Some(0.25)));
+    r.phone_plays_here();
+    let own = r.e.volume;
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 2, status_v: 2, volume: 0.35, volume_by: "phone", ..Frame::default() });
+    assert_eq!(r.shown().phone_volume, Some((0.35, 1)), "системе передан уровень телефона");
+    assert_eq!((r.e.volume, r.e.device_volume()), (own, 0.35), "громкость плеера не тронута");
+    // Клавиши компьютера: телефон узнаёт новый уровень.
+    r.e.receiver.as_mut().unwrap().settled();
+    r.drain();
+    r.cmd(Cmd::SystemVolume(Some(0.6)));
+    r.e.receiver_tick();
+    let sent = r.drain();
+    let v = sent.iter().find(|m| action(m).contains("volume")).expect("громкость ушла").to_string();
+    assert!(v.contains("0.6"), "{v}");
+}

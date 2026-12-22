@@ -118,6 +118,8 @@ pub struct Shared {
     /// Музыкой здесь управляет телефон: на колонку её передавать нельзя, иначе получится
     /// «телефон → компьютер → колонка».
     pub phone_music: bool,
+    /// Уровень, который телефон просит поставить системе (`Cmd::SystemVolume`), и номер просьбы.
+    pub phone_volume: Option<(f32, u64)>,
 }
 
 impl Shared {
@@ -179,6 +181,9 @@ pub enum Cmd {
     Prev,
     Seek(f32),
     Volume(f32),
+    /// Громкость системы: телефон видит и меняет её, а не громкость плеера. `None` — у выхода её нет
+    /// или приложение ею не управляет, тогда телефон меняет громкость плеера.
+    SystemVolume(Option<f32>),
     Loudness(Loudness),
     LikeTrack(Track, Option<LikeCompleted>),
     Dislike(Option<LikeCompleted>),

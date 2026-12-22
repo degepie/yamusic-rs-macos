@@ -117,6 +117,9 @@ pub(super) struct RemoteUi {
     at: (f32, f32, bool),
     /// Соединению сообщено, что список открыт.
     link_open: bool,
+    /// Номер последней исполненной просьбы телефона о громкости.
+    #[cfg(target_os = "macos")]
+    phone_volume: u64,
     /// Устройство при прошлой сверке.
     id: Option<String>,
     /// Пульт или связь были при прошлой сверке: ошибка вслед за их концом тоже показывается.
@@ -142,6 +145,20 @@ fn send_volume(level: f32) {
     });
 }
 
+/// Телефон видит и меняет громкость компьютера, а не плеера. Звать до входа: её же называет приёмник.
+#[cfg(target_os = "macos")]
+pub(super) fn watch_volume(player: &yamusic_core::player::Player) {
+    thread_local! { static PLAYER: std::cell::OnceCell<yamusic_core::player::Player> = const { std::cell::OnceCell::new() }; }
+    let _ = PLAYER.with(|p| p.set(player.clone()));
+    crate::platform::speaker_volume::watch(|level| {
+        PLAYER.with(|p| {
+            if let Some(p) = p.get() {
+                p.send(Cmd::SystemVolume(level));
+            }
+        });
+    });
+}
+
 impl Ctx {
     /// Пульт в интерфейсе: подпись, громкость, ошибки и список устройств. Вызывается из `sync_player`.
     pub(super) fn sync_remote(self: &Rc<Self>, s: &Shared) -> String {
@@ -155,6 +172,11 @@ impl Ctx {
         app.set_volume_locked(volume_locked(s));
         #[cfg(target_os = "macos")]
         crate::platform::speaker_volume::follow(s.remote.as_ref().filter(|r| r.is_station()).map(|_| s.volume), send_volume);
+        #[cfg(target_os = "macos")]
+        if let Some((level, n)) = s.phone_volume.filter(|(_, n)| self.st.borrow().remote.phone_volume != *n) {
+            self.st.borrow_mut().remote.phone_volume = n;
+            crate::platform::speaker_volume::set_here(level);
+        }
 
         let (switched, error) = {
             let mut st = self.st.borrow_mut();
