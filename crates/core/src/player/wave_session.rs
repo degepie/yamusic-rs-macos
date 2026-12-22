@@ -120,6 +120,13 @@ pub(super) struct Resume {
     pub position: f32,
 }
 
+impl Resume {
+    /// Трек, скрытый выключателем «Треки 18+».
+    pub(super) fn hidden(&self) -> bool {
+        !crate::api::allow_explicit() && self.tracks.get(self.index).is_some_and(|t| t.explicit)
+    }
+}
+
 pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
     resume_from(api, crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id())?)
 }

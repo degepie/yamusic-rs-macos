@@ -20,6 +20,8 @@ static CLASS: OnceLock<GlobalRef> = OnceLock::new();
 struct Shown {
     id: String,
     playing: bool,
+    /// Звук идёт из телефона, а не с другого устройства.
+    here: bool,
     liked: bool,
     duration: f32,
     position: f32,
@@ -70,9 +72,12 @@ pub fn start(player: Player) {
                 continue;
             }
             let liked = player.is_liked(&t.id);
+            // Играет другое устройство: звука здесь нет, аудиофокус телефона не нужен.
+            let here = s.remote.is_none();
             let same = shown.as_ref().is_some_and(|w| {
                 w.id == t.id
                     && w.playing == s.playing
+                    && w.here == here
                     && w.liked == liked
                     && w.duration == s.duration
                     && (w.position_now() - s.position).abs() < 2.0
@@ -83,10 +88,11 @@ pub fn start(player: Player) {
             if cover.0 != t.id {
                 cover = (t.id.clone(), t.cover_url(400).and_then(|u| download(&u)));
             }
-            update(&t.title, &t.artists, cover.1.as_deref(), s.duration, s.position, s.playing, liked);
+            update(&t.title, &t.artists, cover.1.as_deref(), s.duration, s.position, s.playing, liked, here);
             shown = Some(Shown {
                 id: t.id,
                 playing: s.playing,
+                here,
                 liked,
                 duration: s.duration,
                 position: s.position,
@@ -123,7 +129,8 @@ fn register() -> bool {
     .is_some()
 }
 
-fn update(title: &str, artists: &str, cover: Option<&[u8]>, duration: f32, position: f32, playing: bool, liked: bool) {
+#[allow(clippy::too_many_arguments)]
+fn update(title: &str, artists: &str, cover: Option<&[u8]>, duration: f32, position: f32, playing: bool, liked: bool, here: bool) {
     let Some(class) = CLASS.get() else { return };
     let ok = crate::sys::with_env(|env, activity| {
         let title = env.new_string(title)?;
@@ -136,7 +143,7 @@ fn update(title: &str, artists: &str, cover: Option<&[u8]>, duration: f32, posit
         env.call_static_method(
             class,
             "update",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[BJJZZ)V",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[BJJZZZ)V",
             &[
                 JValue::Object(activity),
                 JValue::Object(&title),
@@ -146,6 +153,7 @@ fn update(title: &str, artists: &str, cover: Option<&[u8]>, duration: f32, posit
                 JValue::Long((position * 1000.0) as i64),
                 JValue::Bool(playing.into()),
                 JValue::Bool(liked.into()),
+                JValue::Bool(here.into()),
             ],
         )?;
         Ok(())

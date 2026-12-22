@@ -41,17 +41,20 @@ public class MediaService extends Service {
     private static MediaSession session;
     private static Notification notification;
     private static MediaService running;
+    // Звук идёт из телефона: нужен аудиофокус. showing — играет хоть где-то (кнопка и сервис).
     private static boolean playing;
+    private static boolean showing;
     private static AudioFocusRequest focus;
     private static boolean resumeOnGain;
     private static BroadcastReceiver noisy;
 
     /** Вызывается из Rust с любого потока. */
     public static void update(final Context ctx, final String title, final String artist, final byte[] cover,
-            final long duration, final long position, final boolean isPlaying, final boolean liked) {
+            final long duration, final long position, final boolean isPlaying, final boolean liked,
+            final boolean here) {
         main.post(new Runnable() {
             public void run() {
-                show(ctx.getApplicationContext(), title, artist, cover, duration, position, isPlaying, liked);
+                show(ctx.getApplicationContext(), title, artist, cover, duration, position, isPlaying, liked, here);
             }
         });
     }
@@ -77,7 +80,7 @@ public class MediaService extends Service {
     }
 
     private static void show(Context ctx, String title, String artist, byte[] cover, long duration, long position,
-            boolean isPlaying, boolean liked) {
+            boolean isPlaying, boolean liked, boolean here) {
         app = ctx;
         if (session == null) {
             session = new MediaSession(ctx, "yamusic-rs");
@@ -151,7 +154,8 @@ public class MediaService extends Service {
             }
             nm.notify(ID, notification);
         }
-        setPlaying(isPlaying);
+        showing = isPlaying;
+        setPlaying(isPlaying && here);
     }
 
     private static Notification.Action button(Context ctx, int icon, String title, int code) {
@@ -225,7 +229,7 @@ public class MediaService extends Service {
         running = this;
         // Система ждёт startForeground в ответ на startForegroundService, даже если это пауза.
         foreground();
-        if (!playing) {
+        if (!showing) {
             stopForeground(STOP_FOREGROUND_DETACH);
         }
         String a = intent == null ? null : intent.getAction();

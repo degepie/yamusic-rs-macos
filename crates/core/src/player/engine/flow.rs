@@ -267,10 +267,6 @@ impl Engine {
 
     pub(super) fn apply_resume(&mut self, r: Resume) {
         let Some(track) = r.tracks.get(r.index).cloned() else { return };
-        if track.explicit && !crate::api::allow_explicit() {
-            self.fetch_batch();
-            return;
-        }
         self.resume_at = Some((track.id.clone(), r.position));
         if r.source.station().is_some() {
             if r.source != self.q.source {

@@ -368,7 +368,7 @@ fn play_before_ynison_answer_starts_the_restored_track() {
     e.cmd(Cmd::Resume);
     assert!(!e.paused);
     assert!(e.q.current.is_none());
-    e.handle(Msg::Resume(Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 37.5 }))));
+    e.handle(Msg::Resume(0, Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 37.5 }))));
     assert_eq!(e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
     assert!(!e.paused);
     assert!(!e.resume_pending);
@@ -741,7 +741,7 @@ fn stale_audio_batch_and_resume_do_not_start_playback_in_remote_mode() {
     let gen = r.e.wave.batch_gen;
     r.e.handle(Msg::Batch { res: Err("сеть".into()), replace: false, gen });
     assert!(r.e.q.current.is_none() && !r.e.wave.fetching);
-    r.e.handle(Msg::Resume(Ok(None)));
+    r.e.handle(Msg::Resume(0, Ok(None)));
     assert!(r.e.q.current.is_none());
     r.e.fetch_batch();
     assert!(!r.e.wave.fetching, "подбор волны в режиме пульта не начинается");
@@ -2235,4 +2235,40 @@ fn releasing_the_output_twice_keeps_the_place() {
     e.release_output();
     assert!(e.audio.is_none());
     assert_eq!(e.held_pos, Some(25.0), "повторное освобождение не сбрасывает место");
+}
+
+#[test]
+fn unshuffle_continues_after_the_playing_track() {
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
+    let mut q = QueueState::default();
+    q.prepare_play_list((1..=6).map(t).collect(), 3, After::Loop);
+    q.current = q.queue.pop_front();
+    q.set_shuffle(true);
+    q.set_shuffle(false);
+    assert_eq!(q.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["5", "6", "1", "2", "3"]);
+}
+
+#[test]
+fn logout_pauses_and_drops_the_late_resume() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track"})).unwrap();
+    e.paused = false;
+    e.resume_pending = true;
+    e.reset();
+    assert!(e.paused && !e.resume_pending);
+    e.handle(Msg::Resume(0, Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 1.0 }))));
+    assert!(e.q.current.is_none());
+}
+
+#[test]
+fn next_track_does_not_inherit_the_finished_position() {
+    let (mut sink, mut played) = rodio::Sink::new_idle();
+    sink.append(rodio::buffer::SamplesBuffer::new(1, 44100, vec![0.0f32; 44100]));
+    // С запасом: конец источника засчитывается чтением после последнего сэмпла, без него `clear()` ждал бы вечно.
+    for _ in 0..50000 {
+        played.next();
+    }
+    assert!(!sink.get_pos().is_zero());
+    super::output::prepare_sink(&mut sink, || rodio::Sink::new_idle().0);
+    assert!(sink.get_pos().is_zero() && sink.is_paused());
 }

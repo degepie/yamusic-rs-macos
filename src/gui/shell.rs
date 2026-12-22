@@ -17,6 +17,7 @@ use crate::platform::sys;
 use crate::sprites::Sprite;
 
 use super::{keys, wheel, with_ctx, App, AppWindow, CTX, Icons};
+#[cfg(any(windows, target_os = "linux"))]
 use super::modals::SUPPORT_CHAT;
 #[cfg(windows)]
 use super::Theme;

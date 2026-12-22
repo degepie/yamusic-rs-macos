@@ -92,6 +92,8 @@ pub(super) struct Engine {
     resume_at: Option<(String, f32)>,
     /// После входа ждём из Ynison, что играло: Play до ответа включит этот трек, а не новую волну.
     resume_pending: bool,
+    /// Номер запроса «где остановились»: ответ с прежним номером не принимается.
+    resume_request: u64,
     /// Запуск приложения: этапы до первого звука пишутся в лог, потом `None`.
     born: Option<Instant>,
     /// Места в выпусках, записанные за этот запуск: свежее, чем `streamProgress` в треках.
@@ -186,6 +188,7 @@ impl Engine {
             seek_wait: None,
             resume_at: None,
             resume_pending: false,
+            resume_request: 0,
             born: Some(Instant::now()),
             progress: HashMap::new(),
             progress_at: Instant::now(),
@@ -308,6 +311,12 @@ impl Engine {
 
     fn reset(&mut self) {
         self.stop_audio();
+        self.release_idle();
+        self.paused = true;
+        self.resume_at = None;
+        // Ответ прежнего аккаунта больше не нужен.
+        self.resume_pending = false;
+        self.resume_request += 1;
         self.gen += 1;
         self.wave.reset(self.api.clone(), &self.bg);
         self.q.reset();
@@ -492,10 +501,12 @@ impl Engine {
                         let tx = self.tx.clone();
                         let (resume_api, resume_tx) = (api.clone(), tx.clone());
                         self.resume_pending = true;
+                        self.resume_request += 1;
+                        let request = self.resume_request;
                         // Продолжение читает Ynison под этим же id: соединение приёмника откроется после ответа.
                         self.update_link();
                         thread::spawn(move || {
-                            let _ = resume_tx.send(Msg::Resume(fetch_resume(&resume_api)));
+                            let _ = resume_tx.send(Msg::Resume(request, fetch_resume(&resume_api)));
                         });
                         let uid = acc.uid;
                         thread::spawn(move || {
@@ -526,7 +537,8 @@ impl Engine {
             Msg::RemoteTracks(res) => self.on_remote_tracks(res),
             Msg::Handback(res) => self.on_handback(res),
             Msg::Received { request, paused, refresh, res } => self.on_received(request, paused, refresh, res),
-            Msg::Resume(res) => {
+            Msg::Resume(request, _) if request != self.resume_request => {}
+            Msg::Resume(_, res) => {
                 self.startup("ответ Ynison");
                 self.resume_pending = false;
                 self.update_link();
@@ -535,7 +547,7 @@ impl Engine {
                 }
                 match res {
                     // Play, нажатый до ответа, ничего другого не начал (`resume` ждал): трек играет сразу.
-                    Ok(Some(r)) if self.q.current.is_none() => self.apply_resume(r),
+                    Ok(Some(r)) if self.q.current.is_none() && !r.hidden() => self.apply_resume(r),
                     Ok(_) => self.fetch_batch(),
                     Err(e) => {
                         log(format!("продолжение: {e}"));

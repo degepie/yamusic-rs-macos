@@ -162,8 +162,10 @@ impl QueueState {
         if on {
             shuffle(&mut v);
         } else {
-            // Несыгранные дубликаты и добавленное вручную остаются.
-            v.sort_by_key(|t| t.queue_index);
+            // Порядок списка по кругу от играющего трека: несыгранные дубликаты остаются, добавленное вручную — в конце.
+            let n = self.list.as_ref().map_or(0, |l| l.all.len());
+            let from = self.current.as_ref().map(|t| t.queue_index).filter(|&i| i < n).map_or(0, |i| i + 1);
+            v.sort_by_key(|t| if t.queue_index < n { (t.queue_index + n - from) % n } else { usize::MAX });
         }
         self.queue.extend(v);
         true
