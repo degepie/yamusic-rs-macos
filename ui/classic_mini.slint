@@ -80,7 +80,7 @@ export component ClassicMini inherits Rectangle {
     }
 
     // Список устройств в мини-режиме не поместился бы: подпись только показывает, где играет музыка.
-    if with-text && App.device-on: Text {
+    if with-text && App.device-note: Text {
         x: 12px;
         y: root.mid - 36px;
         width: parent.width - 24px;

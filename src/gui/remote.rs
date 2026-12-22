@@ -69,12 +69,16 @@ pub(super) fn label(s: &Shared, tr: &dyn Fn(&str) -> String) -> String {
     }
 }
 
-/// Подпись, пока музыкой здесь управляет телефон; иначе пусто.
-fn phone_label(s: &Shared, tr: &dyn Fn(&str) -> String) -> String {
-    if s.remote.is_some() || !s.phone_music {
-        return String::new();
-    }
-    format!("{} · {}", tr("Играет здесь"), tr("музыка с телефона"))
+/// Подпись, пока музыка играет здесь.
+fn here_label(s: &Shared, tr: &dyn Fn(&str) -> String) -> String {
+    let here = tr("Играет здесь");
+    if s.phone_music { format!("{here} · {}", tr("музыка с телефона")) } else { here }
+}
+
+/// Ширина списка устройств: длинные имена и пояснения не должны обрываться.
+fn menu_width(rows: &[Row]) -> f32 {
+    let longest = rows.iter().map(|r| r.text.chars().count()).max().unwrap_or(0);
+    (80.0 + 8.0 * longest as f32).clamp(275.0, 480.0)
 }
 
 /// Устройство, которым управляем, не принимает громкость (так отвечает iPhone).
@@ -146,7 +150,8 @@ impl Ctx {
         let app = ui.global::<App>();
         let label = label(s, &tr);
         app.set_remote_label(label.as_str().into());
-        app.set_phone_label(phone_label(s, &tr).into());
+        app.set_here_label(here_label(s, &tr).into());
+        app.set_phone_music(s.phone_music);
         app.set_volume_locked(volume_locked(s));
         #[cfg(target_os = "macos")]
         crate::platform::speaker_volume::follow(s.remote.as_ref().filter(|r| r.is_station()).map(|_| s.volume), send_volume);
@@ -222,10 +227,7 @@ impl Ctx {
             })
             .collect();
         self.show_menu(entries, at.0, at.1, at.2);
-        // Строка без устройств длиннее обычной ширины меню.
-        if rows.iter().any(|r| r.id == WAIT && r.text.chars().count() > 30) {
-            self.ui().global::<App>().set_menu_width(480.0);
-        }
+        self.ui().global::<App>().set_menu_width(menu_width(&rows));
         self.st.borrow_mut().remote.shown = Some(rows);
     }
 
@@ -275,7 +277,6 @@ impl Ctx {
 /// Привязать колбэки пульта.
 pub(super) fn bind(app: &App) {
     app.on_open_devices(|x, y, below| with_ctx(|c| c.open_devices((x, y, below))));
-    app.on_play_here(|| with_ctx(|c| c.player.send(Cmd::PlayOn(None))));
 }
 
 #[cfg(test)]
@@ -408,15 +409,19 @@ mod tests {
     }
 
     #[test]
-    fn phone_label_is_shown_only_while_the_phone_music_plays_here() {
-        let devices = vec![device("station:m", "Мини", DeviceKind::Speaker, true, false)];
-        let mut s = shared(devices.clone(), None, RemoteLink::Online);
-        assert_eq!(phone_label(&s, &tr), "", "своя музыка здесь");
+    fn here_label_tells_whose_music_it_is() {
+        let mut s = shared(Vec::new(), None, RemoteLink::Online);
+        assert_eq!(here_label(&s, &tr), "Играет здесь");
         s.phone_music = true;
-        assert_eq!(phone_label(&s, &tr), "Играет здесь · музыка с телефона");
-        let mut there = shared(devices, Some("station:m"), RemoteLink::Online);
-        there.phone_music = true;
-        assert_eq!(phone_label(&there, &tr), "", "там своя подпись — «Играет на …»");
+        assert_eq!(here_label(&s, &tr), "Играет здесь · музыка с телефона");
+    }
+
+    #[test]
+    fn menu_grows_with_the_longest_row() {
+        let row = |t: &str| Row::new("x", t.to_owned(), None, false);
+        assert_eq!(menu_width(&[row("Этот компьютер")]), 275.0);
+        assert!(menu_width(&[row("Этот компьютер"), row("Яндекс Мини · музыка с телефона")]) > 310.0);
+        assert_eq!(menu_width(&[row(NONE)]), 480.0);
     }
 
     #[test]

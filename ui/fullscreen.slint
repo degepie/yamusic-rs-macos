@@ -287,7 +287,7 @@ component Poster inherits Rectangle {
         clicked(i) => { App.open-current-artist(i); }
     }
     // Где играет музыка: подпись под исполнителями, нажатие открывает список.
-    if App.device-on: RemoteTag {
+    if App.has-track: RemoteTag {
         y: 470px;
         height: 18px;
         width: min(self.content-width, parent.width);

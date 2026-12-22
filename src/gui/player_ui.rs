@@ -147,7 +147,9 @@ impl Ctx {
         app.set_is_wave(source.station().is_some());
         app.set_nonmusic(s.track.as_ref().is_some_and(Track::is_nonmusic));
         // Обычная «Моя волна» подписана просто; всё остальное — «челка» со сбросом.
-        let (source_title, context) = match &*source {
+        // На другом устройстве заголовок — то, что играет там, и сбрасывать отсюда нечего.
+        let remote = s.remote.is_some();
+        let (source_title, context) = match if remote { s.remote_source.as_ref().unwrap_or(&source) } else { &source } {
             Source::Wave => ("Моя волна".to_string(), false),
             Source::Seed { header, title, .. } if title.is_empty() => (header.clone(), true),
             Source::Seed { header, title, .. } if header == "Моя волна" => (title.clone(), true),
@@ -155,7 +157,7 @@ impl Ctx {
             Source::List { title, .. } => (title.clone(), true),
         };
         app.set_source_title(source_title.into());
-        app.set_wave_context(context);
+        app.set_wave_context(context || remote);
         self.sync_wave_menu(&source);
         self.sync_wheel(&source);
         self.sync_radio(&source);

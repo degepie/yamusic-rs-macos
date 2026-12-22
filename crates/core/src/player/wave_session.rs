@@ -151,13 +151,12 @@ pub(super) fn resume_from(api: &Api, p: crate::api::ynison::Playing) -> Res<Opti
         "RADIO" if entity == WAVE => Source::Wave,
         "RADIO" => {
             let (kind, id) = entity.split_once(':').unwrap_or((entity.as_str(), ""));
-            let (header, title) = match kind {
-                "artist" => ("Моя волна по исполнителю", artist(id)),
-                "album" => ("Моя волна по альбому", album(id)),
-                "track" if id == track.id => ("Моя волна по треку", track.title.clone()),
-                "track" => ("Моя волна по треку", String::new()),
-                "playlist" => ("Моя волна по плейлисту", String::new()),
-                _ => ("Моя волна", String::new()),
+            let header = seed_header(kind);
+            let title = match kind {
+                "artist" => artist(id),
+                "album" => album(id),
+                "track" if id == track.id => track.title.clone(),
+                _ => String::new(),
             };
             let (header, title) = match title.is_empty().then(|| api.wave_title(&entity)).flatten() {
                 Some((desc, name)) => (if desc.is_empty() { header.to_string() } else { desc }, name),
@@ -174,6 +173,40 @@ pub(super) fn resume_from(api: &Api, p: crate::api::ynison::Playing) -> Res<Opti
 }
 
 /// Как источник называется в Ynison: тип и id.
+/// Подпись волны по виду станции (`track:ID` → «Моя волна по треку»).
+fn seed_header(kind: &str) -> &'static str {
+    match kind {
+        "artist" => "Моя волна по исполнителю",
+        "album" => "Моя волна по альбому",
+        "track" => "Моя волна по треку",
+        "playlist" => "Моя волна по плейлисту",
+        _ => "Моя волна",
+    }
+}
+
+/// Что играет на другом устройстве. Названий в его состоянии нет: у музыки, переданной отсюда (`local`),
+/// они свои, у чужой — общее слово.
+pub(super) fn remote_source(entity_type: &str, entity_id: &str, local: &Source, uid: &str) -> Source {
+    let (kind, id) = entity_of(local, uid);
+    if !id.is_empty() && kind == entity_type && id == entity_id {
+        return local.clone();
+    }
+    let list = |kind, title: &str| Source::List { kind, id: entity_id.to_string(), title: title.to_string() };
+    match entity_type {
+        "RADIO" if entity_id == WAVE => Source::Wave,
+        "RADIO" => Source::Seed {
+            station: entity_id.to_string(),
+            header: seed_header(entity_id.split_once(':').map_or("", |(kind, _)| kind)).to_string(),
+            title: String::new(),
+        },
+        "PLAYLIST" if entity_id.strip_suffix(":3") == Some(uid) => list(ListKind::Likes, "Мне нравится"),
+        "PLAYLIST" => list(ListKind::Playlist, "Плейлист"),
+        "ALBUM" => list(ListKind::Album, "Альбом"),
+        "ARTIST" => list(ListKind::Artist, "Исполнитель"),
+        _ => list(ListKind::Tracks, "Сейчас играет"),
+    }
+}
+
 pub(super) fn entity_of(source: &Source, uid: &str) -> (&'static str, String) {
     match source {
         Source::Wave => ("RADIO", WAVE.to_string()),
@@ -550,6 +583,25 @@ impl WaveTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_source_keeps_our_titles_and_names_foreign_music_by_kind() {
+        let ours = Source::List { kind: ListKind::Album, id: "5".into(), title: "Свой альбом".into() };
+        assert_eq!(remote_source("ALBUM", "5", &ours, "1"), ours);
+        assert_eq!(remote_source("RADIO", WAVE, &ours, "1"), Source::Wave);
+        let title = |entity_type: &str, id: &str| match remote_source(entity_type, id, &ours, "1") {
+            Source::Wave => "Моя волна".to_string(),
+            Source::Seed { header, .. } => header,
+            Source::List { title, .. } => title,
+        };
+        assert_eq!(title("ALBUM", "6"), "Альбом", "чужой альбом нашим именем не назвать");
+        assert_eq!(title("RADIO", "track:7"), "Моя волна по треку");
+        assert_eq!(title("PLAYLIST", "1:3"), "Мне нравится");
+        assert_eq!(title("PLAYLIST", "2:3"), "Плейлист");
+        // Подборка без имени у нас и на устройстве — ещё не одно и то же.
+        let search = Source::List { kind: ListKind::Tracks, id: "search".into(), title: "Поиск".into() };
+        assert_eq!(remote_source("VARIOUS", "", &search, "1"), Source::List { kind: ListKind::Tracks, id: String::new(), title: "Сейчас играет".into() });
+    }
 
     #[test]
     fn partial_play_goes_once_after_30_seconds() {

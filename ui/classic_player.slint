@@ -4,12 +4,11 @@ import { Cover, Icon, ArtistLinks } from "widgets.slint";
 import { App, T } from "state.slint";
 import { MenuEntry } from "models.slint";
 import { Classic, ClassicLabel, CIcons, BlurredCover } from "classic_base.slint";
-import { RemoteTag } from "remote.slint";
 import { ClassicPlayer } from "classic.slint";
 
 // Всегда тёмный, в обеих темах.
 export component ClassicBigPlayer inherits Rectangle {
-    property <length> head: App.is-wave || App.device-on ? 83.2px : 0px;
+    property <length> head: App.is-wave ? 83.2px : 0px;
     property <length> area: root.height - head - 111.4px;
     property <length> side: max(60px, min(432px, min(area - 74.2px, root.width - 24px)));
     property <length> top: head + max(0px, (area - side - 74.2px) / 2);
@@ -75,24 +74,12 @@ export component ClassicBigPlayer inherits Rectangle {
     if App.is-wave: ClassicLabel {
         y: 39.2px;
         width: parent.width;
-        text: (App.device-on ? App.device-label : T.t("Сейчас играет радио")).to-uppercase();
+        text: T.t("Сейчас играет радио").to-uppercase();
         horizontal-alignment: center;
         font-family: Classic.font;
         font-size: 12px;
         letter-spacing: 0.96px;
         color: #ffffff99;
-    }
-    // Где играет музыка: подпись со списком устройств; у волны она строкой выше её названия.
-    if App.device-on && !App.is-wave: RemoteTag {
-        y: 57.6px;
-        width: min(self.content-width, parent.width - 24px);
-        x: (parent.width - self.width) / 2;
-        height: 28px;
-        below: true;
-        font-family: Classic.font;
-        font-size: 20px;
-        font-weight: 700;
-        ink: #ffffff;
     }
     if App.is-wave: ClassicLabel {
         y: 57.6px;

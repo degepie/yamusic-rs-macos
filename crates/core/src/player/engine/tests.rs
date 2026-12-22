@@ -1605,6 +1605,9 @@ fn choosing_a_station_keeps_our_sound_until_it_shows_our_track() {
     assert_eq!(s.remote.as_ref().map(|d| (d.id.as_str(), d.title.as_str())), Some(("station:m", "Мини")));
     assert!(s.playing && s.track.as_ref().is_some_and(|t| t.id == "7"));
     assert!(r.error().is_none());
+    assert_eq!(s.remote_source, Some(Source::Wave), "заголовок в плеере остаётся: «Моя волна»");
+    r.cmd(Cmd::PlayOn(None));
+    assert_eq!(r.shown().remote_source, None);
 }
 
 #[test]

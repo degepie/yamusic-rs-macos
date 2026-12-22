@@ -305,11 +305,8 @@ component ContextPill inherits Rectangle {
     in property <string> text;
     in property <bool> menu;
     in property <bool> menu-open;
-    // Музыка на другом устройстве: нажатие открывает их список, крестик возвращает музыку сюда.
-    in property <bool> remote;
     callback reset;
     callback toggle;
-    callback pick(length, length);
     height: 48px;
     property <length> btn: 48px;
     property <length> arrow: root.menu ? 24px : 0px;
@@ -348,8 +345,6 @@ component ContextPill inherits Rectangle {
             clicked => {
                 if root.menu {
                     root.toggle();
-                } else if root.remote {
-                    root.pick(pill.x + pill.width / 2 + root.absolute-position.x, root.absolute-position.y + root.height);
                 } else {
                     root.reset();
                 }
@@ -521,9 +516,9 @@ export component WavePage inherits Rectangle {
     property <length> blob: root.width * 0.6 * 1.107;
     // Пока грузится следующий трек, волна не на паузе (#287).
     property <bool> paused: App.has-track && !App.playing && (App.user-paused || !App.loading);
-    // Музыка с телефона: подпись под источником (на другом устройстве её показывает «челка»).
-    property <bool> phone-tag: App.has-track && App.device-on && !App.remote-on;
-    property <length> title-y: App.wave-context ? (phone-tag ? 106px : 84px) : 98px;
+    // Подпись, где играет музыка, стоит под источником; на другом устройстве он без «челки» и сброса.
+    property <bool> source-pill: App.has-track && App.wave-context && !App.remote-on;
+    property <length> title-y: source-pill ? 106px : 98px;
     // Высота окна и сдвиги по замерам оригинала при 700–1100: плеер прижат к низу (H − 248),
     // заголовок и пятно — к середине; ниже 800 отступы меньше.
     property <length> wh: root.height + 20px;
@@ -661,7 +656,7 @@ export component WavePage inherits Rectangle {
     }
 
     // Источник: «Моя волна» — просто подпись; волна по треку, исполнителю или вайбу — «челка» со сбросом.
-    if App.has-track && !App.wave-context: Label {
+    if App.has-track && !source-pill: Label {
         x: text-x;
         y: 38px;
         width: text-w;
@@ -671,14 +666,6 @@ export component WavePage inherits Rectangle {
         font-size: Theme.font-size-headline-s;
         font-weight: 700;
         color: #ffff00;
-    }
-    if phone-tag: RemoteTag {
-        y: App.wave-context ? 80px : 68px;
-        width: min(self.content-width, text-w);
-        x: cx - self.width / 2;
-        height: 20px;
-        below: true;
-        ink: #ffffffb3;
     }
     // Сохраняем размер оригинала, пока заголовок помещается в одну строку.
     if !App.has-track || paused: Rectangle {
@@ -771,6 +758,16 @@ export component WavePage inherits Rectangle {
         clicked(x, y) => { App.open-current-artists(x, y); }
     }
 
+    // Над именем исполнителя: в две строки оно заходит на подпись, а нажиматься должна она.
+    if App.has-track: RemoteTag {
+        y: source-pill ? 74px : 61px;
+        width: min(self.content-width, text-w);
+        x: cx - self.width / 2;
+        height: 20px;
+        below: true;
+        ink: #ffffffb3;
+        ink-hover: #ffffff;
+    }
     // Обложка открывает альбом трека, а не плеер на весь экран.
     if App.has-track: Cover {
         x: cx - 48px;
@@ -957,22 +954,16 @@ export component WavePage inherits Rectangle {
     if App.wave-menu-open && App.wave-menu: TouchArea {
         clicked => { App.wave-menu-open = false; }
     }
-    if App.has-track && App.wave-context: ContextPill {
+    if source-pill: ContextPill {
         x: text-x;
         y: 24px;
         width: text-w;
         text: App.source-title;
         menu: App.wave-menu;
         menu-open: App.wave-menu-open;
-        remote: App.remote-on;
-        pick(x, y) => { App.open-devices(x, y, true); }
         reset => {
             App.wave-menu-open = false;
-            if App.remote-on {
-                App.play-here();
-            } else {
-                App.reset-wave();
-            }
+            App.reset-wave();
         }
         toggle => { App.wave-menu-open = !App.wave-menu-open; }
     }

@@ -110,6 +110,8 @@ pub struct Shared {
     pub devices: Arc<[Device]>,
     /// Устройство, которым управляем: track, playing, position, upcoming и volume тогда его.
     pub remote: Option<RemoteDevice>,
+    /// Что на нём играет: альбом, волна… `None` — ещё не ответило. Свой `source` при этом не меняется.
+    pub remote_source: Option<Source>,
     pub remote_link: RemoteLink,
     /// Связь с колонкой, которой управляем, оборвалась (у устройств Ynison это `remote_link`).
     pub station_offline: bool,
@@ -132,7 +134,7 @@ impl Shared {
 /// Колонки Яндекса в списке устройств отличаются от устройств Ynison этим началом id.
 pub const STATION_PREFIX: &str = "station:";
 /// Почему колонку сейчас нельзя выбрать и что с этим сделать.
-pub const PHONE_MUSIC: &str = "Музыкой управляет телефон. Нажмите Play здесь, и колонку можно будет выбрать";
+pub const PHONE_MUSIC: &str = "Музыкой управляет телефон. Нажмите здесь паузу, потом Play, и колонку можно будет выбрать";
 
 /// Устройство, которое сейчас играет по нашей команде.
 #[derive(Clone, PartialEq, Debug)]

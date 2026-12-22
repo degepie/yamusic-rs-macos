@@ -131,17 +131,17 @@ export global App {
     // Пульт: «Играет на …» или «Связь с …»; пусто, пока музыка играет на этом компьютере.
     in property <string> remote-label;
     out property <bool> remote-on: remote-label != "";
-    // Музыку сюда прислал телефон и управляет ею; иначе пусто.
-    in property <string> phone-label;
-    // Подпись под треком: где играет музыка, если это не просто «здесь».
-    out property <string> device-label: remote-on ? remote-label : phone-label;
-    out property <bool> device-on: device-label != "";
+    // Музыку сюда прислал телефон и управляет ею.
+    in property <bool> phone-music;
+    in property <string> here-label;
+    // Где играет музыка: серая подпись у трека, нажатие открывает список устройств.
+    out property <string> device-label: remote-on ? remote-label : here-label;
+    // Мелким плашкам, где подпись не нажать, обычное «Играет здесь» ни к чему.
+    out property <bool> device-note: remote-on || phone-music;
     // Громкость устройства отсюда не меняется (iPhone): ползунок и колёсико не действуют.
     in property <bool> volume-locked;
     // Список устройств у точки (x, y); `below` — под ней, иначе над.
     callback open-devices(length, length, bool);
-    // Вернуть музыку на этот компьютер.
-    callback play-here();
     // Подсказка у ползунка громкости, пока он заблокирован; `on: false` убирает её.
     public function volume-hint(on: bool, x: length, y: length) {
         if on && volume-locked {

@@ -13,7 +13,7 @@ use crate::api::ynison::{self, Playable, RemoteState};
 use crate::api::{parse_track, Track};
 use crate::config::log;
 use crate::player::remote::{self, Event};
-use crate::player::wave_session::entity_of;
+use crate::player::wave_session::{entity_of, remote_source};
 use crate::player::{Cmd, Likes, Msg, RemoteDevice, RemoteLink, Shared, Source, STATION_PREFIX};
 
 use super::station::{g, Mode, Sent};
@@ -127,6 +127,7 @@ impl Control {
             s.track = Some(real.cloned().unwrap_or_else(|| placeholder(item)));
             self.shown = Some(key);
         }
+        s.remote_source = Some(remote_source(&st.entity_type, &st.entity_id, &s.source, &s.uid));
         s.track_generation = *gen;
         s.loading = false;
         s.playing = !st.paused;
@@ -714,6 +715,7 @@ impl Engine {
             let (loaded, pos) = (self.loaded, if self.loaded { self.pos() } else { 0.0 });
             let mut s = self.shared.lock().unwrap();
             s.remote = None;
+            s.remote_source = None;
             s.station_offline = false;
             s.format = ctl.format;
             s.track_generation = self.gen;
