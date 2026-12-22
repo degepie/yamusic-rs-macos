@@ -121,6 +121,15 @@ impl RemoteUi {
     }
 }
 
+/// Громкость, выбранная клавишами компьютера, пока управляем колонкой.
+#[cfg(target_os = "macos")]
+fn send_volume(level: f32) {
+    with_ctx(|c| {
+        c.player.send(Cmd::Volume(level));
+        c.ui().global::<App>().set_volume(level);
+    });
+}
+
 impl Ctx {
     /// Пульт в интерфейсе: подпись, громкость, ошибки и список устройств. Вызывается из `sync_player`.
     pub(super) fn sync_remote(self: &Rc<Self>, s: &Shared) -> String {
@@ -130,6 +139,8 @@ impl Ctx {
         let label = label(s, &tr);
         app.set_remote_label(label.as_str().into());
         app.set_volume_locked(volume_locked(s));
+        #[cfg(target_os = "macos")]
+        crate::platform::speaker_volume::follow(s.remote.as_ref().filter(|r| r.is_station()).map(|_| s.volume), send_volume);
 
         let (switched, error) = {
             let mut st = self.st.borrow_mut();

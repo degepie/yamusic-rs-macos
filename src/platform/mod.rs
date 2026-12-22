@@ -11,6 +11,8 @@ pub mod mpris;
 #[cfg(target_os = "macos")]
 pub mod nowplaying;
 pub mod secret;
+#[cfg(any(test, target_os = "macos"))]
+pub mod speaker_volume;
 #[cfg(windows)]
 pub mod smtc;
 #[cfg_attr(windows, path = "sys/windows.rs")]

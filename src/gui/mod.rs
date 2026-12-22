@@ -357,6 +357,8 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
                 return;
             }
             player.leave();
+            #[cfg(target_os = "macos")]
+            crate::platform::speaker_volume::follow(None, |_| {});
             if let Some(ui) = ui.upgrade() {
                 save_places(&ui, &places);
             }

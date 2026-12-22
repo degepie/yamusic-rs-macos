@@ -720,6 +720,8 @@ pub(super) fn bind(app: &App, player: &Player) {
             }
         });
         if remote {
+            #[cfg(target_os = "macos")]
+            crate::platform::speaker_volume::set(v);
             return;
         }
         // На диск — когда громкость перестанет меняться, а не на каждый такой шаг.
