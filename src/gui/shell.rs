@@ -17,8 +17,9 @@ use crate::platform::sys;
 use crate::sprites::Sprite;
 
 use super::{keys, wheel, with_ctx, App, AppWindow, CTX, Icons};
+use super::modals::SUPPORT_CHAT;
 #[cfg(windows)]
-use super::{modals::SUPPORT_CHAT, Theme};
+use super::Theme;
 
 /// Масштаб как у оригинала: начиная с 1920 CSS-пикселей ширины корневой шрифт
 /// `0.75rem + 0.3vw`, и всё, что задано в rem, растёт вместе с ним.
@@ -357,6 +358,8 @@ pub(super) fn reveal(ui: &AppWindow) {
         return;
     }
     finish_reveal(ui.as_weak(), first, 0);
+    #[cfg(target_os = "linux")]
+    platform::tray::refresh();
 }
 
 
@@ -744,6 +747,9 @@ pub(super) fn set_icons(ui: &AppWindow, sprite: &Sprite) {
     icons.set_play_filled_xl(get("play_filled_xl"));
     icons.set_edit(get("edit_xxs"));
     icons.set_close_xs(get("close_xs"));
+    icons.set_close_xxxs(get("close_xxxs"));
+    icons.set_downloaded_small(get("downloaded_xxs"));
+    icons.set_m_private(get("eye_crossed_xxs"));
     icons.set_upload(get("upload_xxs"));
 }
 
@@ -776,7 +782,7 @@ fn install_media(ui: &AppWindow, player: &Player) {
     });
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn install_tray(ui: &AppWindow, player: &Player) {
     let weak = ui.as_weak();
     let p = player.clone();
@@ -788,10 +794,19 @@ fn install_tray(ui: &AppWindow, player: &Player) {
                 Event::Toggle => {
                     if !sys::is_shown(ui.window()) {
                         reveal(&ui);
-                    } else if sys::is_minimized(ui.window()) {
-                        sys::raise(ui.window());
                     } else {
-                        ui.window().set_minimized(true);
+                        #[cfg(windows)]
+                        if sys::is_minimized(ui.window()) {
+                            sys::raise(ui.window());
+                        } else {
+                            ui.window().set_minimized(true);
+                        }
+                        #[cfg(target_os = "linux")]
+                        {
+                            sys::hide(ui.window());
+                            sys::trim_memory();
+                            platform::tray::refresh();
+                        }
                     }
                 }
                 Event::Show => reveal(&ui),
@@ -809,7 +824,12 @@ fn install_tray(ui: &AppWindow, player: &Player) {
             let weak = ui.as_weak();
             let p = player.clone();
             move || {
-                let minimized = weak.upgrade().is_none_or(|ui| !sys::is_shown(ui.window()) || sys::is_minimized(ui.window()));
+                let minimized = weak.upgrade().is_none_or(|ui| {
+                    #[cfg(windows)]
+                    { !sys::is_shown(ui.window()) || sys::is_minimized(ui.window()) }
+                    #[cfg(not(windows))]
+                    { !sys::is_shown(ui.window()) }
+                });
                 let s = p.state();
                 platform::tray::MenuState {
                     minimized,
@@ -923,37 +943,51 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 sys::native_titlebar(w);
             }
             sync_titlebar(&ui);
+            let (target, pos, max) = match pl.normal.take() {
+                Some((pos, size, max)) => (if max { pl.restored.get().unwrap_or(size) } else { size }, pos, max),
+                None => (slint::LogicalSize::new(1120.0, 720.0).to_physical(w.scale_factor()), None, false),
+            };
             #[cfg(target_os = "linux")]
-            let mut kwin = crate::platform::kwin::Mode::Normal { size: (1120.0, 720.0), maximized: false };
-            match pl.normal.take() {
-                Some((pos, size, max)) => {
-                    let unmax = if max { pl.restored.get().unwrap_or(size) } else { size };
-                    #[cfg(target_os = "linux")]
-                    {
-                        let k = w.scale_factor();
-                        kwin = crate::platform::kwin::Mode::Normal { size: (unmax.width as f32 / k, unmax.height as f32 / k), maximized: max };
-                    }
-                    w.set_size(unmax);
-                    if let Some(pos) = pos {
-                        w.set_position(pos);
-                        // Оконный менеджер X11 может сдвинуть окно, пока применяет новый размер.
-                        #[cfg(target_os = "linux")]
-                        {
-                            let weak = weak.clone();
-                            Timer::single_shot(Duration::from_millis(150), move || {
-                                let Some(ui) = weak.upgrade() else { return };
-                                if !ui.global::<App>().get_mini() && window_pos(ui.window()) != Some(pos) {
-                                    ui.window().set_position(pos);
-                                }
-                            });
+            let kwin = {
+                let k = w.scale_factor();
+                crate::platform::kwin::Mode::Normal { size: (target.width as f32 / k, target.height as f32 / k), maximized: max }
+            };
+            w.set_size(target);
+            if let Some(pos) = pos {
+                w.set_position(pos);
+                // Оконный менеджер X11 может сдвинуть окно, пока применяет новый размер.
+                #[cfg(target_os = "linux")]
+                {
+                    let weak = weak.clone();
+                    Timer::single_shot(Duration::from_millis(150), move || {
+                        let Some(ui) = weak.upgrade() else { return };
+                        if !ui.global::<App>().get_mini() && window_pos(ui.window()) != Some(pos) {
+                            ui.window().set_position(pos);
                         }
-                    }
-                    if max {
-                        w.set_maximized(true);
-                        app.set_maximized(true);
-                    }
+                    });
                 }
-                None => w.set_size(slint::LogicalSize::new(1120.0, 720.0)),
+            }
+            if max {
+                w.set_maximized(true);
+                app.set_maximized(true);
+            }
+            // Смена рамки и ответ композитора приходят уже после запроса и оставляют
+            // обычное окно размером с плашку. Повторяем сохранённый размер, когда это уляжется.
+            #[cfg(target_os = "linux")]
+            if !max {
+                let weak = weak.clone();
+                Timer::single_shot(Duration::from_millis(150), move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    let w = ui.window();
+                    if ui.global::<App>().get_mini() || window_maximized(w) {
+                        return;
+                    }
+                    let cur = w.size();
+                    let k = w.scale_factor();
+                    if cur.width as f32 + 32.0 * k < target.width as f32 || cur.height as f32 + 32.0 * k < target.height as f32 {
+                        w.set_size(target);
+                    }
+                });
             }
             // На Wayland прежнего места окна приложение не знает: KWin снимает «поверх всех»
             // и ставит окно по центру монитора, где была плашка.
@@ -995,24 +1029,26 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             sys::minimize(ui.window());
         }
     });
-    // Как у оригинала на Windows: пока играет трек, окно прячется в трей, иначе приложение закрывается.
-    // На Linux трея пока нет, там закрытие всегда выход.
-    #[cfg(windows)]
+    // Пока играет трек и трей доступен, окно прячется в трей, иначе приложение закрывается.
+    #[cfg(not(target_os = "macos"))]
     {
         let weak = ui.as_weak();
         let p = player.clone();
         app.on_close(move || {
-            if p.state().playing {
+            if p.state().playing && platform::tray_active() {
                 if let Some(ui) = weak.upgrade() {
                     if sys::created(ui.window()) {
                         sys::hide(ui.window());
                         sys::trim_memory();
+                        #[cfg(target_os = "linux")]
+                        platform::tray::refresh();
                         return;
                     }
                 }
             }
             quit();
         });
+        #[cfg(any(windows, target_os = "linux"))]
         install_tray(ui, player);
     }
     // macOS: закрытие прячет окно, приложение остаётся в Dock (значок в Dock возвращает окно).
@@ -1044,8 +1080,6 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
     }
     #[cfg(not(windows))]
     {
-        #[cfg(not(target_os = "macos"))]
-        app.on_close(quit);
         let weak = ui.as_weak();
         sys::on_wake(move |link| {
             let _ = weak.upgrade_in_event_loop(move |ui| match link {
@@ -1164,6 +1198,8 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
     Timer::single_shot(Duration::from_secs(15), sys::compact_heap);
     let every = Duration::from_millis(if UI_TICK_FAST.get() { 250 } else { 1000 });
     UI_TICK.with(|t| t.start(TimerMode::Repeated, every, move || {
+        #[cfg(target_os = "linux")]
+        platform::tray::refresh();
         with_ctx(|c| {
             c.sync_player();
             let ui = c.ui();

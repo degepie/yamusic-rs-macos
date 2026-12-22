@@ -41,6 +41,13 @@ pub(super) struct QueueState {
     pub shuffle: bool,
 }
 
+/// Запоминает место трека в списке: выключенное перемешивание возвращает этот порядок.
+fn number(tracks: &mut [Track]) {
+    for (i, t) in tracks.iter_mut().enumerate() {
+        t.queue_index = i;
+    }
+}
+
 impl QueueState {
     pub fn reset(&mut self) {
         self.queue.clear();
@@ -98,7 +105,8 @@ impl QueueState {
         }
     }
 
-    pub fn prepare_play_list(&mut self, tracks: Vec<Track>, start: usize, after: After) {
+    pub fn prepare_play_list(&mut self, mut tracks: Vec<Track>, start: usize, after: After) {
+        number(&mut tracks);
         let start = start.min(tracks.len() - 1);
         let mut order: Vec<Track> = tracks.clone();
         order.rotate_left(start);
@@ -112,7 +120,8 @@ impl QueueState {
     }
 
     /// Список заменён, а играющий трек (`current` в `tracks`) не прерывается: остаётся только очередь после него.
-    pub fn replace_list(&mut self, tracks: Vec<Track>, current: usize) {
+    pub fn replace_list(&mut self, mut tracks: Vec<Track>, current: usize) {
+        number(&mut tracks);
         let current = current.min(tracks.len().saturating_sub(1));
         let after = self.list.take().map_or(After::Loop, |l| l.after);
         let mut order = tracks.clone();
@@ -128,7 +137,10 @@ impl QueueState {
         self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after });
     }
 
-    pub fn enqueue(&mut self, tracks: Vec<Track>, next: bool) {
+    pub fn enqueue(&mut self, mut tracks: Vec<Track>, next: bool) {
+        for t in &mut tracks {
+            t.queue_index = usize::MAX;
+        }
         if next {
             for t in tracks.into_iter().rev() {
                 self.queue.push_front(t);
@@ -139,6 +151,9 @@ impl QueueState {
     }
 
     pub fn set_shuffle(&mut self, on: bool) -> bool {
+        if self.shuffle == on {
+            return false;
+        }
         self.shuffle = on;
         if self.list.is_none() {
             return false;
@@ -146,9 +161,9 @@ impl QueueState {
         let mut v: Vec<Track> = self.queue.drain(..).collect();
         if on {
             shuffle(&mut v);
-        } else if let (Some(l), Some(cur)) = (&self.list, &self.current) {
-            let i = l.all.iter().position(|t| t.id == cur.id).map(|i| i + 1).unwrap_or(0);
-            v = l.all[i.min(l.all.len())..].to_vec();
+        } else {
+            // Несыгранные дубликаты и добавленное вручную остаются.
+            v.sort_by_key(|t| t.queue_index);
         }
         self.queue.extend(v);
         true

@@ -137,7 +137,8 @@ impl Engine {
         self.paused = false;
         self.publish_soon();
         if let Some(pos) = self.held_pos.filter(|_| self.loaded && self.audio.is_none()) {
-            if !self.restore_at(pos) {
+            // Место перемотки ещё не докачано: открываем с начала и молчим, на место поставит сама перемотка.
+            if !self.restore_at(if self.seek_wait.is_some() { 0.0 } else { pos }) {
                 self.paused = true;
                 self.error(NO_OUTPUT);
                 return;
@@ -181,6 +182,7 @@ impl Engine {
                 if self.q.list.is_some() {
                     self.paused = true;
                 }
+                self.release_idle();
                 self.gen += 1;
                 let mut s = self.sh();
                 s.track = None;
@@ -265,6 +267,10 @@ impl Engine {
 
     pub(super) fn apply_resume(&mut self, r: Resume) {
         let Some(track) = r.tracks.get(r.index).cloned() else { return };
+        if track.explicit && !crate::api::allow_explicit() {
+            self.fetch_batch();
+            return;
+        }
         self.resume_at = Some((track.id.clone(), r.position));
         if r.source.station().is_some() {
             if r.source != self.q.source {

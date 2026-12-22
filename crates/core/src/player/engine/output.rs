@@ -85,9 +85,32 @@ const STALL_LIMIT: Duration = Duration::from_secs(3);
 /// Если выход снова сломался быстрее этого, не переоткрываем его, а ставим паузу до Play.
 const BROKEN_AGAIN: Duration = Duration::from_secs(30);
 
+/// Отпускать звуковую карту, пока ничего не играет. На чистом ALSA она занята монопольно, в PipeWire граф
+/// остаётся на частоте этого выхода; на macOS и Windows этого нет, а открытие заняло бы до секунд перед Play.
+pub(super) const RELEASE_IDLE: bool = cfg!(any(target_os = "android", target_os = "linux"));
+
+/// После естественного конца `clear()` оставляет в rodio позицию прошлого трека до первого чтения нового
+/// источника. У нового `Sink` на том же выходе счётчик свой.
+pub(super) fn prepare_sink(sink: &mut Sink, create: impl FnOnce() -> Sink) {
+    sink.clear();
+    if !sink.get_pos().is_zero() {
+        *sink = create();
+        sink.pause();
+    }
+}
+
 impl Engine {
     pub(super) fn sink(&self) -> Option<&Sink> {
         self.audio.as_ref().map(|(_, s)| s)
+    }
+
+    /// Пустой `Sink` под следующий трек, на паузе и с текущей громкостью.
+    pub(super) fn track_sink(&mut self) -> Option<&Sink> {
+        let gain = self.gain();
+        let (out, sink) = self.audio.as_mut()?;
+        prepare_sink(sink, || out.sink());
+        sink.set_volume(gain);
+        Some(sink)
     }
 
     /// Этап запуска в лог (до первого звука): так видно, на чём ждёт первый Play.
@@ -178,13 +201,19 @@ impl Engine {
     }
 
     /// Закрывает выход, запомнив позицию: `resume` откроет его снова через `restore_at`.
-    /// Только Android: на компьютере выход на паузе держится открытым, чтобы Play звучал сразу.
-    #[cfg(any(target_os = "android", test))]
     pub(super) fn release_output(&mut self) {
-        if self.loaded {
+        if self.loaded && self.audio.is_some() {
             self.held_pos = Some(self.pos());
         }
         self.audio = None;
+        self.fading = None;
+    }
+
+    /// Играть больше нечего: отпустить карту там, где она иначе остаётся занятой.
+    pub(super) fn release_idle(&mut self) {
+        if RELEASE_IDLE {
+            self.release_output();
+        }
     }
 
     pub(super) fn pos(&self) -> f32 {
@@ -280,7 +309,7 @@ impl Engine {
         if let Err(e) = sink.try_seek(Duration::from_secs_f32(pos)) {
             log(format!("seek: {e:?}"));
         }
-        if !paused {
+        if !paused && self.seek_wait.is_none() {
             sink.play();
         }
         self.held_pos = None;

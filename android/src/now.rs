@@ -2,7 +2,7 @@
 //! Качается в фоне при смене трека, состояние живёт в UI-потоке.
 
 use crate::covers::Images;
-use crate::{App, ArtistCard, Now, Row};
+use crate::{App, ArtistCard, DeviceRow, Now, Row};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -10,6 +10,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use yamusic_core::api::{self, Api, Playlist, SyncLine, Track};
 use yamusic_core::config::log;
+use yamusic_core::player::{Device, DeviceKind, RemoteLink, Shared};
+
+const NO_DEVICES: &str = "Другие устройства не найдены. Откройте Яндекс Музыку на другом устройстве с тем же аккаунтом";
 
 struct State {
     ui: slint::Weak<App>,
@@ -23,6 +26,8 @@ struct State {
     disliked_artists: HashSet<String>,
     similar: Vec<Track>,
     playlists: Vec<Playlist>,
+    /// Строки шторки устройств и выбрано ли каждое.
+    devices: Vec<(Device, bool)>,
 }
 
 thread_local! {
@@ -81,6 +86,7 @@ pub fn start(ui: &App, api: Arc<Api>, images: Images) {
             disliked_artists: HashSet::new(),
             similar: Vec::new(),
             playlists: Vec::new(),
+            devices: Vec::new(),
         })
     });
 }
@@ -237,6 +243,45 @@ pub fn reload_playlists() {
     with(|s| load_playlists(s));
 }
 
+/// Список устройств и то, чем управляем, — из состояния плеера: соединение держит он.
+pub fn sync_devices(p: &Shared) {
+    with(|s| {
+        let Some(ui) = s.ui.upgrade() else { return };
+        let now = ui.global::<Now>();
+        now.set_remote_device_active(p.remote.is_some());
+        let online = p.remote_link == RemoteLink::Online;
+        now.set_devices_loading(!online);
+        now.set_devices_hint(if online { NO_DEVICES } else { "" }.into());
+        let active = p.remote.as_ref().map(|r| r.id.as_str());
+        let list: Vec<(Device, bool)> =
+            p.devices.iter().filter(|d| d.can_play && !d.offline).map(|d| (d.clone(), active == Some(d.id.as_str()))).collect();
+        if list == s.devices {
+            return;
+        }
+        let rows: Vec<DeviceRow> = list
+            .iter()
+            .map(|(d, active)| DeviceRow { title: d.title.clone().into(), subtitle: kind_name(d.kind).into(), active: *active })
+            .collect();
+        now.set_devices(ModelRc::new(VecModel::from(rows)));
+        s.devices = list;
+    });
+}
+
+fn kind_name(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Computer => "Компьютер",
+        DeviceKind::Phone => "Телефон",
+        DeviceKind::Speaker => "Колонка",
+        DeviceKind::Tv => "Телевизор",
+        DeviceKind::Watch => "Часы",
+        DeviceKind::Other => "Устройство",
+    }
+}
+
+pub fn device_id(i: usize) -> Option<String> {
+    with(|s| s.devices.get(i).map(|(d, _)| d.id.clone())).flatten()
+}
+
 /// Лайк исполнителя с карточки: сразу перекрасить сердце, запрос — в фоне.
 /// Исполнитель карточки под плеером; -1 — первый исполнитель трека.
 pub fn artist_id(i: i32) -> Option<String> {
@@ -347,9 +392,8 @@ impl State {
         self.similar = list;
     }
 
-    fn set_playlists(&mut self, mut list: Vec<Playlist>) {
+    fn set_playlists(&mut self, list: Vec<Playlist>) {
         let Some(ui) = self.ui.upgrade() else { return };
-        list.truncate(3);
         let rows: Vec<Row> = list
             .iter()
             .map(|p| Row { title: p.title.clone().into(), subtitle: tracks_word(p.track_count).into(), cover: Image::default(), explicit: false })

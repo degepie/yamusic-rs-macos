@@ -240,6 +240,8 @@ impl Reaction {
     }
 }
 
+// Крупнее всех команда с треком; сообщения редкие, лишняя куча ради них не нужна.
+#[allow(clippy::large_enum_variant)]
 enum Msg {
     Cmd(Cmd),
     Seek { seconds: f32, track_generation: u64, request: u64 },

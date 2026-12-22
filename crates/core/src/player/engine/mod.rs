@@ -235,7 +235,7 @@ impl Engine {
     pub(super) fn run(mut self, rx: Receiver<Msg>) {
         // Android открывает выход позже, когда известна частота устройства (`set_device_rate`).
         #[cfg(not(target_os = "android"))]
-        {
+        if !output::RELEASE_IDLE {
             self.prewarm = Some(PendingOutput::start(output::open_output));
         }
         loop {
@@ -446,7 +446,7 @@ impl Engine {
         let Some(buf) = self.current_buf.clone() else { return false };
         let Ok(src) = Decoded::open_buf(buf.reader(), false) else { return false };
         let src = self.source(src, Duration::ZERO);
-        if let Some(sink) = self.sink() {
+        if let Some(sink) = self.track_sink() {
             sink.append(src);
             sink.play();
         }
@@ -619,12 +619,10 @@ impl Engine {
             l.pause = true;
         }
         self.fading = None;
-        #[cfg(target_os = "android")]
-        self.release_output();
-        #[cfg(not(target_os = "android"))]
         if let Some(sink) = self.sink() {
             sink.pause();
         }
+        self.release_idle();
     }
 
     /// Команда движку. Команды извне до сюда доходят через `route_remote` (см. `handle`).

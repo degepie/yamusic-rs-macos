@@ -2210,3 +2210,29 @@ fn guard_the_phone_starting_our_paused_music_takes_it_over_again() {
     r.frame(Frame { active: Some("me"), paused: true, queue_by: "me", status_by: "phone", status_v: 5, ..Frame::default() });
     assert!(!r.e.phone_music);
 }
+
+#[test]
+fn unshuffle_restores_order_and_keeps_duplicates_and_added_tracks() {
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
+    let ids = |q: &QueueState| q.queue.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    let mut q = QueueState::default();
+    q.prepare_play_list(vec![t(1), t(2), t(1), t(3)], 0, After::Loop);
+    q.current = q.queue.pop_front();
+    q.set_shuffle(true);
+    q.enqueue(vec![t(9)], true);
+    assert!(q.set_shuffle(false));
+    assert_eq!(ids(&q), ["2", "1", "3", "9"]);
+    assert!(!q.set_shuffle(false), "режим не сменился — порядок не трогаем");
+}
+
+#[test]
+fn releasing_the_output_twice_keeps_the_place() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    e.loaded = true;
+    e.paused = true;
+    e.held_pos = Some(0.0);
+    e.handle(Msg::Cmd(Cmd::Seek(25.0)));
+    e.release_output();
+    assert!(e.audio.is_none());
+    assert_eq!(e.held_pos, Some(25.0), "повторное освобождение не сбрасывает место");
+}

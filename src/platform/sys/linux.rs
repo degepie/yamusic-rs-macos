@@ -1,5 +1,4 @@
 //! Linux: окно через winit, пути XDG, один экземпляр через unix-сокет, диалоги zenity/kdialog.
-//! Трея пока нет, поэтому закрытие окна закрывает приложение.
 
 use slint::winit_030::{winit, WinitWindowAccessor};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -52,6 +51,16 @@ pub fn minimize(w: &slint::Window) {
 pub fn raise(w: &slint::Window) {
     w.set_minimized(false);
     w.with_winit_window(|w| w.focus_window());
+}
+
+/// Спрятать окно в трей (на Wayland Slint закрывает поверхность, на X11 скрывает окно).
+pub fn hide(w: &slint::Window) {
+    let _ = w.hide();
+}
+
+/// Показано ли сейчас окно.
+pub fn is_shown(w: &slint::Window) -> bool {
+    w.is_visible()
 }
 
 pub fn scale(w: &slint::Window) -> f32 {
@@ -344,6 +353,7 @@ pub fn on_wake(f: impl Fn(Option<String>) + Send + 'static) {
 }
 
 pub fn cleanup() {
+    super::tray::remove();
     let _ = std::fs::remove_file(socket_path());
 }
 

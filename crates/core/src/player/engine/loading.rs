@@ -9,6 +9,7 @@ use crate::audio::stream::Buf;
 use crate::config::log;
 use crate::player::{Audio, Cmd, Msg, PrefetchKey};
 
+use super::output::RELEASE_IDLE;
 use super::Engine;
 
 pub(super) fn load_track(api: &Api, t: &Track, quality: u8) -> Res<Audio> {
@@ -116,19 +117,18 @@ impl Engine {
 
     pub(super) fn play_loaded(&mut self, (buf, src, format): Audio) {
         let Some(t) = self.q.current.clone() else { return };
-        if !self.ensure_audio() {
+        let paused = self.paused;
+        // На паузе карту зря не занимаем: её откроет Play, с запомненного места.
+        let later = RELEASE_IDLE && paused && self.audio.is_none();
+        if !later && !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");
             self.sh().loading = false;
             return;
         }
         let fade_in = std::mem::take(&mut self.fade_in);
         let src = self.source(src, fade_in);
-        let vol = self.gain();
-        let paused = self.paused;
         let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos).or_else(|| self.progress_of(&t));
-        if let Some(sink) = self.sink() {
-            sink.clear();
-            sink.set_volume(vol);
+        if let Some(sink) = self.track_sink() {
             sink.append(src);
             // С места: играть начнёт перемотка, иначе слышно начало трека.
             if paused || resume.is_some() {
@@ -140,7 +140,7 @@ impl Engine {
         self.current_buf = Some(buf);
         self.sh().format = format;
         self.loaded = true;
-        self.held_pos = None;
+        self.held_pos = later.then_some(0.0);
         self.sh().loading = false;
         self.startup(if paused { "трек готов (пауза)" } else { "трек играет" });
         if !paused {
@@ -172,6 +172,7 @@ impl Engine {
             self.play_from_queue();
         } else {
             self.sh().loading = false;
+            self.release_idle();
         }
     }
 }

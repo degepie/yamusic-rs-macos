@@ -33,7 +33,7 @@ pub(crate) fn ext_user_agent() -> String {
 pub use collection::{Upload, ADD_TO_END, UPLOAD_LIMIT};
 pub use types::{
     album_card, album_kind_word, artist_card, pic, pic_wide, playlist_card, Account, Album, AlbumAbout, Artist, ArtistFull, Batch, Card, Collection,
-    Lyrics, Mood, Named, Pin, Playlist, RadioStation, Res, Search, SearchLanding, SyncLine, Track, TrackInfo, VibeRoom, WaveSession, WaveSettingGroup, WheelItem,
+    Lyrics, Mood, Named, Pin, Playlist, RadioStation, Res, Search, SearchHistoryEntry, SearchLanding, SyncLine, Track, TrackInfo, VibeRoom, WaveSession, WaveSettingGroup, WheelItem,
     WAVE,
 };
 pub use wave::{allow_explicit, session_event, wave_key, ALLOW_EXPLICIT, LESS_AI};
