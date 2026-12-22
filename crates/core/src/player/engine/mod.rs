@@ -715,6 +715,7 @@ impl Engine {
             }
             Cmd::AllowExplicit(allow) => self.set_allow_explicit(allow),
             Cmd::Crossfade(over) => self.crossfade = over,
+            Cmd::Receiver(_) => {}
             Cmd::Shuffle(on) => {
                 if self.q.set_shuffle(on) {
                     self.prefetch = None;

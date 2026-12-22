@@ -78,6 +78,8 @@ pub struct Config {
     pub add_to_end: bool,
     /// Пятно «Моей волны» движется. Выключено: анимация всё время тратит процессор.
     pub wave_motion: bool,
+    /// Приёмник: компьютер виден среди колонок в приложении на телефоне и играет, что с него пришлют.
+    pub receiver: bool,
     /// Рисовать на видеокарте (Linux — Vulkan, macOS — Metal). Плавнее и почти без процессора
     /// на анимациях, но +15–20 МБ памяти на драйвер. Применяется при запуске.
     pub gpu_render: bool,
@@ -143,6 +145,7 @@ impl Default for Config {
             allow_explicit: true,
             add_to_end: false,
             wave_motion: false,
+            receiver: true,
             gpu_render: true,
             crossfade_secs: 0,
             crossfade_len: CROSSFADE_SECS,
