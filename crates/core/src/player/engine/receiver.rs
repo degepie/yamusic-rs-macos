@@ -420,6 +420,10 @@ impl Engine {
             self.pause_station_if_ours();
             self.exit_remote(None);
         }
+        if take {
+            // Колонка ещё не ответила, а телефон уже выбрал компьютер: если она заиграет, её остановят.
+            self.cancel_pending();
+        }
         if lost {
             self.receiver_lost(true);
         } else if active && (queue_new || status_new || take) {

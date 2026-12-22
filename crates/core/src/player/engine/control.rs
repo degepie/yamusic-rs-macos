@@ -416,10 +416,10 @@ impl Engine {
     fn remote_step(&mut self, delta: i32) {
         let Some(snap) = self.live() else { return };
         if self.station_mode() {
-            // Колонка сообщает только соседние треки: нет соседа — идти некуда.
+            // Следующий трек колонка знает не всегда (волна, отдельный трек), но «дальше» выполняет.
             let from = snap.st.current().map(|i| i.id.clone()).unwrap_or_default();
-            if snap.st.neighbour(delta).is_none() {
-                self.error(if delta > 0 { "Дальше в очереди ничего нет" } else { "Это первый трек очереди" });
+            if delta < 0 && snap.st.neighbour(delta).is_none() {
+                self.error("Это первый трек очереди");
             } else {
                 self.station_push(if delta > 0 { g::next() } else { g::prev() }, Sent::Switch(from));
             }
@@ -648,8 +648,10 @@ impl Engine {
             p.progress_ms = st.position_ms(snap.at.elapsed());
             p
         });
+        let phone = self.remote.as_ref().and_then(|c| st.device(&c.id)).is_some_and(|d| d.kind == ynison::DeviceKind::Phone);
         self.remote_pause(Some(true));
         self.exit_remote(None);
+        self.handback_phone = phone;
         if let Some(playing) = playing {
             self.ask_handback(playing);
         }
@@ -682,7 +684,8 @@ impl Engine {
                 // Продолжили здесь по просьбе человека: это тоже запуск музыки.
                 self.receiver_user_started();
                 self.switch_to(r, false);
-                self.phone_music = false;
+                // Забрали с телефона — это всё ещё его музыка, на колонку она отсюда не идёт.
+                self.phone_music = std::mem::take(&mut self.handback_phone);
             }
             res => {
                 self.sh().loading = !self.loaded && self.q.current.is_some();

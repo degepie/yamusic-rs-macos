@@ -29,11 +29,12 @@ use crate::player::Msg;
 use super::control::{Control, Snap};
 use super::Engine;
 
-#[cfg(not(test))]
 pub(super) use crate::api::glagol as g;
 
 /// Сколько ждать, пока колонка покажет наш трек.
 const HANDOVER_WAIT: Duration = Duration::from_secs(15);
+/// Колонка держит наш трек на паузе дольше этого после команды — просим её продолжить.
+const NUDGE_AFTER: Duration = Duration::from_secs(3);
 /// Перематывать колонку на наше место, только если оно дальше этого.
 const SEEK_FROM_MS: u64 = 2000;
 /// Кадр, пришедший так скоро после нашей команды и ей противоречащий, — ещё старое состояние.
@@ -93,6 +94,8 @@ pub(super) struct Pending {
     /// Наш трек; `None` — у нас ничего нет, колонку только берём под управление.
     track: Option<String>,
     pub deadline: Instant,
+    since: Instant,
+    nudged: bool,
     /// Человек передумал: если колонка всё же заиграет наше, её ставят на паузу.
     cancelled: bool,
 }
@@ -136,11 +139,6 @@ fn start_command(source: &Source, uid: &str, track: &str) -> Option<Value> {
         .or_else(|| g::play("VARIOUS", "", Some(track)))
 }
 
-/// Отказ по токену колонок: `stations` пишет его в тексте ошибки.
-fn token_refused(e: &str) -> bool {
-    ["AUTH_TOKEN_INVALID", "HTTP 401", "HTTP 403", "заново"].iter().any(|k| e.contains(k))
-}
-
 /// Какие колонки отвечают в этой сети: каждая проверяется отдельным потоком, вместе не дольше одной проверки.
 #[cfg(not(test))]
 fn list_stations(token: &str) -> Res<Vec<(Station, bool)>> {
@@ -166,7 +164,9 @@ impl Engine {
 
     /// Музыка у нас своя: человек запустил здесь список или волну (в режиме пульта это команда устройству).
     pub(super) fn note_origin(&mut self, c: &Cmd) {
-        if self.remote.is_none() && matches!(c, Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_)) {
+        let here = self.remote.is_none() && matches!(c, Cmd::PlayList { .. });
+        // Волна закрывает пульт и играет здесь, на какое бы устройство он ни был направлен.
+        if here || matches!(c, Cmd::Wave(_) | Cmd::TuneWave(_)) {
             self.phone_music = false;
         }
     }
@@ -219,7 +219,7 @@ impl Engine {
                 self.stations = list;
                 self.refresh_devices();
             }
-            Err(e) if token_refused(&e) => self.error("Яндекс не пустил к колонкам: подключите их заново"),
+            Err(e) if e == g::DENIED => self.error("Яндекс не пустил к колонкам: подключите их заново"),
             // Остальные устройства в списке от этого не страдают.
             Err(e) => log(format!("колонки: список не получен: {e}")),
         }
@@ -276,11 +276,6 @@ impl Engine {
             self.error("Сначала верните игру на этот компьютер");
             return;
         }
-        if let Some(p) = &self.pending {
-            if p.station.id == sid && !p.cancelled {
-                return;
-            }
-        }
         // Музыка с телефона колонке не передаётся: получилось бы «телефон → компьютер → колонка».
         if self.phone_music {
             self.error("Музыка пришла с телефона. Выберите колонку на телефоне");
@@ -309,11 +304,20 @@ impl Engine {
             },
             None => None,
         };
+        if let Some(p) = self.pending.as_mut().filter(|p| p.station.id == sid && p.track == local) {
+            // Та же колонка и тот же трек: команда уже ушла, ждём её дальше.
+            p.cancelled = false;
+            return;
+        }
+        // Выбрали другую колонку: прежняя уже получила команду играть, останавливаем её.
+        if let Some(p) = self.pending.take().filter(|p| p.station.id != sid && p.track.is_some()) {
+            p.link.send(g::pause());
+        }
         let link = self.open_station_link(token, station.clone());
         if let Some(cmd) = play {
             link.send(cmd);
         }
-        self.pending = Some(Pending { link, station, track: local, deadline: Instant::now() + HANDOVER_WAIT, cancelled: false });
+        self.pending = Some(Pending { link, station, track: local, deadline: Instant::now() + HANDOVER_WAIT, since: Instant::now(), nudged: false, cancelled: false });
     }
 
     /// Человек передумал, пока колонка не ответила: если она всё же заиграет наше, её остановят.
@@ -357,10 +361,20 @@ impl Engine {
                     return;
                 }
                 let ours_now = track.as_ref().is_none_or(|id| self.q.current.as_ref().map(|t| &t.id) == Some(id));
-                if cancelled || !ours_now {
+                // Пока ждали, музыку сюда прислал телефон: дальше на колонку она не идёт.
+                if cancelled || !ours_now || self.phone_music {
                     // Колонка заиграла то, что мы включили и от чего уже отказались: останавливаем её.
                     if let Some(p) = self.pending.take() {
                         p.link.send(g::pause());
+                    }
+                    return;
+                }
+                // Сначала колонка показывает трек без звука и длительности, играет примерно через секунду:
+                // до этого наш звук идёт, а перемотка пропала бы.
+                if track.is_some() && !frame.playing {
+                    if let Some(p) = self.pending.as_mut().filter(|p| !p.nudged && frame.duration_ms > 0 && p.since.elapsed() > NUDGE_AFTER) {
+                        p.nudged = true;
+                        p.link.send(g::resume());
                     }
                     return;
                 }
@@ -444,7 +458,9 @@ impl Engine {
         }
         // Список сменился не по нашей команде (голос, телефон): колонка играет чужое, мы его только показываем.
         let entity = (frame.entity_type.clone(), frame.entity_id.clone());
-        if m.frame.is_some() && entity != m.entity && m.started.elapsed() > OWN_WINDOW {
+        // После отдельного трека колонка сама включает похожее на него: это продолжение нашего запуска.
+        let similar = m.entity.0 == "VARIOUS" && entity.0 == "RADIO" && entity.1.strip_prefix("track:") == Some(m.entity.1.as_str());
+        if m.frame.is_some() && entity != m.entity && !similar && m.started.elapsed() > OWN_WINDOW {
             m.ours = false;
         }
         m.entity = entity;
@@ -539,6 +555,7 @@ impl Engine {
             self.resume();
         } else {
             self.resume_at = None;
+            self.handback_phone = false;
             let track_ids = std::iter::once(id).chain(frame.next.clone().filter(|n| !n.is_empty())).collect();
             self.ask_handback(Playing { entity_type: frame.entity_type, entity_id: frame.entity_id, track_ids, index: 0, progress_ms: position_ms });
         }
@@ -549,6 +566,13 @@ impl Engine {
         if let Some(ctl) = self.remote.as_mut() {
             ctl.station = None;
         }
+    }
+}
+
+#[cfg(test)]
+impl Pending {
+    pub(super) fn age(&mut self, by: Duration) {
+        self.since -= by;
     }
 }
 
@@ -570,38 +594,5 @@ impl Engine {
                 snap.at -= by;
             }
         }
-    }
-}
-
-/// В тестах команды колонке — читаемые значения: заглушки каркаса возвращают `Null`, по ним ничего не проверить.
-#[cfg(test)]
-pub(super) mod g {
-    use serde_json::{json, Value};
-
-    pub fn play(entity_type: &str, entity_id: &str, start: Option<&str>) -> Option<Value> {
-        let (kind, id) = match entity_type {
-            "RADIO" | "PLAYLIST" | "ALBUM" | "ARTIST" if !entity_id.is_empty() => (entity_type.to_lowercase(), entity_id),
-            "VARIOUS" | "RADIO" | "PLAYLIST" | "ALBUM" | "ARTIST" => ("track".into(), start?),
-            _ => return None,
-        };
-        Some(json!({ "command": "playMusic", "type": kind, "id": id, "startFromId": start }))
-    }
-    pub fn pause() -> Value {
-        json!({ "command": "stop" })
-    }
-    pub fn resume() -> Value {
-        json!({ "command": "play" })
-    }
-    pub fn next() -> Value {
-        json!({ "command": "next" })
-    }
-    pub fn prev() -> Value {
-        json!({ "command": "prev" })
-    }
-    pub fn seek(seconds: f32) -> Value {
-        json!({ "command": "rewind", "position": seconds })
-    }
-    pub fn volume(volume: f32) -> Value {
-        json!({ "command": "setVolume", "volume": volume })
     }
 }

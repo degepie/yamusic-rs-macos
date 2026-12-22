@@ -135,6 +135,8 @@ pub(super) struct Engine {
     station_seq: u64,
     /// Музыка здесь пришла с телефона и своего с тех пор не запускали: колонку выбрать нельзя.
     phone_music: bool,
+    /// Запрошенное «продолжить здесь» забирает музыку с телефона.
+    handback_phone: bool,
     #[cfg(test)]
     stations_asked: u32,
     #[cfg(test)]
@@ -217,6 +219,7 @@ impl Engine {
             pending: None,
             station_seq: 0,
             phone_music: false,
+            handback_phone: false,
             #[cfg(test)]
             stations_asked: 0,
             #[cfg(test)]

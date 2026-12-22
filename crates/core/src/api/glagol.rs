@@ -74,10 +74,13 @@ pub(crate) enum Fail {
     Other(String),
 }
 
+/// Текст `Fail::Denied` в ошибке `stations`: по нему движок узнаёт, что нужен новый вход.
+pub const DENIED: &str = "колонки: токен не принят, подключите колонки заново";
+
 impl From<Fail> for String {
     fn from(f: Fail) -> Self {
         match f {
-            Fail::Denied => "колонки: токен не принят, подключите колонки заново".into(),
+            Fail::Denied => DENIED.into(),
             Fail::Other(e) => e,
         }
     }

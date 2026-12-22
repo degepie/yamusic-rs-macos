@@ -1566,7 +1566,7 @@ fn station_list_is_fetched_with_the_menu_and_lives_beside_ynison_devices() {
     assert_eq!(ynison_ids(&r), before);
     assert!(r.shown().devices.iter().any(|d| d.id == "station:m"));
     // Отказ по токену — окно.
-    r.e.handle(Msg::Stations(Err("нет доступа (HTTP 403) — токен не подошёл".into())));
+    r.e.handle(Msg::Stations(Err(glagol::DENIED.into())));
     assert!(r.error().is_some_and(|e| e.contains("подключите их заново")));
     // Закрыли меню — списка нет; открыли — колонки сразу те, что были.
     r.cmd(Cmd::Devices(false));
@@ -1656,7 +1656,7 @@ fn what_we_hand_over_follows_the_source() {
     let source = |kind, id: &str| Source::List { kind, id: id.into(), title: String::new() };
     let cases = [
         (source(crate::player::ListKind::Playlist, "1:2"), serde_json::json!({ "command": "playMusic", "type": "playlist", "id": "1:2", "startFromId": "7" })),
-        (source(crate::player::ListKind::Tracks, ""), serde_json::json!({ "command": "playMusic", "type": "track", "id": "7", "startFromId": "7" })),
+        (source(crate::player::ListKind::Tracks, ""), serde_json::json!({ "command": "playMusic", "type": "track", "id": "7" })),
         (source(crate::player::ListKind::Likes, ""), serde_json::json!({ "command": "playMusic", "type": "playlist", "id": "account:3", "startFromId": "7" })),
     ];
     for (src, expected) in cases {
@@ -1698,7 +1698,7 @@ fn remote_commands_go_to_the_station_and_nowhere_else() {
     r.cmd(Cmd::Seek(61.5));
     assert_eq!(r.out(), [serde_json::json!({ "command": "rewind", "position": 61.5 })]);
     r.cmd(Cmd::Volume(0.3));
-    assert_eq!(r.out(), [serde_json::json!({ "command": "setVolume", "volume": 0.3_f32 })]);
+    assert_eq!(r.out(), [serde_json::json!({ "command": "setVolume", "volume": 0.3 })]);
     r.cmd(Cmd::Next);
     assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["next"]);
     // «Дальше в очереди» — единственная строка, и это «дальше».
@@ -2073,4 +2073,106 @@ fn guard_foreign_music_on_the_station_is_only_shown() {
     let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 200_000})).unwrap();
     r.cmd(Cmd::PlayList { source: Source::List { kind: crate::player::ListKind::Album, id: "5".into(), title: String::new() }, tracks: vec![t(1)], start: 0, after: After::Loop });
     assert_eq!(r.e.station_ours(), Some(true));
+}
+
+#[test]
+fn our_sound_goes_on_until_the_station_really_plays() {
+    let mut r = Rig::with_station();
+    r.e.loaded = true;
+    r.e.paused = false;
+    r.e.held_pos = Some(61.0);
+    r.pick_station();
+    r.out();
+    // Трек уже показан, но ещё грузится: перемотка сейчас пропала бы.
+    r.speaker_frame(glagol::Frame { playing: false, progress_ms: 0, duration_ms: 0, ..speaker_frame("7") });
+    assert!(!r.e.station_mode() && !r.e.paused && r.out().is_empty());
+    r.speaker_frame(speaker_frame("7"));
+    assert!(r.e.station_mode() && r.e.paused);
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["rewind"]);
+}
+
+#[test]
+fn a_station_holding_our_track_on_pause_is_asked_to_play_once() {
+    let mut r = Rig::with_station();
+    r.pick_station();
+    r.out();
+    let held = || glagol::Frame { playing: false, ..speaker_frame("7") };
+    r.speaker_frame(held());
+    assert!(r.out().is_empty(), "кадр мог прийти раньше, чем она выполнила команду");
+    r.e.pending.as_mut().unwrap().age(Duration::from_secs(4));
+    r.speaker_frame(held());
+    r.speaker_frame(held());
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["play"]);
+}
+
+#[test]
+fn choosing_another_station_while_waiting_stops_the_first() {
+    let mut r = Rig::with_station();
+    r.e.stations.push((Station::for_test("l", "Лайт"), true));
+    r.pick_station();
+    let first = r.e.station_sent.take().unwrap();
+    r.cmd(Cmd::PlayOn(Some("station:l".into())));
+    assert_eq!(first.try_iter().map(|c| command(&c).to_owned()).collect::<Vec<_>>(), ["playMusic", "stop"]);
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["playMusic"]);
+    // Та же колонка ещё раз — второй команды нет.
+    r.cmd(Cmd::PlayOn(Some("station:l".into())));
+    assert!(r.out().is_empty());
+}
+
+#[test]
+fn next_works_when_the_station_does_not_know_its_next_track() {
+    let mut r = Rig::at_station(0.0);
+    r.e.age_station(Duration::from_secs(2));
+    r.speaker_frame(glagol::Frame { next: None, ..speaker_frame("7") });
+    r.cmd(Cmd::Next);
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["next"]);
+    assert!(r.error().is_none());
+}
+
+#[test]
+fn similar_music_after_a_single_track_is_still_ours() {
+    let mut r = Rig::at_station(0.0);
+    let single = || glagol::Frame { entity_type: "VARIOUS".into(), entity_id: "7".into(), ..speaker_frame("7") };
+    r.speaker_frame(single());
+    r.e.age_station(Duration::from_secs(20));
+    r.speaker_frame(glagol::Frame { entity_type: "RADIO".into(), entity_id: "track:7".into(), ..speaker_frame("9") });
+    assert_eq!(r.e.station_ours(), Some(true));
+    r.speaker_frame(glagol::Frame { entity_type: "RADIO".into(), entity_id: "track:500".into(), ..speaker_frame("10") });
+    assert_eq!(r.e.station_ours(), Some(false));
+}
+
+#[test]
+fn guard_the_phone_choosing_this_computer_while_a_station_is_waited_for_wins() {
+    let mut r = Rig::receiver();
+    r.e.speakers = Some("y0_test".into());
+    r.e.stations = vec![(Station::for_test("m", "Мини"), true)];
+    r.base(Frame { active: Some("phone"), paused: false, ..Frame::default() });
+    r.pick_station();
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["playMusic"]);
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 4, status_v: 4, ..Frame::default() });
+    // Колонка ответила уже после выбора на телефоне: музыка телефона к ней не уходит, сама она замолкает.
+    r.speaker_frame(speaker_frame("7"));
+    assert!(!r.e.station_mode() && r.e.pending.is_none());
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["stop"]);
+    // То же, когда очередь телефона уже принята.
+    let mut r = Rig::with_station();
+    r.pick_station();
+    r.out();
+    r.e.phone_music = true;
+    r.speaker_frame(speaker_frame("7"));
+    assert!(!r.e.station_mode());
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["stop"]);
+}
+
+#[test]
+fn guard_music_taken_back_from_the_phone_does_not_go_to_a_station() {
+    for (phone, expected) in [(true, Vec::new()), (false, vec!["playMusic"])] {
+        let mut r = Rig::with_station();
+        r.e.handback_phone = phone;
+        let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "T"})).unwrap();
+        r.e.handle(Msg::Handback(Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 12.5 }))));
+        assert_eq!(r.e.phone_music, phone);
+        r.pick_station();
+        assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), expected);
+    }
 }
