@@ -25,6 +25,10 @@ const DEAD_AFTER: Duration = Duration::from_secs(50);
 const GIVE_UP: u32 = 5;
 /// Сеанс приёмника дольше этого считается здоровым: лестница пауз начинается заново.
 const HEALTHY: Duration = Duration::from_secs(10);
+/// Сервер переводит нас на другой узел и несколько минут отвечает «не обслуживается»: столько
+/// попыток приёмник делает не реже раза в `REBALANCE_WAIT`, иначе компьютер надолго пропал бы из списка.
+const REBALANCE_TRIES: u32 = 14;
+const REBALANCE_WAIT: Duration = Duration::from_secs(30);
 /// Пауза после вытеснения: то же устройство подключилось ещё раз, спорить с ним бессмысленно.
 const DISPLACED_WAIT: Duration = Duration::from_secs(300);
 /// Настенные часы прыгнули дальше этого между проверками — компьютер спал: соединение мертво.
@@ -157,7 +161,14 @@ fn pause_after(outcome: Outcome, ran: Option<Duration>, receiver: bool, fails: &
             *fails = 0;
             Some(Duration::ZERO)
         }
-        Outcome::Fresh => ladder(fails),
+        Outcome::Fresh => {
+            let pause = ladder(fails);
+            if receiver && *fails <= REBALANCE_TRIES {
+                pause.map(|p| p.min(REBALANCE_WAIT))
+            } else {
+                pause
+            }
+        }
         Outcome::Lost => {
             // Пульт и раньше считал каждый обрыв после удачного подключения первым.
             if ran.is_some() && (!receiver || healthy) {
@@ -433,7 +444,9 @@ mod tests {
         assert_eq!(fails, 0);
         // Сервер сразу отправляет обратно (300100001) или молчит: лестница, а не шквал подключений.
         let pauses: Vec<_> = (0..5).map(|_| pause_after(Outcome::Fresh, SHORT_RUN, true, &mut fails, &[]).unwrap().as_secs()).collect();
-        assert_eq!(pauses, [0, 1, 5, 30, 300]);
+        assert_eq!(pauses, [0, 1, 5, 30, 30]);
+        let later: Vec<_> = (5..15).map(|_| pause_after(Outcome::Fresh, None, true, &mut fails, &[]).unwrap().as_secs()).collect();
+        assert_eq!((later[0], later[8], later[9]), (30, 30, 300), "перевод на другой узел ждём с частыми попытками, но не вечно");
         assert_eq!(pause_after(Outcome::Fresh, None, true, &mut 0, &[]), Some(Duration::ZERO), "первая ступень лестницы — 0");
     }
 
