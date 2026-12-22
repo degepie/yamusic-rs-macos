@@ -21,6 +21,50 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
+/// Почему не удалось подключиться: от этого зависит, что делать дальше.
+#[derive(Debug)]
+pub(crate) enum Fail {
+    /// Рукопожатие вернуло 401/403 или редиректор сказал, что токен не принят: ждать нового входа.
+    Denied(String),
+    /// Редиректор ответил ошибкой с паузами или просьбой не приходить.
+    Server(ServerError),
+    /// Link закрыли, пока подключались: регистрироваться не нужно.
+    Cancelled,
+    Other(String),
+}
+
+impl From<String> for Fail {
+    fn from(e: String) -> Self {
+        Fail::Other(e)
+    }
+}
+
+impl From<Fail> for String {
+    fn from(f: Fail) -> Self {
+        match f {
+            Fail::Denied(e) | Fail::Other(e) => e,
+            Fail::Server(e) => e.message,
+            Fail::Cancelled => "ynison: подключение отменено".into(),
+        }
+    }
+}
+
+impl From<&str> for Fail {
+    fn from(e: &str) -> Self {
+        Fail::Other(e.to_string())
+    }
+}
+
+impl std::fmt::Display for Fail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&String::from(match self {
+            Fail::Denied(e) | Fail::Other(e) => Fail::Other(e.clone()),
+            Fail::Server(e) => Fail::Other(e.message.clone()),
+            Fail::Cancelled => Fail::Cancelled,
+        }))
+    }
+}
+
 /// Что последним играло в любом клиенте.
 #[derive(Clone, Debug, Default)]
 pub struct Playing {
@@ -56,7 +100,7 @@ pub fn device_id() -> String {
 /// Состояние плеера с сервера. Подключаемся «тенью»: в списке устройств нас не видно, и чужое
 /// состояние мы не перезаписываем.
 pub fn playing(token: &str, device_id: &str) -> Res<Playing> {
-    let (mut ws, state) = connect(token, device_id, &hello(device_id, false))?;
+    let (mut ws, state) = connect(token, device_id, &hello(device_id, false), &|| false)?;
     let _ = ws.close(None);
     parse(&state).ok_or_else(|| "ynison: пустое состояние".into())
 }
@@ -84,7 +128,7 @@ pub struct Now {
 
 /// Записать, что играет здесь: оригинал и следующий запуск продолжат с этого места.
 pub fn publish(token: &str, device_id: &str, now: &Now) -> Res<()> {
-    let (mut ws, _) = connect(token, device_id, &hello(device_id, false))?;
+    let (mut ws, _) = connect(token, device_id, &hello(device_id, false), &|| false)?;
     let ts = stamp();
     let update = envelope(device_id, "update_player_state", player_state(device_id, now, true, ts), ts);
     ws.send(Message::text(update.to_string())).map_err(|e| format!("ynison: {e}"))?;
@@ -129,7 +173,10 @@ fn envelope(device_id: &str, key: &str, body: Value, ts: u64) -> Value {
     Value::Object(request)
 }
 
+/// Позиция не больше длительности: иначе сервер отвечает ошибкой 400030001 и обрывает связь.
+/// Неизвестная длительность (0) — позиция 0.
 fn status(device_id: &str, paused: bool, progress_ms: u64, duration_ms: u64, speed: f64, ts: u64) -> Value {
+    let progress_ms = progress_ms.min(duration_ms);
     json!({
         "duration_ms": duration_ms,
         "paused": paused,
@@ -197,28 +244,36 @@ fn player_state(device_id: &str, now: &Now, paused: bool, ts: u64) -> Value {
 
 /// Соединение пульта: он не играет сам, но управляет другими и их видит. Один device_id — одно
 /// соединение, поэтому id свой, чтобы `publish` и `playing` его не выбивали.
-pub(crate) fn connect_remote(token: &str) -> Res<(Socket, Value)> {
+pub(crate) fn connect_remote(token: &str, cancelled: &dyn Fn() -> bool) -> Result<(Socket, Value), Fail> {
     let id = remote_id();
-    connect(token, &id, &hello(&id, true))
+    connect(token, &id, &hello(&id, true), cancelled)
 }
 
 /// Соединение приёмника: под настоящим `device_id`, видимое в списке колонок и умеющее играть.
 /// Один id — одно соединение, поэтому остальной код Ynison при живой связи этим id не пользуется.
-pub(crate) fn connect_receiver(token: &str, name: &str, volume: f32) -> Res<(Socket, Value)> {
+pub(crate) fn connect_receiver(token: &str, name: &str, volume: f32, cancelled: &dyn Fn() -> bool) -> Result<(Socket, Value), Fail> {
     let id = device_id();
-    connect(token, &id, &hello_receiver(&id, name, volume))
+    connect(token, &id, &hello_receiver(&id, name, volume), cancelled)
 }
 
-/// Соединение с Ynison и текущее состояние, которое сервер присылает первым.
-fn connect(token: &str, device_id: &str, hello: &Value) -> Res<(Socket, Value)> {
+/// Соединение с Ynison и текущее состояние, которое сервер присылает первым. `cancelled`
+/// проверяется перед регистрацией: закрытый Link не должен появиться в списке устройств.
+fn connect(token: &str, device_id: &str, hello: &Value, cancelled: &dyn Fn() -> bool) -> Result<(Socket, Value), Fail> {
     let info = json!({ "app_name": "Chrome", "type": 1 }).to_string();
     let mut protocol = json!({ "Ynison-Device-Id": device_id, "Ynison-Device-Info": info });
     let mut redirect = open(REDIRECT, token, &protocol)?;
     let to = read_json(&mut redirect)?;
     let _ = redirect.close(None);
+    // Редиректор тоже отвечает ошибкой: с просьбой подождать или с отказом токена.
+    if let Some(err) = server_error(&to) {
+        return Err(if err.unauthorized { Fail::Denied(err.message) } else { Fail::Server(err) });
+    }
     let host = to.get("host").and_then(Value::as_str).ok_or("ynison: нет host")?;
     protocol["Ynison-Redirect-Ticket"] = to.get("redirect_ticket").cloned().unwrap_or_default();
     protocol["Ynison-Session-Id"] = to.get("session_id").cloned().unwrap_or_default();
+    if cancelled() {
+        return Err(Fail::Cancelled);
+    }
 
     let mut ws = open(&format!("wss://{host}/ynison_state.YnisonStateService/PutYnisonState"), token, &protocol)?;
     ws.send(Message::text(hello.to_string())).map_err(|e| format!("ynison: {e}"))?;
@@ -226,7 +281,12 @@ fn connect(token: &str, device_id: &str, hello: &Value) -> Res<(Socket, Value)> 
     Ok((ws, state))
 }
 
-fn open(url: &str, token: &str, protocol: &Value) -> Res<Socket> {
+/// Отказ рукопожатия по токену: `Authorization` не принят.
+fn denied(e: &tungstenite::Error) -> bool {
+    matches!(e, tungstenite::Error::Http(r) if matches!(r.status().as_u16(), 401 | 403))
+}
+
+fn open(url: &str, token: &str, protocol: &Value) -> Result<Socket, Fail> {
     let header = |v: String| HeaderValue::from_str(&v).map_err(|e| format!("ynison: {e}"));
     let mut req = url.into_client_request().map_err(|e| format!("ynison: {e}"))?;
     let h = req.headers_mut();
@@ -243,8 +303,11 @@ fn open(url: &str, token: &str, protocol: &Value) -> Res<Socket> {
     let tcp = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| format!("ynison: {e}"))?;
     tcp.set_read_timeout(Some(TIMEOUT)).map_err(|e| format!("ynison: {e}"))?;
     tcp.set_write_timeout(Some(TIMEOUT)).map_err(|e| format!("ynison: {e}"))?;
-    let (ws, _) = tungstenite::client_tls_with_config(req, tcp, None, None).map_err(|e| format!("ynison: {e}"))?;
-    Ok(ws)
+    match tungstenite::client_tls_with_config(req, tcp, None, None) {
+        Ok((ws, _)) => Ok(ws),
+        Err(e) if matches!(&e, tungstenite::HandshakeError::Failure(f) if denied(f)) => Err(Fail::Denied(format!("ynison: {e}"))),
+        Err(e) => Err(Fail::Other(format!("ynison: {e}"))),
+    }
 }
 
 fn read_json(ws: &mut Socket) -> Res<Value> {
@@ -258,7 +321,8 @@ fn read_json(ws: &mut Socket) -> Res<Value> {
 }
 
 /// Первое сообщение: пустая очередь с нулевой версией, поэтому сервер оставляет свою.
-/// Устройство «тень»: в чужих списках его нет. `remote` — ещё и пульт.
+/// Устройство «тень»: в чужих списках его нет. `remote` — пульт: уже не тень (тень не может менять
+/// активное устройство, сервер обрывает связь), но играть не умеет, поэтому в списках его не показывают.
 fn hello(device_id: &str, remote: bool) -> Value {
     let version = json!({ "device_id": device_id, "version": 0, "timestamp_ms": 0 });
     json!({
@@ -286,7 +350,7 @@ fn hello(device_id: &str, remote: bool) -> Value {
                 "capabilities": { "can_be_player": false, "can_be_remote_controller": remote, "volume_granularity": 0 },
                 "info": { "device_id": device_id, "type": "WEB", "title": "Яндекс Музыка RS", "app_name": "Chrome" },
                 "volume_info": { "volume": 0 },
-                "is_shadow": true,
+                "is_shadow": !remote,
             },
             "is_currently_active": false,
         },
@@ -385,6 +449,10 @@ impl Device {
         }
         let caps = v.get("capabilities");
         let flag = |k: &str| caps.and_then(|c| c.get(k)).and_then(Value::as_bool).unwrap_or(false);
+        // Пульты (в том числе наши) играть не умеют: на них не переключиться, в списке им не место.
+        if !flag("can_be_player") {
+            return None;
+        }
         let volume = v.pointer("/volume_info/volume").or_else(|| v.get("volume")).and_then(as_f64).unwrap_or(0.0);
         let title = Some(text("title")).filter(|t| !t.is_empty()).unwrap_or_else(|| text("app_name"));
         Some(Self {
@@ -657,12 +725,6 @@ pub fn set_active(device_id: &str, target: Option<&str>) -> Value {
     envelope(device_id, "update_active_device", json!({ "device_id_optional": target }), ts)
 }
 
-/// Новая очередь на устройстве, играет сразу.
-pub fn play_now(device_id: &str, now: &Now) -> Value {
-    let ts = stamp();
-    envelope(device_id, "update_player_state", player_state(device_id, now, false, ts), ts)
-}
-
 /// Приёмник сообщает статус. Воспроизведение, начатое нами, делает нас активными, только если
 /// активного нет: чужую игру оно не перехватывает.
 pub fn report_status(device_id: &str, paused: bool, progress_ms: u64, duration_ms: u64) -> Value {
@@ -672,10 +734,23 @@ pub fn report_status(device_id: &str, paused: bool, progress_ms: u64, duration_m
     if paused { msg } else { intercept_if_idle(msg) }
 }
 
-/// Приёмник сообщает очередь и статус целиком: смена трека, а также запись «что играет здесь».
+/// Очередь и статус целиком: приёмник сообщает смену трека и «что играет здесь», пульт отправляет
+/// новую очередь устройству (играет сразу, если `paused` ложно).
 pub fn report_state(device_id: &str, now: &Now, paused: bool) -> Value {
     let ts = stamp();
     envelope(device_id, "update_player_state", player_state(device_id, now, paused, ts), ts)
+}
+
+/// Повтор и порядок в очереди из `report_state`: `Now` их не знает. `order` — перестановка всех
+/// индексов списка, как в `shuffle_optional`; `None` — без перемешивания.
+pub fn with_queue_options(mut msg: Value, repeat_mode: &str, order: Option<&[usize]>) -> Value {
+    if let Some(queue) = msg.pointer_mut("/update_player_state/player_state/player_queue") {
+        queue["options"]["repeat_mode"] = repeat_mode.into();
+        if let Some(order) = order {
+            queue["shuffle_optional"] = json!({ "playable_indices": order });
+        }
+    }
+    msg
 }
 
 /// Действие сработает, только если сейчас нет активного устройства.
@@ -976,7 +1051,7 @@ mod tests {
     fn new_queue_plays_at_once_from_the_chosen_track() {
         let mut n = now(5, 4);
         n.progress_ms = 0;
-        let msg = play_now("me-r", &n);
+        let msg = report_state("me-r", &n, false);
         let state = &body(&msg, "update_player_state")["player_state"];
         assert_eq!(state["player_queue"]["current_playable_index"], 4);
         assert_eq!((state["status"]["paused"].clone(), state["status"]["progress_ms"].clone()), (false.into(), 0.into()));
@@ -986,13 +1061,31 @@ mod tests {
     fn hello_marks_us_as_a_hidden_remote() {
         for (remote, id) in [(true, "me-r"), (false, "me")] {
             let h = &hello(id, remote)["update_full_state"];
-            assert_eq!(h["device"]["is_shadow"], true);
+            // Тень не может менять активное устройство (сервер обрывает связь), поэтому пульт — не тень.
+            assert_eq!(h["device"]["is_shadow"], !remote);
             assert_eq!(h["device"]["capabilities"]["can_be_player"], false);
             assert_eq!(h["device"]["capabilities"]["can_be_remote_controller"], remote);
             assert_eq!(h["device"]["info"]["device_id"], id);
             assert_eq!(h["is_currently_active"], false);
             assert_eq!(h["player_state"]["player_queue"]["version"]["version"], 0, "чужую очередь не затираем");
         }
+    }
+
+    #[test]
+    fn progress_never_exceeds_duration() {
+        let s = |progress, duration| status("me", false, progress, duration, 1.0, 1);
+        assert_eq!(s(20_000, 0)["progress_ms"], 0, "длительность неизвестна — позиция 0");
+        assert_eq!(s(500_000, 200_000)["progress_ms"], 200_000);
+        assert_eq!(s(5_000, 200_000)["progress_ms"], 5_000);
+        let st = remote();
+        let msg = set_paused("me-r", &RemoteState { duration_ms: 0, ..st }, false, Duration::from_secs(9));
+        assert_eq!(body(&msg, "update_playing_status")["playing_status"]["progress_ms"], 0);
+    }
+
+    #[test]
+    fn devices_that_cannot_play_are_not_listed() {
+        let controller = json!({ "info": { "device_id": "c", "type": "WEB" }, "capabilities": { "can_be_player": false, "can_be_remote_controller": true } });
+        assert!(Device::parse(&controller, &[]).is_none());
     }
 
     #[test]

@@ -123,8 +123,8 @@ pub(super) struct Engine {
     receiver: Option<receiver::Receiver>,
     /// Сервер не принял токен: до нового входа соединение не открываем.
     link_refused: bool,
-    /// Сколько подождать перед следующим подключением: прежнее соединение с тем же id должно закрыться.
-    link_delay: Duration,
+    /// Прежнее соединение закрывается: новое с тем же id открываем после него.
+    link_closing: Option<mpsc::Receiver<()>>,
 }
 
 impl Engine {
@@ -191,7 +191,7 @@ impl Engine {
             remote_gen: 1 << 40,
             receiver: None,
             link_refused: false,
-            link_delay: Duration::ZERO,
+            link_closing: None,
             fade_out: Arc::default(),
             fading: None,
             crossfade: Duration::ZERO,
@@ -414,6 +414,7 @@ impl Engine {
     pub(super) fn handle(&mut self, msg: Msg) {
         match msg {
             Msg::Cmd(c) => {
+                self.receiver_user_action(&c);
                 if let Some(c) = self.route_remote(c) {
                     self.cmd(c);
                 }
@@ -479,7 +480,7 @@ impl Engine {
             Msg::Remote { link, event } => self.on_remote_event(link, event),
             Msg::RemoteTracks(res) => self.on_remote_tracks(res),
             Msg::Handback(res) => self.on_handback(res),
-            Msg::Received { request, paused, res } => self.on_received(request, paused, res),
+            Msg::Received { request, paused, refresh, res } => self.on_received(request, paused, refresh, res),
             Msg::Resume(res) => {
                 self.startup("ответ Ynison");
                 self.resume_pending = false;
@@ -587,12 +588,9 @@ impl Engine {
             Cmd::Login(token) => {
                 self.account_retry = None;
                 // Новый токен — новое соединение, и прежний отказ уже не в счёт.
-                self.link = None;
-                self.snap = None;
+                self.close_link();
                 self.link_refused = false;
-                if let Some(rx) = self.receiver.as_mut() {
-                    rx.reset();
-                }
+                self.reset_receiver();
                 self.reset();
                 self.reaction_writes.clear();
                 self.dislikes.lock().unwrap().clear();
@@ -635,15 +633,19 @@ impl Engine {
             Cmd::Devices(open) => self.devices_cmd(open),
             Cmd::PlayOn(target) => self.play_on(target),
             Cmd::Leave(done) => {
-                if let Some(job) = self.progress_job(false) {
-                    job();
-                }
+                // Сначала приёмник: ему нужны секунда-две на последнее сообщение и закрытие, весь выход укладывается в три секунды.
                 if self.receiver_wanted() {
                     // Под этим id уже есть соединение: второе вытеснило бы его.
                     self.receiver_leave();
-                } else if let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) {
+                }
+                if let Some(job) = self.progress_job(false) {
+                    job();
+                }
+                if !self.receiver_wanted() {
+                    if let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) {
                     if let Err(e) = crate::api::ynison::publish(api.token(), &crate::api::ynison::device_id(), &now) {
-                        log(format!("ynison: {e}"));
+                            log(format!("ynison: {e}"));
+                        }
                     }
                 }
                 let _ = done.send(());

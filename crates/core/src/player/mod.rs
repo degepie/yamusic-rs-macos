@@ -226,7 +226,7 @@ enum Msg {
     /// Что играло на устройстве, с которого вернули игру сюда.
     Handback(Res<Option<Resume>>),
     /// Очередь, присланная телефоном приёмнику, с метаданными от API.
-    Received { request: u64, paused: bool, res: Res<Option<Resume>> },
+    Received { request: u64, paused: bool, refresh: bool, res: Res<Option<Resume>> },
 }
 
 type Notify = Arc<dyn Fn() + Send + Sync>;

@@ -120,10 +120,11 @@ impl Ctx {
         app.set_remote_label(label.as_str().into());
         app.set_volume_locked(volume_locked(s));
 
-        let busy = s.remote.is_some() || s.remote_link != RemoteLink::Off;
         let (switched, error) = {
             let mut st = self.st.borrow_mut();
             let r = &mut st.remote;
+            // Приёмник держит соединение всегда: занято, только когда управляем устройством или открыт список.
+            let busy = s.remote.is_some() || (r.link_open && s.remote_link != RemoteLink::Off);
             let id = s.remote.as_ref().map(|d| d.id.as_str());
             let switched = r.id.as_deref() != id;
             if switched {

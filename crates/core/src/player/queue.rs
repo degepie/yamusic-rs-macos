@@ -111,6 +111,23 @@ impl QueueState {
         self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after });
     }
 
+    /// Список заменён, а играющий трек (`current` в `tracks`) не прерывается: остаётся только очередь после него.
+    pub fn replace_list(&mut self, tracks: Vec<Track>, current: usize) {
+        let current = current.min(tracks.len().saturating_sub(1));
+        let after = self.list.take().map_or(After::Loop, |l| l.after);
+        let mut order = tracks.clone();
+        order.rotate_left(current);
+        if !order.is_empty() {
+            order.remove(0);
+        }
+        if self.shuffle {
+            shuffle(&mut order);
+        }
+        self.clear_queue();
+        self.queue.extend(order);
+        self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after });
+    }
+
     pub fn enqueue(&mut self, tracks: Vec<Track>, next: bool) {
         if next {
             for t in tracks.into_iter().rev() {

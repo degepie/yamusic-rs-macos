@@ -5,13 +5,13 @@
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Error, Message};
 
-use crate::api::ynison::{self, RemoteState, Socket};
+use crate::api::ynison::{self, Fail, RemoteState, ServerError, Socket};
 use crate::config::log;
 
 use super::Msg;
@@ -27,8 +27,13 @@ const GIVE_UP: u32 = 5;
 const HEALTHY: Duration = Duration::from_secs(10);
 /// Пауза после вытеснения: то же устройство подключилось ещё раз, спорить с ним бессмысленно.
 const DISPLACED_WAIT: Duration = Duration::from_secs(300);
-/// Цикл не крутился дольше этого — компьютер спал: соединение мертво, возвращаемся сразу.
+/// Настенные часы прыгнули дальше этого между проверками — компьютер спал: соединение мертво.
+/// `Instant` во сне стоит (macOS, Linux), поэтому сон видно только по `SystemTime`.
 const SLEEP_GAP: Duration = Duration::from_secs(30);
+/// Сколько ждать ответ сервера на последнее сообщение, прежде чем закрыть соединение.
+/// Сколько новое соединение ждёт закрытия прежнего с тем же id.
+pub(super) const PREVIOUS_WAIT: Duration = Duration::from_millis(1500);
+const FAREWELL_WAIT: Duration = Duration::from_millis(500);
 
 /// Кем представиться серверу.
 #[derive(Clone)]
@@ -73,6 +78,12 @@ impl Link {
         let _ = finished.recv_timeout(wait);
     }
 
+    /// Закрыть и отдать сигнал, по которому видно, что поток закончил: следующее соединение
+    /// с тем же id ждёт его.
+    pub fn close(self) -> mpsc::Receiver<()> {
+        self.finished
+    }
+
     /// Вместо сокета: что ушло бы в соединение, читает тест.
     #[cfg(test)]
     pub fn detached(id: u64) -> (Link, mpsc::Receiver<Value>) {
@@ -82,9 +93,9 @@ impl Link {
     }
 }
 
-/// `delay` — сколько подождать перед первым подключением: прежнее соединение с тем же id должно
-/// успеть закрыться, иначе сервер сочтёт новое повторным.
-pub(super) fn open(id: u64, token: String, role: Role, delay: Duration, events: Sender<Msg>) -> Link {
+/// `previous` — прежнее соединение с тем же id, которое закрывается: новое подключаемся после него
+/// (но не дольше `PREVIOUS_WAIT`), иначе сервер сочтёт его повторным.
+pub(super) fn open(id: u64, token: String, role: Role, previous: Option<mpsc::Receiver<()>>, events: Sender<Msg>) -> Link {
     let (out, commands) = mpsc::channel();
     let (done, finished) = mpsc::channel::<()>();
     let receiver = matches!(role, Role::Receiver { .. });
@@ -92,9 +103,10 @@ pub(super) fn open(id: u64, token: String, role: Role, delay: Duration, events: 
         .name("remote".into())
         .spawn(move || {
             let _done = done;
-            if wait(&commands, delay) {
-                run(id, &token, &role, &commands, &events);
+            if let Some(previous) = previous {
+                let _ = previous.recv_timeout(PREVIOUS_WAIT);
             }
+            run(id, &token, &role, &commands, &events);
         })
         .expect("remote thread");
     Link { id, receiver, out, finished }
@@ -109,15 +121,90 @@ enum End {
     Lost(String),
     /// Ждать ровно столько (go-away, вытеснение), потом подключаться.
     Pause(String, Duration),
-    /// Подключаться сразу, без пауз: компьютер спал или сервер перебалансирует.
+    /// Подключаться сразу: компьютер спал или сервер перебалансирует. Сразу — только если сеанс
+    /// до этого был здоровым, иначе сервер, который сразу отправляет нас обратно, получил бы шквал.
     Fresh(String),
 }
 
-/// Что делать после неудачи.
-enum Next {
-    Ladder,
-    Wait(Duration),
-    Now,
+/// Что решили по итогу попытки: от этого зависит пауза.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Outcome {
+    Lost,
+    Pause(Duration),
+    Fresh,
+}
+
+/// Пауза перед следующей попыткой. `ran` — сколько продержался сеанс (`None` — подключиться не
+/// удалось). `None` в ответе — пульт сдался. `fails` — подряд неудачных попыток.
+fn pause_after(outcome: Outcome, ran: Option<Duration>, receiver: bool, fails: &mut u32, backoff: &[u64]) -> Option<Duration> {
+    let healthy = ran.is_some_and(|r| r >= HEALTHY);
+    let ladder = |fails: &mut u32| {
+        *fails += 1;
+        if receiver {
+            Some(ynison::reconnect_delay_forever(*fails, backoff))
+        } else if *fails > GIVE_UP {
+            None
+        } else {
+            Some(ynison::reconnect_delay(*fails, backoff))
+        }
+    };
+    match outcome {
+        Outcome::Pause(pause) => {
+            *fails = 0;
+            Some(pause)
+        }
+        Outcome::Fresh if healthy => {
+            *fails = 0;
+            Some(Duration::ZERO)
+        }
+        Outcome::Fresh => ladder(fails),
+        Outcome::Lost => {
+            // Пульт и раньше считал каждый обрыв после удачного подключения первым.
+            if ran.is_some() && (!receiver || healthy) {
+                *fails = 0;
+            }
+            ladder(fails)
+        }
+    }
+}
+
+/// Прошло ли между двумя показаниями настенных часов столько, что компьютер спал.
+fn slept(before: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(before).is_ok_and(|gap| gap > SLEEP_GAP)
+}
+
+/// Link закрыт? Заодно выбрасывает устаревшие команды.
+fn closed(commands: &mpsc::Receiver<Value>) -> bool {
+    loop {
+        match commands.try_recv() {
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => return true,
+        }
+    }
+}
+
+/// Что делать с ошибкой сервера. `None` — соединение живо, ошибка касалась только запроса.
+fn verdict(err: &ServerError, receiver: bool, backoff: &mut Vec<u64>) -> Option<End> {
+    if err.unauthorized || (!receiver && err.terminal) {
+        return Some(End::Gone(err.message.clone()));
+    }
+    // Приёмник не сдаётся: сервер просит подождать — ждём ровно сколько просит.
+    if receiver {
+        if err.displaced {
+            return Some(End::Pause(err.message.clone(), DISPLACED_WAIT));
+        }
+        if err.go_away_secs > 0 {
+            return Some(End::Pause(err.message.clone(), Duration::from_secs(err.go_away_secs)));
+        }
+        if err.rebalance {
+            return Some(End::Fresh(err.message.clone()));
+        }
+    }
+    if !err.backoff_ms.is_empty() {
+        *backoff = err.backoff_ms.clone();
+    }
+    None
 }
 
 fn run(id: u64, token: &str, role: &Role, commands: &mpsc::Receiver<Value>, events: &Sender<Msg>) {
@@ -127,15 +214,22 @@ fn run(id: u64, token: &str, role: &Role, commands: &mpsc::Receiver<Value>, even
     let (mut fails, mut backoff) = (0u32, Vec::new());
     let name = if receiver { "приёмник" } else { "пульт" };
     loop {
+        if closed(commands) {
+            return;
+        }
+        let cancelled = || closed(commands);
         let connected = match role {
-            Role::Remote => ynison::connect_remote(token),
-            Role::Receiver { name, volume } => ynison::connect_receiver(token, name, *volume),
+            Role::Remote => ynison::connect_remote(token, &cancelled),
+            Role::Receiver { name, volume } => ynison::connect_receiver(token, name, *volume, &cancelled),
         };
-        let next = match connected {
+        let (outcome, ran) = match connected {
             Ok((mut ws, first)) => {
+                if closed(commands) {
+                    let _ = ws.close(None);
+                    let _ = ws.flush();
+                    return;
+                }
                 let began = Instant::now();
-                // Команды, отданные до подключения, устарели.
-                while commands.try_recv().is_ok() {}
                 match session(&mut ws, &first, &own, receiver, commands, &emit, &mut backoff) {
                     End::Closed => return,
                     End::Gone(why) => {
@@ -144,39 +238,50 @@ fn run(id: u64, token: &str, role: &Role, commands: &mpsc::Receiver<Value>, even
                     }
                     End::Lost(why) => {
                         log(format!("{name}: {why}"));
-                        if !receiver || began.elapsed() >= HEALTHY {
-                            fails = 0;
-                        }
-                        fails += 1;
-                        Next::Ladder
+                        (Outcome::Lost, Some(began.elapsed()))
                     }
                     End::Pause(why, pause) => {
                         log(format!("{name}: {why}, пауза {} с", pause.as_secs()));
-                        fails = 0;
-                        Next::Wait(pause)
+                        (Outcome::Pause(pause), Some(began.elapsed()))
                     }
                     End::Fresh(why) => {
                         log(format!("{name}: {why}"));
-                        fails = 0;
-                        Next::Now
+                        (Outcome::Fresh, Some(began.elapsed()))
                     }
                 }
             }
-            Err(e) => {
-                log(format!("{name}: {e}"));
-                fails += 1;
-                Next::Ladder
-            }
-        };
-        let pause = match next {
-            Next::Ladder if receiver => ynison::reconnect_delay_forever(fails, &backoff),
-            Next::Ladder if fails > GIVE_UP => {
-                emit(Event::Gone("Нет связи с устройствами".into()));
+            Err(Fail::Cancelled) => return,
+            // Токен не принят (на любом из двух шагов): ждать нового входа, а не стучаться.
+            Err(Fail::Denied(why)) => {
+                emit(Event::Gone(why));
                 return;
             }
-            Next::Ladder => ynison::reconnect_delay(fails, &backoff),
-            Next::Wait(pause) => pause,
-            Next::Now => Duration::ZERO,
+            Err(Fail::Server(err)) => match verdict(&err, receiver, &mut backoff) {
+                Some(End::Gone(why)) => {
+                    emit(Event::Gone(why));
+                    return;
+                }
+                Some(End::Pause(why, pause)) => {
+                    log(format!("{name}: {why}, пауза {} с", pause.as_secs()));
+                    (Outcome::Pause(pause), None)
+                }
+                Some(End::Fresh(why)) => {
+                    log(format!("{name}: {why}"));
+                    (Outcome::Fresh, None)
+                }
+                _ => {
+                    log(format!("{name}: {}", err.message));
+                    (Outcome::Lost, None)
+                }
+            },
+            Err(Fail::Other(e)) => {
+                log(format!("{name}: {e}"));
+                (Outcome::Lost, None)
+            }
+        };
+        let Some(pause) = pause_after(outcome, ran, receiver, &mut fails, &backoff) else {
+            emit(Event::Gone("Нет связи с устройствами".into()));
+            return;
         };
         if !emit(Event::Offline) || !wait(commands, pause) {
             return;
@@ -212,23 +317,8 @@ fn session(
     let own: Vec<&str> = own.iter().map(String::as_str).collect();
     let mut handle = |frame: &Value| -> Option<End> {
         if let Some(err) = ynison::server_error(frame) {
-            if err.unauthorized || (!receiver && err.terminal) {
-                return Some(End::Gone(err.message));
-            }
-            // Приёмник не сдаётся: сервер просит подождать — ждём ровно сколько просит.
-            if receiver {
-                if err.displaced {
-                    return Some(End::Pause(err.message, DISPLACED_WAIT));
-                }
-                if err.go_away_secs > 0 {
-                    return Some(End::Pause(err.message, Duration::from_secs(err.go_away_secs)));
-                }
-                if err.rebalance {
-                    return Some(End::Fresh(err.message));
-                }
-            }
-            if !err.backoff_ms.is_empty() {
-                *backoff = err.backoff_ms;
+            if let Some(end) = verdict(&err, receiver, backoff) {
+                return Some(end);
             }
             return (!emit(Event::Rejected(err.message))).then_some(End::Closed);
         }
@@ -238,31 +328,49 @@ fn session(
     if let Some(end) = handle(first) {
         return end;
     }
-    let (mut heard, mut pinged, mut looped) = (Instant::now(), Instant::now(), Instant::now());
+    let (mut heard, mut pinged, mut clock) = (Instant::now(), Instant::now(), SystemTime::now());
+    // Есть сообщения, на которые сервер ещё не ответил кадром.
+    let mut unanswered = false;
+    // Сон компьютера: прежнее соединение мертво, а прочитанное после пробуждения устарело.
+    let slept_now = |clock: &mut SystemTime| {
+        let now = SystemTime::now();
+        let slept = slept(*clock, now);
+        *clock = now;
+        slept
+    };
     loop {
-        // Сон компьютера: часы шли, а мы нет; прежнее соединение уже мертво.
-        if receiver && looped.elapsed() > SLEEP_GAP {
+        if slept_now(&mut clock) {
             return End::Fresh("компьютер просыпался".into());
         }
-        looped = Instant::now();
         loop {
             match commands.try_recv() {
                 Ok(msg) => {
                     if let Err(e) = ws.send(Message::text(msg.to_string())) {
                         return End::Lost(format!("{e}"));
                     }
+                    unanswered = true;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    // Последнее сообщение (где остановились) должно дойти: ждём ответ, потом закрываем.
+                    if unanswered {
+                        farewell(ws);
+                    }
                     let _ = ws.close(None);
                     let _ = ws.flush();
                     return End::Closed;
                 }
             }
         }
-        match ws.read() {
+        let read = ws.read();
+        // Проверка до разбора кадра: то, что пришло после сна, не исполняем.
+        if slept_now(&mut clock) {
+            return End::Fresh("компьютер просыпался".into());
+        }
+        match read {
             Ok(Message::Text(text)) => {
                 heard = Instant::now();
+                unanswered = false;
                 if let Some(end) = serde_json::from_str(&text).ok().and_then(|frame| handle(&frame)) {
                     return end;
                 }
@@ -285,11 +393,90 @@ fn session(
     }
 }
 
+/// Дождаться любого кадра от сервера, но не дольше `FAREWELL_WAIT`.
+fn farewell(ws: &mut Socket) {
+    let until = Instant::now() + FAREWELL_WAIT;
+    while Instant::now() < until {
+        match ws.read() {
+            Ok(Message::Text(_)) | Err(Error::ConnectionClosed | Error::AlreadyClosed) => return,
+            Err(Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => return,
+            Ok(_) => {}
+        }
+    }
+}
+
 /// Короткий таймаут чтения на самом сокете: tungstenite доводит прерванное чтение кадра до конца.
 fn set_poll(ws: &mut Socket) -> std::io::Result<()> {
     match ws.get_mut() {
         MaybeTlsStream::Plain(s) => s.set_read_timeout(Some(POLL)),
         MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(Some(POLL)),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEALTHY_RUN: Option<Duration> = Some(Duration::from_secs(60));
+    const SHORT_RUN: Option<Duration> = Some(Duration::from_secs(1));
+
+    #[test]
+    fn immediate_reconnect_only_after_a_healthy_session() {
+        let mut fails = 0;
+        assert_eq!(pause_after(Outcome::Fresh, HEALTHY_RUN, true, &mut fails, &[]), Some(Duration::ZERO));
+        assert_eq!(fails, 0);
+        // Сервер сразу отправляет обратно (300100001) или молчит: лестница, а не шквал подключений.
+        let pauses: Vec<_> = (0..5).map(|_| pause_after(Outcome::Fresh, SHORT_RUN, true, &mut fails, &[]).unwrap().as_secs()).collect();
+        assert_eq!(pauses, [0, 1, 5, 30, 300]);
+        assert_eq!(pause_after(Outcome::Fresh, None, true, &mut 0, &[]), Some(Duration::ZERO), "первая ступень лестницы — 0");
+    }
+
+    #[test]
+    fn waits_exactly_what_the_server_asks_and_resets_the_ladder() {
+        let mut fails = 3;
+        assert_eq!(pause_after(Outcome::Pause(Duration::from_secs(90)), SHORT_RUN, true, &mut fails, &[]), Some(Duration::from_secs(90)));
+        assert_eq!(fails, 0);
+    }
+
+    #[test]
+    fn remote_gives_up_receiver_never_does() {
+        let (mut remote, mut receiver) = (0, 0);
+        let remote_ends = (0..10).map(|_| pause_after(Outcome::Lost, None, false, &mut remote, &[])).filter(Option::is_none).count();
+        assert_eq!(remote_ends, 5, "после пяти неудач пульт сдаётся");
+        assert!((0..50).all(|_| pause_after(Outcome::Lost, None, true, &mut receiver, &[]).is_some()));
+        assert_eq!(pause_after(Outcome::Lost, None, true, &mut receiver, &[]), Some(Duration::from_secs(300)));
+        // Здоровый сеанс обнуляет лестницу приёмника.
+        assert_eq!(pause_after(Outcome::Lost, HEALTHY_RUN, true, &mut receiver, &[]), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn sleep_is_seen_by_wall_clock_only() {
+        let t = SystemTime::now();
+        assert!(!slept(t, t + Duration::from_secs(1)));
+        assert!(slept(t, t + Duration::from_secs(120)));
+        assert!(!slept(t + Duration::from_secs(120), t), "часы назад — не сон");
+    }
+
+    #[test]
+    fn server_errors_decide_the_wait() {
+        let mut backoff = Vec::new();
+        let err = |details: Value| ynison::server_error(&serde_json::json!({ "error": { "details": details } })).unwrap();
+        assert!(matches!(verdict(&err(serde_json::json!({ "ynison-go-away-for-seconds": "60" })), true, &mut backoff), Some(End::Pause(_, d)) if d == Duration::from_secs(60)));
+        assert!(matches!(verdict(&err(serde_json::json!({ "ynison-go-away-for-seconds": "60" })), false, &mut backoff), Some(End::Gone(_))));
+        assert!(matches!(verdict(&err(serde_json::json!({ "ynison-error-code": "400090001" })), true, &mut backoff), Some(End::Pause(_, d)) if d == DISPLACED_WAIT));
+        assert!(matches!(verdict(&err(serde_json::json!({ "ynison-error-code": "300100001" })), true, &mut backoff), Some(End::Fresh(_))));
+        assert!(verdict(&err(serde_json::json!({ "ynison-backoff-millis": "0:500" })), true, &mut backoff).is_none());
+        assert_eq!(backoff, [0, 500]);
+    }
+
+    #[test]
+    fn closed_link_is_noticed_even_with_stale_commands() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Value::Null).unwrap();
+        assert!(!closed(&rx));
+        drop(tx);
+        assert!(closed(&rx));
     }
 }

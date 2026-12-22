@@ -132,12 +132,11 @@ impl Engine {
         self.exit_remote(Some(why));
     }
 
-    /// Закрыть соединение (чисто: поток отправит закрытие) и забыть то, что с него пришло.
-    pub(super) fn close_link(&mut self, delay: Duration) {
+    /// Закрыть соединение (чисто: поток отправит закрытие) и забыть то, что с него пришло. Следующее
+    /// соединение с тем же id дождётся, пока это закроется.
+    pub(super) fn close_link(&mut self) {
         if let Some(link) = self.link.take() {
-            // Следующее соединение с тем же id не должно прийти раньше, чем это закроется.
-            self.link_delay = delay;
-            drop(link);
+            self.link_closing = Some(link.close());
         }
         self.snap = None;
         let mut s = self.sh();
@@ -153,7 +152,7 @@ impl Engine {
         let want = receiving || self.devices_open || self.remote.is_some();
         let have = self.link.as_ref().map(|l| l.receiver);
         if have.is_some() && (!want || have != Some(receiving)) {
-            self.close_link(Duration::ZERO);
+            self.close_link();
         }
         if !want || self.link.is_some() {
             return;
@@ -163,7 +162,6 @@ impl Engine {
         let role = match self.receiver.as_mut().filter(|_| receiving) {
             Some(rx) => {
                 self.remote_id = ynison::device_id();
-                rx.reset();
                 remote::Role::Receiver { name: rx.name.clone(), volume: self.volume }
             }
             None => {
@@ -171,14 +169,25 @@ impl Engine {
                 remote::Role::Remote
             }
         };
-        let delay = std::mem::take(&mut self.link_delay);
-        self.link = Some(remote::open(self.link_seq, token, role, delay, self.tx.clone()));
+        if receiving {
+            self.reset_receiver();
+        }
+        let previous = self.link_closing.take();
+        self.link = Some(remote::open(self.link_seq, token, role, previous, self.tx.clone()));
         self.sh().remote_link = RemoteLink::Connecting;
     }
 
     pub(super) fn devices_cmd(&mut self, open: bool) {
         self.devices_open = open;
         self.update_link();
+        // Соединение приёмника уже знает устройства: список не ждёт нового кадра.
+        let known = self.snap.as_ref().map(|snap| snap.st.devices.clone());
+        let mut s = self.sh();
+        match known {
+            Some(devices) if open => s.devices = devices.into(),
+            _ if !open && self.remote.is_none() => s.devices = Arc::default(),
+            _ => {}
+        }
     }
 
     pub(super) fn on_remote_event(&mut self, link: u64, event: Event) {
@@ -220,13 +229,7 @@ impl Engine {
                 }
                 // Список закрывается вместе с соединением: заново его откроет `Devices(true)`.
                 self.devices_open = false;
-                self.link = None;
-                self.snap = None;
-                {
-                    let mut s = self.sh();
-                    s.devices = Arc::default();
-                    s.remote_link = RemoteLink::Off;
-                }
+                self.close_link();
                 if self.remote.is_some() {
                     self.exit_remote(Some(why));
                 } else {
@@ -405,7 +408,7 @@ impl Engine {
             duration_ms: tracks[start].duration_ms,
             session: String::new(),
         };
-        self.push(ynison::play_now(&self.remote_id, &now));
+        self.push(ynison::report_state(&self.remote_id, &now, false));
     }
 
     /// Команды в режиме пульта. Возвращает команду, которую нужно выполнить здесь, а не на устройстве.
@@ -505,6 +508,7 @@ impl Engine {
         if old.is_none() {
             self.pause_local();
         }
+        self.cancel_receive();
         let format = match &old {
             Some(old) => old.format.clone(),
             None => std::mem::take(&mut self.sh().format),
