@@ -96,7 +96,13 @@ pub fn native_titlebar(w: &slint::Window) {
         if !mask.contains(NSWindowStyleMask::Titled) {
             return;
         }
+        // Смена маски сохраняет размер содержимого, и окно, созданное сразу развёрнутым, теряло
+        // высоту заголовка. Обычному окну рамку не возвращаем: его размер — это размер содержимого.
+        let zoomed = win.isZoomed().then(|| win.frame());
         win.setStyleMask(mask | NSWindowStyleMask::FullSizeContentView);
+        if let Some(frame) = zoomed {
+            win.setFrame_display(frame, false);
+        }
         win.setTitlebarAppearsTransparent(true);
         win.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     });
