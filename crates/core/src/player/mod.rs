@@ -120,6 +120,8 @@ pub struct Shared {
     pub phone_music: bool,
     /// Уровень, который телефон просит поставить системе (`Cmd::SystemVolume`), и номер просьбы.
     pub phone_volume: Option<(f32, u64)>,
+    /// `volume` — громкость системы, одна с телефоном: он управляет музыкой здесь. В настройки её не пишем.
+    pub shared_volume: bool,
 }
 
 impl Shared {

@@ -726,7 +726,9 @@ pub(super) fn bind(app: &App, player: &Player) {
     app.on_set_volume(move |v| {
         // В режиме пульта это громкость устройства: ей не пишем настройки этого компьютера, а если
         // устройство громкость не принимает, ничего не шлём и ползунок возвращается на место.
-        let (remote, locked, shown) = p.with_state(|s| (s.remote.is_some(), super::remote::volume_locked(s), s.volume));
+        let (remote, locked, shown, shared) = p.with_state(|s| (s.remote.is_some(), super::remote::volume_locked(s), s.volume, s.shared_volume));
+        // Общая с телефоном громкость — системная: настройку плеера она не меняет.
+        let own = !remote && !shared;
         if locked {
             with_ctx(|c| c.ui().global::<App>().set_volume(shown));
             return;
@@ -744,13 +746,15 @@ pub(super) fn bind(app: &App, player: &Player) {
             // Сразу, а не со следующей сверкой с плеером: щелчок колёсика с плавной прокруткой
             // приходит десятками мелких шагов, и каждый прибавляет к уже новой громкости.
             c.ui().global::<App>().set_volume(v);
-            if !remote {
+            if own {
                 c.st.borrow_mut().cfg.volume = v;
             }
         });
         if remote {
             #[cfg(target_os = "macos")]
             crate::platform::speaker_volume::set(v);
+        }
+        if !own {
             return;
         }
         // На диск — когда громкость перестанет меняться, а не на каждый такой шаг.

@@ -815,11 +815,22 @@ impl Engine {
         self.system_volume.unwrap_or(self.volume)
     }
 
-    /// Громкость сменил телефон. Системную ставит интерфейс: он следит и за клавишами.
-    fn set_device_volume(&mut self, v: f32) {
+    /// Общую громкость прибавили, а сам плеер заглушён: без этого звука не было бы.
+    pub(super) fn unmute_player(&mut self) {
+        if self.volume <= 0.0 {
+            self.volume = self.audible;
+            self.apply_volume();
+        }
+    }
+
+    /// Громкость сменил телефон или ползунок плеера, пока телефон управляет музыкой. Системную ставит интерфейс: он следит и за клавишами.
+    pub(super) fn set_device_volume(&mut self, v: f32) {
         if self.system_volume.is_none() {
             self.cmd(Cmd::Volume(v));
             return;
+        }
+        if v > 0.0 {
+            self.unmute_player();
         }
         self.system_volume = Some(v);
         let mut s = self.sh();

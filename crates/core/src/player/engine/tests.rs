@@ -2321,3 +2321,35 @@ fn phone_changes_the_system_volume_and_sees_it_instead_of_the_players() {
     let v = sent.iter().find(|m| action(m).contains("volume")).expect("громкость ушла").to_string();
     assert!(v.contains("0.6"), "{v}");
 }
+
+#[test]
+fn volume_button_is_shared_only_while_the_phone_drives_the_music() {
+    let mut r = Rig::receiver();
+    r.cmd(Cmd::SystemVolume(Some(0.25)));
+    r.cmd(Cmd::Volume(0.7));
+    r.e.sync();
+    assert_eq!((r.shown().volume, r.shown().shared_volume, r.shown().phone_volume), (0.7, false, None), "своя музыка — громкость плеера");
+    r.phone_plays_here();
+    r.e.sync();
+    assert_eq!((r.shown().volume, r.shown().shared_volume), (0.25, true));
+    r.cmd(Cmd::Volume(0.4));
+    r.e.sync();
+    assert_eq!((r.shown().volume, r.shown().phone_volume, r.e.volume), (0.4, Some((0.4, 1)), 0.7), "меняется системная");
+    // Телефон ушёл: кружок снова показывает громкость плеера.
+    r.e.phone_music = false;
+    r.e.sync();
+    assert_eq!((r.shown().volume, r.shown().shared_volume), (0.7, false));
+}
+
+#[test]
+fn raising_the_shared_volume_brings_back_a_muted_player() {
+    let mut r = Rig::receiver();
+    r.cmd(Cmd::SystemVolume(Some(0.25)));
+    r.cmd(Cmd::Volume(0.7));
+    r.cmd(Cmd::Volume(0.0));
+    r.phone_plays_here();
+    r.cmd(Cmd::SystemVolume(Some(0.2)));
+    assert_eq!(r.e.volume, 0.0, "убавили — тишина остаётся");
+    r.cmd(Cmd::SystemVolume(Some(0.3)));
+    assert_eq!(r.e.volume, 0.7);
+}

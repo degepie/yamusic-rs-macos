@@ -108,6 +108,8 @@ pub(super) struct Engine {
     volume: f32,
     /// Громкость системы (`Cmd::SystemVolume`).
     system_volume: Option<f32>,
+    /// Последняя ненулевая громкость плеера: с ней звук вернётся, если плеер был заглушён.
+    audible: f32,
     loudness: Loudness,
     prefetch: Option<(PrefetchKey, Audio)>,
     prefetching: Option<PrefetchKey>,
@@ -202,6 +204,7 @@ impl Engine {
             paused: true,
             volume: 0.6,
             system_volume: None,
+            audible: 0.6,
             loudness: Loudness::Square,
             prefetch: None,
             prefetching: None,
@@ -347,7 +350,8 @@ impl Engine {
         if s.seek_request == self.handled_seek || s.track.is_none() {
             s.position = pos;
         }
-        s.volume = self.volume;
+        s.shared_volume = self.phone_music && self.system_volume.is_some();
+        s.volume = if s.shared_volume { self.device_volume() } else { self.volume };
         s.repeat = self.q.repeat;
         s.shuffle = self.q.shuffle;
         // Очередь меняется в десятке мест, поэтому не счётчик ревизий, а сверка id: треки клонируются, только когда список другой.
@@ -746,11 +750,21 @@ impl Engine {
                 }
                 self.publish_seek();
             }
+            // Музыкой управляет телефон: ползунок здесь меняет ту же громкость, что и он.
+            Cmd::Volume(v) if self.phone_music && self.system_volume.is_some() => self.set_device_volume(v.clamp(0.0, 1.0)),
             Cmd::Volume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
+                if self.volume > 0.0 {
+                    self.audible = self.volume;
+                }
                 self.apply_volume();
             }
-            Cmd::SystemVolume(v) => self.system_volume = v,
+            Cmd::SystemVolume(v) => {
+                if self.phone_music && v > self.system_volume {
+                    self.unmute_player();
+                }
+                self.system_volume = v;
+            }
             Cmd::Loudness(l) => {
                 self.loudness = l;
                 self.apply_volume();
