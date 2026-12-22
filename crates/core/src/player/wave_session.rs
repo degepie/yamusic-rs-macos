@@ -89,7 +89,7 @@ fn random_u128() -> u128 {
 }
 
 /// uuid v4, как `playId` у оригинала.
-fn uuid4() -> String {
+pub(super) fn uuid4() -> String {
     let mut b = random_u128().to_be_bytes();
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;

@@ -16,6 +16,8 @@ rubato = { version = "5.1", default-features = false }
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "flac"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots", "gzip"] }
 tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots", "rustls-tls-native-roots"] }
+# Свой проверяющий сертификат колонки (самоподписанный): tungstenite принимает готовый ClientConfig.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 md-5 = "0.10"

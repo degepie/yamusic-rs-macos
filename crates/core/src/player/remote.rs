@@ -29,7 +29,7 @@ const HEALTHY: Duration = Duration::from_secs(10);
 const DISPLACED_WAIT: Duration = Duration::from_secs(300);
 /// Настенные часы прыгнули дальше этого между проверками — компьютер спал: соединение мертво.
 /// `Instant` во сне стоит (macOS, Linux), поэтому сон видно только по `SystemTime`.
-const SLEEP_GAP: Duration = Duration::from_secs(30);
+pub(super) const SLEEP_GAP: Duration = Duration::from_secs(30);
 /// Сколько ждать ответ сервера на последнее сообщение, прежде чем закрыть соединение.
 /// Сколько новое соединение ждёт закрытия прежнего с тем же id.
 pub(super) const PREVIOUS_WAIT: Duration = Duration::from_millis(1500);
@@ -169,12 +169,12 @@ fn pause_after(outcome: Outcome, ran: Option<Duration>, receiver: bool, fails: &
 }
 
 /// Прошло ли между двумя показаниями настенных часов столько, что компьютер спал.
-fn slept(before: SystemTime, now: SystemTime) -> bool {
+pub(super) fn slept(before: SystemTime, now: SystemTime) -> bool {
     now.duration_since(before).is_ok_and(|gap| gap > SLEEP_GAP)
 }
 
 /// Link закрыт? Заодно выбрасывает устаревшие команды.
-fn closed(commands: &mpsc::Receiver<Value>) -> bool {
+pub(super) fn closed(commands: &mpsc::Receiver<Value>) -> bool {
     loop {
         match commands.try_recv() {
             Ok(_) => {}
@@ -291,7 +291,7 @@ fn run(id: u64, token: &str, role: &Role, commands: &mpsc::Receiver<Value>, even
 
 /// Пауза перед повтором. Команды, отданные за это время, устарели: после подключения их не шлём.
 /// `false` — Link закрыт.
-fn wait(commands: &mpsc::Receiver<Value>, pause: Duration) -> bool {
+pub(super) fn wait(commands: &mpsc::Receiver<Value>, pause: Duration) -> bool {
     let until = Instant::now() + pause;
     loop {
         match commands.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -408,9 +408,13 @@ fn farewell(ws: &mut Socket) {
 
 /// Короткий таймаут чтения на самом сокете: tungstenite доводит прерванное чтение кадра до конца.
 fn set_poll(ws: &mut Socket) -> std::io::Result<()> {
+    set_read_timeout(ws, POLL)
+}
+
+pub(super) fn set_read_timeout(ws: &mut Socket, timeout: Duration) -> std::io::Result<()> {
     match ws.get_mut() {
-        MaybeTlsStream::Plain(s) => s.set_read_timeout(Some(POLL)),
-        MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(Some(POLL)),
+        MaybeTlsStream::Plain(s) => s.set_read_timeout(Some(timeout)),
+        MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(Some(timeout)),
         _ => Ok(()),
     }
 }
