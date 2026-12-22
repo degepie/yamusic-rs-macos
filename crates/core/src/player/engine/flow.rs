@@ -157,7 +157,7 @@ impl Engine {
                 self.fetch_batch();
             }
         }
-        if let Some(sink) = self.sink() {
+        if let Some(sink) = self.sink().filter(|_| self.seek_wait.is_none()) {
             sink.play();
         }
     }

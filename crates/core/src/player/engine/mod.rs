@@ -331,6 +331,9 @@ impl Engine {
             self.seek_wait = None;
             self.do_seek(sec);
             self.publish_seek();
+            if !self.paused {
+                self.receiver_sounding(true);
+            }
         }
         let playing = self.loaded && !self.paused;
         if self.ynison_due.is_some_and(|at| Instant::now() >= at) || (playing && self.ynison_at.elapsed() >= YNISON_EVERY) {
@@ -681,8 +684,12 @@ impl Engine {
                         self.do_seek(sec);
                     } else {
                         // Файл ещё не докачан до этого места: seek встал бы в ожидание и заморозил
-                        // громкость и паузу. Играем как играли и перематываем, когда байты придут.
+                        // громкость и паузу. Молчим и перематываем, когда байты придут.
                         self.seek_wait = Some(sec);
+                        if let Some(s) = self.sink() {
+                            s.pause();
+                        }
+                        self.publish_seek();
                         return;
                     }
                 }

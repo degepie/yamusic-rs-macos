@@ -1436,7 +1436,7 @@ fn seek_beyond_the_downloaded_part_does_not_block_the_engine() {
     r.e.current_buf = Some(buf.clone());
     r.cmd(Cmd::Seek(90.0));
     assert_eq!(r.e.seek_wait, Some(90.0), "ждёт байтов");
-    assert!(r.e.ynison_due.is_none());
+    assert_eq!(r.e.pos(), 90.0, "показываем место, куда перематываем");
     r.cmd(Cmd::Volume(0.3));
     assert_eq!(r.e.volume, 0.3, "громкость выполняется сразу");
     r.cmd(Cmd::Seek(5.0));

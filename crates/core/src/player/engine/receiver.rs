@@ -771,8 +771,7 @@ impl Engine {
     /// Активны мы: смену трека, паузу и перемотку. Активного нет или чужое стоит на паузе: включённое
     /// здесь делает нас активными, иначе только запись очереди. Чужое играет: ничего, его состояние не затираем.
     pub(super) fn receiver_report(&mut self, refresh: bool) {
-        // Перемотка ждёт докачки: позиция здесь ещё старая, телефону её слать нельзя.
-        if self.remote.is_some() || !self.online() || self.seek_wait.is_some() {
+        if self.remote.is_some() || !self.online() {
             return;
         }
         let me = self.remote_id.clone();

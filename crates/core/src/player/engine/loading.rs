@@ -125,11 +125,13 @@ impl Engine {
         let src = self.source(src, fade_in);
         let vol = self.gain();
         let paused = self.paused;
+        let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos).or_else(|| self.progress_of(&t));
         if let Some(sink) = self.sink() {
             sink.clear();
             sink.set_volume(vol);
             sink.append(src);
-            if paused {
+            // С места: играть начнёт перемотка, иначе слышно начало трека.
+            if paused || resume.is_some() {
                 sink.pause()
             } else {
                 sink.play()
@@ -149,13 +151,11 @@ impl Engine {
         }
         self.wave.remember_wave(&self.q.source, &self.uid, &t, &self.bg);
         self.progress_at = Instant::now();
-        let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
-        let sought = resume.is_some();
-        if let Some(pos) = resume.or_else(|| self.progress_of(&t)) {
+        if let Some(pos) = resume {
             self.cmd(Cmd::Seek(pos));
         }
-        if !paused {
-            self.receiver_sounding(sought);
+        if !paused && self.seek_wait.is_none() {
+            self.receiver_sounding(resume.is_some());
         }
         self.publish_soon();
         self.prefetch_next();

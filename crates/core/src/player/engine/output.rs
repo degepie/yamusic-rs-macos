@@ -188,6 +188,10 @@ impl Engine {
     }
 
     pub(super) fn pos(&self) -> f32 {
+        // Перемотка ждёт докачки: звук стоит, а место уже новое.
+        if let Some(sec) = self.seek_wait {
+            return sec.max(0.0);
+        }
         match self.sink() {
             Some(s) => s.get_pos().as_secs_f32(),
             None => self.held_pos.unwrap_or(0.0),
@@ -306,6 +310,10 @@ impl Engine {
         if let Some(s) = self.sink() {
             if let Err(e) = s.try_seek(Duration::from_secs_f32(sec.max(0.0))) {
                 log(format!("seek: {e:?}"));
+            }
+            // Пока перемотка ждала докачки, звук стоял.
+            if !self.paused {
+                s.play();
             }
         } else if self.held_pos.is_some() {
             self.held_pos = Some(sec.max(0.0));
