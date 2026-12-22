@@ -225,7 +225,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let player = Player::spawn(notifier());
     player.send(Cmd::Volume(cfg.volume));
     #[cfg(target_os = "macos")]
-    remote::watch_volume(&player);
+    remote::watch_volume(&player, &mut cfg);
     if cfg.log_volume {
         player.send(Cmd::Loudness(Loudness::Decibels));
     }

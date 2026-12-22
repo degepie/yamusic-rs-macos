@@ -145,9 +145,10 @@ fn send_volume(level: f32) {
     });
 }
 
-/// Телефон видит и меняет громкость компьютера, а не плеера. Звать до входа: её же называет приёмник.
+/// Громкость у плеера, клавиш и телефона одна — системная. Звать до входа: её же называет приёмник.
+/// При первом запуске системную убавляем на громкость плеера: он теперь играет в полную, и звук стал бы громче.
 #[cfg(target_os = "macos")]
-pub(super) fn watch_volume(player: &yamusic_core::player::Player) {
+pub(super) fn watch_volume(player: &yamusic_core::player::Player, cfg: &mut yamusic_core::config::Config) {
     thread_local! { static PLAYER: std::cell::OnceCell<yamusic_core::player::Player> = const { std::cell::OnceCell::new() }; }
     let _ = PLAYER.with(|p| p.set(player.clone()));
     crate::platform::speaker_volume::watch(|level| {
@@ -157,6 +158,14 @@ pub(super) fn watch_volume(player: &yamusic_core::player::Player) {
             }
         });
     });
+    if !cfg.system_volume {
+        // Без входа приложение ещё не играло: убавлять нечего.
+        if cfg.token.is_some() && !crate::platform::speaker_volume::scale_here(cfg.volume) {
+            return;
+        }
+        cfg.system_volume = true;
+        cfg.save();
+    }
 }
 
 impl Ctx {

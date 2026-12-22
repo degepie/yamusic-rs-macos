@@ -151,6 +151,10 @@ impl Engine {
     }
 
     pub(super) fn gain(&self) -> f32 {
+        if self.system_volume.is_some() {
+            // Громкость одна, системная: вторая внутри плеера только занижала бы её.
+            return 1.0;
+        }
         let v = self.volume;
         match self.loudness {
             Loudness::Square => v * v,

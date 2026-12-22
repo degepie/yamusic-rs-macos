@@ -2323,33 +2323,16 @@ fn phone_changes_the_system_volume_and_sees_it_instead_of_the_players() {
 }
 
 #[test]
-fn volume_button_is_shared_only_while_the_phone_drives_the_music() {
+fn system_volume_replaces_the_players_own() {
     let mut r = Rig::receiver();
-    r.cmd(Cmd::SystemVolume(Some(0.25)));
-    r.cmd(Cmd::Volume(0.7));
+    r.cmd(Cmd::Volume(0.5));
     r.e.sync();
-    assert_eq!((r.shown().volume, r.shown().shared_volume, r.shown().phone_volume), (0.7, false, None), "своя музыка — громкость плеера");
-    r.phone_plays_here();
-    r.e.sync();
-    assert_eq!((r.shown().volume, r.shown().shared_volume), (0.25, true));
-    r.cmd(Cmd::Volume(0.4));
-    r.e.sync();
-    assert_eq!((r.shown().volume, r.shown().phone_volume, r.e.volume), (0.4, Some((0.4, 1)), 0.7), "меняется системная");
-    // Телефон ушёл: кружок снова показывает громкость плеера.
-    r.e.phone_music = false;
-    r.e.sync();
-    assert_eq!((r.shown().volume, r.shown().shared_volume), (0.7, false));
-}
-
-#[test]
-fn raising_the_shared_volume_brings_back_a_muted_player() {
-    let mut r = Rig::receiver();
-    r.cmd(Cmd::SystemVolume(Some(0.25)));
-    r.cmd(Cmd::Volume(0.7));
-    r.cmd(Cmd::Volume(0.0));
-    r.phone_plays_here();
-    r.cmd(Cmd::SystemVolume(Some(0.2)));
-    assert_eq!(r.e.volume, 0.0, "убавили — тишина остаётся");
+    assert_eq!((r.shown().volume, r.shown().shared_volume, r.e.gain()), (0.5, false, 0.25));
     r.cmd(Cmd::SystemVolume(Some(0.3)));
-    assert_eq!(r.e.volume, 0.7);
+    r.e.sync();
+    assert_eq!((r.shown().volume, r.shown().shared_volume, r.e.gain()), (0.3, true, 1.0), "второй громкости внутри нет");
+    // Монитор по HDMI своей громкости не имеет: снова громкость плеера.
+    r.cmd(Cmd::SystemVolume(None));
+    r.e.sync();
+    assert_eq!((r.shown().volume, r.shown().shared_volume, r.e.gain()), (0.5, false, 0.25));
 }

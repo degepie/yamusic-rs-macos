@@ -41,6 +41,8 @@ pub struct Config {
     speakers_refresh_sealed: Option<String>,
     pub speakers_expires: Option<u64>,
     pub volume: f32,
+    /// На macOS громкость плеера уже заменена громкостью системы (см. `gui::remote::watch_volume`).
+    pub system_volume: bool,
     pub discord_enabled: bool,
     pub discord_app_id: String,
     /// system / light / dark
@@ -135,6 +137,7 @@ impl Default for Config {
             speakers_refresh_sealed: None,
             speakers_expires: None,
             volume: 0.6,
+            system_volume: false,
             discord_enabled: true,
             discord_app_id: String::new(),
             theme: "system".into(),

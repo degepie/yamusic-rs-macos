@@ -1,6 +1,6 @@
 //! Громкость компьютера и колонки как одна, пока управляем колонкой (macOS): клавиши громкости меняют
 //! колонку, ползунок системы показывает её уровень. Вернули музыку сюда — громкость прежняя.
-//! Пока музыка играет здесь, телефон видит и меняет ту же громкость системы, а не громкость плеера.
+//! Пока музыка играет здесь, плеер и телефон показывают и меняют ту же громкость системы.
 //! Систему слушаем через CoreAudio: разрешений это не требует, перехватывать клавиши не нужно.
 
 /// Меньше этого уровни считаем одинаковыми.
@@ -47,7 +47,7 @@ impl Follow {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::{follow, set, set_here, watch};
+pub use imp::{follow, scale_here, set, set_here, watch};
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -197,7 +197,21 @@ mod imp {
         send(level);
     }
 
-    /// Телефон сменил громкость. Пока играет колонка, ползунок системы показывает её: тогда не трогаем.
+    /// Умножить громкость системы и сообщить плееру; `false` — у выхода её нет.
+    pub fn scale_here(factor: f32) -> bool {
+        let out = WATCH.with_borrow_mut(|w| {
+            let w = w.as_mut()?;
+            let level = w.output.as_ref()?.set(w.level? * factor);
+            w.level = Some(level);
+            Some((w.send, level))
+        });
+        if let Some((send, level)) = out {
+            send(Some(level));
+        }
+        out.is_some()
+    }
+
+    /// Громкость сменили в плеере или с телефона. Пока играет колонка, ползунок системы показывает её: тогда не трогаем.
     pub fn set_here(level: f32) {
         let station = ACTIVE.with_borrow(Option::is_some);
         let back = WATCH.with_borrow_mut(|w| {

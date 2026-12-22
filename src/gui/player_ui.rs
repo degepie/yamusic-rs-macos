@@ -135,6 +135,10 @@ impl Ctx {
         app.set_track_format(s.format.as_str().into());
         app.set_duration(s.duration);
         app.set_volume(s.volume);
+        if s.shared_volume && s.volume > 0.0 {
+            // Звук могут выключить и клавишей: повторный клик по кнопке вернёт этот уровень.
+            app.set_unmuted_volume(s.volume);
+        }
         // Порядок и повтор — настройки локальной очереди: у устройства их нет.
         let local = s.remote.is_none();
         app.set_shuffle(s.shuffle && local);
@@ -727,13 +731,20 @@ pub(super) fn bind(app: &App, player: &Player) {
         // В режиме пульта это громкость устройства: ей не пишем настройки этого компьютера, а если
         // устройство громкость не принимает, ничего не шлём и ползунок возвращается на место.
         let (remote, locked, shown, shared) = p.with_state(|s| (s.remote.is_some(), super::remote::volume_locked(s), s.volume, s.shared_volume));
-        // Общая с телефоном громкость — системная: настройку плеера она не меняет.
+        // Громкость системы: настройку плеера она не меняет.
         let own = !remote && !shared;
         if locked {
             with_ctx(|c| c.ui().global::<App>().set_volume(shown));
             return;
         }
-        p.send(Cmd::Volume(v));
+        if remote || own {
+            p.send(Cmd::Volume(v));
+        } else {
+            // Движку сразу: иначе сверка с ним вернула бы ползунок назад.
+            p.send(Cmd::SystemVolume(Some(v)));
+            #[cfg(target_os = "macos")]
+            crate::platform::speaker_volume::set_here(v);
+        }
         with_ctx(|c| {
             // Щелчок трекпада на каждых 10% и упор в 0/100% (только от интерфейса: колёсико, ползунок).
             let old = c.ui().global::<App>().get_volume();
