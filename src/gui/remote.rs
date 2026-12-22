@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use slint::{ComponentHandle, Image};
-use yamusic_core::player::{Cmd, DeviceKind, ListKind, RemoteLink, Shared, Source, STATION_PREFIX};
+use yamusic_core::player::{Cmd, DeviceKind, ListKind, RemoteLink, Shared, Source, PHONE_MUSIC, STATION_PREFIX};
 
 use super::{with_ctx, App, Ctx, MenuEntry};
 
@@ -33,7 +33,7 @@ impl Row {
 }
 
 /// Строки списка: «Этот компьютер», подходящие устройства, недоступные в конце. Колонка, пока музыка
-/// здесь пришла с телефона, неактивна с подписью «музыка с телефона»: проверка в движке главная, это подсказка. Пока токена колонок
+/// здесь управляет телефон, неактивна с подписью «музыка с телефона»: проверка в движке главная, это подсказка. Пока токена колонок
 /// Яндекса нет (`speakers` — он есть), внизу пункт, который его подключает.
 pub(super) fn device_rows(s: &Shared, speakers: bool, tr: &dyn Fn(&str) -> String) -> Vec<Row> {
     let active = s.remote.as_ref().map(|r| r.id.as_str());
@@ -236,7 +236,7 @@ impl Ctx {
             HERE => self.player.send(Cmd::PlayOn(None)),
             WAIT => {}
             SPEAKERS => self.speakers_login_start(),
-            _ if id.starts_with(PHONE) => self.toast("Музыка пришла с телефона. Выберите колонку на телефоне"),
+            _ if id.starts_with(PHONE) => self.toast(PHONE_MUSIC),
             _ if id.starts_with(&format!("{OFFLINE}{STATION_PREFIX}")) => self.toast("Колонка не отвечает в этой сети. Проверьте, что компьютер и колонка в одной сети"),
             _ => {
                 if let Some(device) = id.strip_prefix(READY) {

@@ -1919,7 +1919,7 @@ fn guard_a_station_cannot_be_chosen_for_music_that_came_from_the_phone() {
     r.e.sync();
     assert!(r.shown().phone_music, "меню узнает об этом из Shared");
     r.pick_station();
-    assert_eq!(r.error().as_deref(), Some("Музыка пришла с телефона. Выберите колонку на телефоне"));
+    assert_eq!(r.error().as_deref(), Some(crate::player::PHONE_MUSIC));
     assert!(r.e.pending.is_none() && r.e.station_sent.is_none(), "соединение с колонкой даже не открыто");
     assert!(!r.e.paused, "играем как играли");
     // Запустили здесь своё — снова можно.
@@ -2165,14 +2165,45 @@ fn guard_the_phone_choosing_this_computer_while_a_station_is_waited_for_wins() {
 }
 
 #[test]
-fn guard_music_taken_back_from_the_phone_does_not_go_to_a_station() {
-    for (phone, expected) in [(true, Vec::new()), (false, vec!["playMusic"])] {
-        let mut r = Rig::with_station();
-        r.e.handback_phone = phone;
-        let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "T"})).unwrap();
-        r.e.handle(Msg::Handback(Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 12.5 }))));
-        assert_eq!(r.e.phone_music, phone);
-        r.pick_station();
-        assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), expected);
-    }
+fn a_station_opens_up_again_once_the_phone_no_longer_drives_the_music() {
+    let phone = || {
+        let mut r = Rig::receiver();
+        r.e.speakers = Some("y0_test".into());
+        r.e.stations = vec![(Station::for_test("m", "Мини"), true)];
+        r.phone_plays_here();
+        assert!(r.e.phone_music);
+        r
+    };
+    // Телефон забрал игру себе.
+    let mut r = phone();
+    r.frame(Frame { active: Some("phone"), paused: false, queue_v: 9, status_v: 9, ..Frame::default() });
+    assert!(!r.e.phone_music);
+    // Пауза и Play здесь: на волне это единственная кнопка, другой команды запуска нет.
+    let mut r = phone();
+    r.cmd(Cmd::PlayPause);
+    assert!(r.e.phone_music, "одной паузы мало");
+    r.cmd(Cmd::PlayPause);
+    assert!(!r.e.phone_music);
+    r.pick_station();
+    assert_eq!(r.out().iter().map(command).collect::<Vec<_>>(), ["playMusic"]);
+    // «Дальше» посреди музыки телефона её своей не делает.
+    let mut r = phone();
+    r.cmd(Cmd::Next);
+    assert!(r.e.phone_music);
+}
+
+#[test]
+fn guard_the_phone_starting_our_paused_music_takes_it_over_again() {
+    let mut r = Rig::receiver();
+    r.e.speakers = Some("y0_test".into());
+    r.e.stations = vec![(Station::for_test("m", "Мини"), true)];
+    r.base(Frame { active: Some("me"), paused: true, queue_by: "me", status_by: "me", ..Frame::default() });
+    assert!(!r.e.phone_music);
+    r.frame(Frame { active: Some("me"), paused: false, queue_by: "me", status_by: "phone", status_v: 5, ..Frame::default() });
+    assert!(r.e.phone_music, "Play нажали на телефоне");
+    // Пауза с телефона нашу музыку его музыкой не делает.
+    let mut r = Rig::receiver();
+    r.base(Frame { active: Some("me"), paused: false, queue_by: "me", status_by: "me", ..Frame::default() });
+    r.frame(Frame { active: Some("me"), paused: true, queue_by: "me", status_by: "phone", status_v: 5, ..Frame::default() });
+    assert!(!r.e.phone_music);
 }

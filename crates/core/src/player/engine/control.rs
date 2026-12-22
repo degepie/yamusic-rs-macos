@@ -648,10 +648,8 @@ impl Engine {
             p.progress_ms = st.position_ms(snap.at.elapsed());
             p
         });
-        let phone = self.remote.as_ref().and_then(|c| st.device(&c.id)).is_some_and(|d| d.kind == ynison::DeviceKind::Phone);
         self.remote_pause(Some(true));
         self.exit_remote(None);
-        self.handback_phone = phone;
         if let Some(playing) = playing {
             self.ask_handback(playing);
         }
@@ -684,8 +682,7 @@ impl Engine {
                 // Продолжили здесь по просьбе человека: это тоже запуск музыки.
                 self.receiver_user_started();
                 self.switch_to(r, false);
-                // Забрали с телефона — это всё ещё его музыка, на колонку она отсюда не идёт.
-                self.phone_music = std::mem::take(&mut self.handback_phone);
+                self.phone_music = false;
             }
             res => {
                 self.sh().loading = !self.loaded && self.q.current.is_some();

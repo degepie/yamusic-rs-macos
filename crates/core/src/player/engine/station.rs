@@ -4,7 +4,8 @@
 //! общий `Control::show`. Колонка сама качает музыку из Яндекса; мы только говорим ей, что играть.
 //!
 //! Защита от зацикливания «телефон → компьютер → колонка»:
-//! * музыка с телефона колонке не передаётся (`phone_music`, проверка в `take_station`);
+//! * пока музыкой здесь управляет телефон, колонке она не передаётся (`phone_music`, проверка в `take_station`);
+//!   телефон ушёл или человек сам нажал Play здесь — музыка снова своя;
 //! * отдав музыку, роль активного устройства в Ynison освобождаем (`receiver_release`), а пока
 //!   управляем колонкой, туда не публикуемся (`receiver_report` и `publish` молчат при `remote`);
 //! * телефон выбрал компьютер — режим колонки закрывается (`pause_station_if_ours`);
@@ -22,7 +23,7 @@ use crate::api::{Res, Track};
 use crate::config::log;
 use crate::player::station::{self as link, Event, Link};
 use crate::player::wave_session::entity_of;
-use crate::player::{Cmd, RemoteDevice, Source, STATION_PREFIX};
+use crate::player::{Cmd, RemoteDevice, Source, PHONE_MUSIC, STATION_PREFIX};
 #[cfg(not(test))]
 use crate::player::Msg;
 
@@ -162,9 +163,9 @@ impl Engine {
         self.remote.as_mut()?.station.as_mut()
     }
 
-    /// Музыка у нас своя: человек запустил здесь список или волну (в режиме пульта это команда устройству).
+    /// Музыка у нас своя: человек запустил её здесь, хотя бы кнопкой Play (в режиме пульта это команда устройству).
     pub(super) fn note_origin(&mut self, c: &Cmd) {
-        let here = self.remote.is_none() && matches!(c, Cmd::PlayList { .. });
+        let here = self.remote.is_none() && self.starts_here(c);
         // Волна закрывает пульт и играет здесь, на какое бы устройство он ни был направлен.
         if here || matches!(c, Cmd::Wave(_) | Cmd::TuneWave(_)) {
             self.phone_music = false;
@@ -278,7 +279,7 @@ impl Engine {
         }
         // Музыка с телефона колонке не передаётся: получилось бы «телефон → компьютер → колонка».
         if self.phone_music {
-            self.error("Музыка пришла с телефона. Выберите колонку на телефоне");
+            self.error(PHONE_MUSIC);
             return;
         }
         let Some(token) = self.speakers.clone() else {
@@ -555,7 +556,6 @@ impl Engine {
             self.resume();
         } else {
             self.resume_at = None;
-            self.handback_phone = false;
             let track_ids = std::iter::once(id).chain(frame.next.clone().filter(|n| !n.is_empty())).collect();
             self.ask_handback(Playing { entity_type: frame.entity_type, entity_id: frame.entity_id, track_ids, index: 0, progress_ms: position_ms });
         }

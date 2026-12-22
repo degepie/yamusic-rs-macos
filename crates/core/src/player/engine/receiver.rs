@@ -322,16 +322,19 @@ impl Engine {
         }
     }
 
+    /// Человек запускает музыку здесь: новое или то, что стояло на паузе.
+    pub(super) fn starts_here(&self, c: &Cmd) -> bool {
+        match c {
+            Cmd::PlayPause | Cmd::Resume | Cmd::Next | Cmd::Prev => self.paused,
+            Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_) => true,
+            _ => false,
+        }
+    }
+
     /// Человек сам включил музыку здесь: старую очередь теперь можно сообщать серверу, а чужое
     /// приостановленное устройство — перехватить. Пауза и просто играющая здесь музыка этого не дают.
     pub(super) fn receiver_user_action(&mut self, c: &Cmd) {
-        let standing = self.paused;
-        let starts = match c {
-            Cmd::PlayPause | Cmd::Resume | Cmd::Next | Cmd::Prev => standing,
-            Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_) => true,
-            _ => false,
-        };
-        if starts {
+        if self.starts_here(c) {
             self.receiver_user_started();
         } else if matches!(c, Cmd::PlayPause) {
             if let Some(rx) = self.receiver.as_mut() {
@@ -398,6 +401,8 @@ impl Engine {
         };
         let progress_changed = st.progress_ms != prev.progress_ms;
         let entity_changed = prev.entity != (st.entity_type.clone(), st.entity_id.clone());
+        // Телефон выбрал нас, прислал очередь или сам нажал Play: музыкой управляет он.
+        let phone_plays = take || queue_new || (status_new && foreign(&st.status_by) && prev.paused && !st.paused);
         let ids_changed = rx.seen.as_ref().is_some_and(|n| n.ids != prev.ids);
         let echo = |by: &str| by.is_empty() && rx.volume_sent.is_some_and(|t| t.elapsed() <= ECHO_WINDOW);
         let volume = pct.filter(|(p, by)| by != &me && rx.volume != Some(*p) && !echo(by)).map(|(p, _)| p);
@@ -427,6 +432,7 @@ impl Engine {
         if lost {
             self.receiver_lost(true);
         } else if active && (queue_new || status_new || take) {
+            self.phone_music |= phone_plays;
             self.receiver_apply(&st, at, queue_new || take, (entity_changed, ids_changed), progress_changed);
         }
     }
@@ -434,10 +440,13 @@ impl Engine {
     /// Мы больше не активны: другое устройство забрало игру или телефон снял роль — пауза и ни слова
     /// серверу: общее состояние теперь чужое.
     fn receiver_lost(&mut self, pause: bool) {
+        self.phone_music = false;
         if let Some(rx) = self.receiver.as_mut() {
             rx.synced = None;
             rx.intercepted = None;
             rx.claim = None;
+            // Команда телефона так и не прозвучала: отсчёт не должен дождаться чужого Play.
+            rx.timing = None;
         }
         self.cancel_receive();
         if pause && !self.paused {
@@ -490,6 +499,9 @@ impl Engine {
         let position_ms = st.position_ms(at.elapsed());
         if st.paused != self.paused {
             if st.paused {
+                if let Some(rx) = self.receiver.as_mut() {
+                    rx.timing = None;
+                }
                 self.pause_local();
             } else {
                 self.resume();
@@ -935,10 +947,11 @@ impl Engine {
             (None, Some(_)) => {
                 self.cancel_receive();
                 self.receiver = None;
+                self.phone_music = false;
             }
         }
         // Соединение меняет вид: пульт при этом остался бы без состояния.
-        if self.remote.is_some() {
+        if self.remote.is_some() && !self.station_mode() {
             self.exit_remote(None);
         }
         self.update_link();
