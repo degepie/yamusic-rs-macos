@@ -9,6 +9,7 @@ pub mod drift;
 pub mod history;
 pub mod landing;
 pub mod genius;
+pub mod glagol;
 pub mod musixmatch;
 pub mod netease;
 pub mod links;

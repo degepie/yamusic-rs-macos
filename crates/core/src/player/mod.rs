@@ -3,6 +3,7 @@
 mod engine;
 mod queue;
 mod remote;
+mod station;
 pub mod trailer;
 mod wave_session;
 
@@ -223,6 +224,12 @@ enum Msg {
     Resume(Res<Option<Resume>>),
     PlaySent,
     Remote { link: u64, event: remote::Event },
+    /// От колонки, которой управляем.
+    #[allow(dead_code)]
+    Station { link: u64, event: station::Event },
+    /// Колонки аккаунта и отвечает ли каждая в этой сети.
+    #[allow(dead_code)]
+    Stations(Res<Vec<(crate::api::glagol::Station, bool)>>),
     /// Метаданные треков очереди чужого устройства.
     RemoteTracks(Res<Vec<Track>>),
     /// Что играло на устройстве, с которого вернули игру сюда.

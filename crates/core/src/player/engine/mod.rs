@@ -493,6 +493,8 @@ impl Engine {
             },
             Msg::PlaySent => self.sh().plays_sent += 1,
             Msg::Remote { link, event } => self.on_remote_event(link, event),
+            // Каркас: разбирает часть «движок».
+            Msg::Station { .. } | Msg::Stations(_) => {}
             Msg::RemoteTracks(res) => self.on_remote_tracks(res),
             Msg::Handback(res) => self.on_handback(res),
             Msg::Received { request, paused, refresh, res } => self.on_received(request, paused, refresh, res),
