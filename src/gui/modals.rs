@@ -183,6 +183,8 @@ impl Ctx {
             }
             st.cfg.token_expires = t.expires_in.map(|s| yamusic_core::config::now_secs() + s);
             st.cfg.save();
+            // Поздний ответ прежнего входа мог уже создать `Net` без токена: соберётся заново с новым.
+            st.net = None;
         }
         let ui = self.ui();
         let app = ui.global::<App>();
