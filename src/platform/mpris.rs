@@ -151,7 +151,7 @@ async fn follow(server: &Server, player: &Player) {
     let mut track: Option<String> = None;
     // Обложка текущего трека: (id трека, канал из потока загрузки). Качаем в фоне,
     // чтобы сеть не задерживала метаданные и обработку D-Bus.
-    let mut art: Option<(String, mpsc::Receiver<Option<PathBuf>>)> = None;
+    let mut art: Option<(String, mpsc::Receiver<Option<Vec<u8>>>)> = None;
     // Где была позиция при прошлой проверке: скачок больше пары секунд — это перемотка,
     // о ней клиентам нужно сообщить сигналом Seeked.
     let mut last: Option<(Instant, f32)> = None;
@@ -189,7 +189,9 @@ async fn follow(server: &Server, player: &Player) {
             match rx.try_recv() {
                 Ok(found) => {
                     if let Some(t) = player.with_state(|st| st.track.clone()).filter(|t| t.id == id) {
-                        let _ = server.set_metadata(metadata(&t, s.duration, found.as_deref())).await;
+                        // Пишем файл только здесь: опоздавшая загрузка прошлого трека стёрла бы обложку текущего.
+                        let path = found.and_then(|b| save_cover(&yamusic_core::config::cache_dir(), &t.id, &b));
+                        let _ = server.set_metadata(metadata(&t, s.duration, path.as_deref())).await;
                     }
                 }
                 Err(TryRecvError::Empty) => art = Some((id, rx)),
@@ -272,9 +274,8 @@ fn repeat_of(status: LoopStatus) -> Repeat {
     }
 }
 
-/// Обложка для контроллеров: GNOME показывает `mpris:artUrl` только из `file://`,
-/// https-ссылку он не скачивает. Кладём картинку в кэш приложения, перезаписывая файл.
-fn cover_file(t: &Track) -> Option<PathBuf> {
+/// Скачать обложку для контроллеров.
+fn cover_file(t: &Track) -> Option<Vec<u8>> {
     let url = t.cover_url(400)?;
     let bytes = yamusic_core::net::http()
         .get(url)
@@ -285,12 +286,17 @@ fn cover_file(t: &Track) -> Option<PathBuf> {
         .ok()?
         .bytes()
         .ok()?;
-    let dir = yamusic_core::config::cache_dir();
-    std::fs::create_dir_all(&dir).ok()?;
+    Some(bytes.to_vec())
+}
+
+/// GNOME показывает `mpris:artUrl` только из `file://`, https-ссылку он не скачивает.
+/// Кладём картинку в кэш приложения, перезаписывая файл.
+fn save_cover(dir: &Path, id: &str, bytes: &[u8]) -> Option<PathBuf> {
+    std::fs::create_dir_all(dir).ok()?;
     // Имя с id трека: контроллеры кэшируют картинку по адресу, и при том же имени
     // новая обложка могла не обновиться. Старые файлы убираем, чтобы кэш не рос.
-    let safe: String = t.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with("mpris-cover") {
                 let _ = std::fs::remove_file(entry.path());
@@ -298,7 +304,7 @@ fn cover_file(t: &Track) -> Option<PathBuf> {
         }
     }
     let path = dir.join(format!("mpris-cover-{safe}"));
-    std::fs::write(&path, &bytes).ok()?;
+    std::fs::write(&path, bytes).ok()?;
     Some(path)
 }
 
@@ -334,6 +340,16 @@ mod tests {
         let uri = super::art_uri(std::path::Path::new("/tmp/cover art.png")).expect("uri");
         assert!(uri.starts_with("file:///"), "{uri}");
         assert!(!uri.contains(' '), "{uri}");
+    }
+
+    #[test]
+    fn only_the_last_saved_cover_stays() {
+        let dir = std::env::temp_dir().join(format!("yamusic-rs-cover-{}", std::process::id()));
+        let first = super::save_cover(&dir, "1", b"a").unwrap();
+        let second = super::save_cover(&dir, "2:3", b"b").unwrap();
+        assert!(!first.exists());
+        assert_eq!(std::fs::read(&second).unwrap(), b"b");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
