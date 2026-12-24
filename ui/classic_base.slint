@@ -357,7 +357,7 @@ export component HeaderButton inherits Rectangle {
 
 // Жёлтая точка 15 у играющего трека, сжимается до 0,6 за 0,3 с (NowPlayingIndicator).
 export component PlayingDot inherits Rectangle {
-    property <float> t: App.playing && App.motion ? mod(animation-tick() / 300ms, 2) : 0;
+    property <float> t: App.playing && App.motion && App.live ? mod(animation-tick() / 300ms, 2) : 0;
     property <float> k: t < 1 ? t : 2 - t;
     width: 15px * (1 - 0.4 * k);
     height: self.width;

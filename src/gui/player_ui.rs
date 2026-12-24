@@ -137,7 +137,7 @@ impl Ctx {
         self.update_source(&source);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
-        super::shell::retime_tick(s.playing || s.loading, ui.window());
+        super::shell::retime_tick(s.playing || s.loading, &ui);
         app.set_position(s.position);
         app.set_track_format(s.format.as_str().into());
         app.set_duration(s.duration);

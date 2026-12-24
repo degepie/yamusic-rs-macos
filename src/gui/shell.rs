@@ -89,7 +89,7 @@ thread_local! {
     static FOCUSED: Cell<bool> = const { Cell::new(true) };
     /// Окно с фокусом, или фокус ушёл на другой монитор. Иначе пятно «Моей волны»
     /// замирает: окно за полупрозрачным чужим система перекрытым не считает, и оно
-    /// рисовало ~27 кадров/с впустую. Обновляется в `retime_tick`.
+    /// рисовало ~27 кадров/с впустую. Обновляется в `retime_tick`, в интерфейс идёт из `sync_live`.
     pub(in crate::gui) static LIVE: Cell<bool> = const { Cell::new(true) };
     /// Обычное окно уже показывали: на маленьком экране развёрнутым открывается только первое.
     static OPENED: Cell<bool> = const { Cell::new(false) };
@@ -194,14 +194,27 @@ thread_local! {
 }
 
 /// Переключить частоту тика; таймер перезапускается, только когда режим сменился.
-pub(super) fn retime_tick(fast: bool, _w: &slint::Window) {
+pub(super) fn retime_tick(fast: bool, _ui: &AppWindow) {
     // Спрятанному в трей окну рисовать нечего, а смену трека и паузу приносит сам плеер.
     #[cfg(target_os = "linux")]
-    let fast = fast && super::pages::wave::window_shown(_w);
+    let fast = fast && super::pages::wave::window_shown(_ui.window());
     TICK_WANTED.set(fast);
     #[cfg(target_os = "macos")]
-    LIVE.set(FOCUSED.get() || sys::focus_on_other_screen(_w));
+    {
+        LIVE.set(FOCUSED.get() || sys::focus_on_other_screen(_ui.window()));
+        sync_live(_ui);
+    }
     apply_tick();
+}
+
+/// `App.live`: окно с фокусом (или он на другом мониторе) и не закрыто целиком.
+#[cfg(target_os = "macos")]
+fn sync_live(ui: &AppWindow) {
+    let app = ui.global::<App>();
+    let live = LIVE.get() && !OCCLUDED.get();
+    if app.get_live() != live {
+        app.set_live(live);
+    }
 }
 
 /// Окно видно, но фокус на другом мониторе: анимации идут реже. Только macOS.
@@ -1115,6 +1128,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         match ev {
             WindowEvent::Occluded(o) => {
                 OCCLUDED.set(*o);
+                with_ctx(|c| sync_live(&c.ui()));
                 // Строка текста встаёт на место сразу, не дожидаясь тика.
                 if !*o {
                     Timer::single_shot(Duration::ZERO, || with_ctx(|c| c.sync_player()));
@@ -1125,6 +1139,7 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
                 // Потерю фокуса разберёт ближайший тик: экран нового активного окна ещё не известен.
                 if *f {
                     LIVE.set(true);
+                    with_ctx(|c| sync_live(&c.ui()));
                     apply_tick();
                 }
             }

@@ -31,7 +31,7 @@ component DownloadMark inherits Rectangle {
     if state == 2: Rectangle {
         width: 18px;
         height: 18px;
-        property <angle> a: App.motion ? mod(animation-tick() / 1000ms, 1) * 360deg : 0deg;
+        property <angle> a: App.motion && App.live ? mod(animation-tick() / 1000ms, 1) * 360deg : 0deg;
         Rectangle {
             border-radius: 9px;
             border-width: 1.5px;
