@@ -2468,3 +2468,17 @@ fn music_started_here_while_the_phone_queue_loads_is_not_replaced_by_it() {
     r.e.receiver_report(false);
     assert_eq!(r.drain().iter().map(action).next(), Some("update_player_state"), "телефон узнаёт о выборе");
 }
+
+#[test]
+fn a_queue_edit_from_the_phone_keeps_the_download_the_current_track_waits_for() {
+    let mut r = Rig::receiver();
+    r.phone_plays_here();
+    r.e.loaded = false;
+    r.e.prefetching = Some(PrefetchKey::current("2"));
+    let tracks: Vec<_> = [2, 5].map(|id| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x"})).unwrap()).into();
+    let request = r.e.receiver.as_ref().unwrap().request_for_test();
+    let res = Ok(Some(Resume { source: Source::Wave, tracks, index: 0, position: 0.0 }));
+    r.e.handle(Msg::Received { request, paused: false, refresh: true, res });
+    assert!(r.e.q.queue.iter().any(|t| t.id == "5"), "очередь обновлена");
+    assert!(r.e.prefetching == Some(PrefetchKey::current("2")));
+}

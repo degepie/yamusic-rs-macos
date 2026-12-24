@@ -746,8 +746,10 @@ impl Engine {
         // Волна заказала порцию под прежнюю очередь: её ответ уже не нужен.
         self.wave.batch_gen += 1;
         self.prefetch = None;
-        self.prefetching = None;
+        // Пока файл не открыт, идущая предзагрузка — это он сам (`start_current` ждёт её): забыть её
+        // значит остаться без трека.
         if self.loaded {
+            self.prefetching = None;
             self.prefetch_next();
         }
     }
