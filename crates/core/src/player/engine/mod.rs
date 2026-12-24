@@ -116,6 +116,8 @@ pub(super) struct Engine {
     prefetching: Option<PrefetchKey>,
     prefetch_request: u64,
     errors_in_row: u32,
+    /// Текущий трек так и не загрузился: Play начнёт загрузку заново.
+    load_failed: bool,
     was_playing: bool,
     handled_seek: u64,
     /// Список устройств открыт (`Cmd::Devices`).
@@ -210,6 +212,7 @@ impl Engine {
             prefetching: None,
             prefetch_request: 0,
             errors_in_row: 0,
+            load_failed: false,
             was_playing: false,
             handled_seek: 0,
             devices_open: false,

@@ -23,6 +23,23 @@ fn failed_download_does_not_finish_or_repeat_the_track() {
 }
 
 #[test]
+fn play_retries_the_track_that_failed_to_load() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
+    e.q.current = Some(t(1));
+    e.q.queue = (2..=9).map(t).collect();
+    e.paused = false;
+    for _ in 0..5 {
+        e.on_load_error("сеть".into());
+    }
+    assert!(e.paused && !e.sh().loading);
+    let gen = e.gen;
+    e.cmd(Cmd::Resume);
+    assert!(e.gen > gen && e.sh().loading && !e.paused);
+    assert_eq!(e.errors_in_row, 0);
+}
+
+#[test]
 fn excellent_quality_opens_flac_and_falls_back_to_playable_mp3() {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;

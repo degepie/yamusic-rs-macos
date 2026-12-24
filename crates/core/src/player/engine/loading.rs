@@ -36,6 +36,7 @@ impl Engine {
     pub(super) fn start_current(&mut self) {
         self.gen += 1;
         self.loaded = false;
+        self.load_failed = false;
         self.wave.listen = None;
         self.current_buf = None;
         let Some(t) = self.q.current.clone() else { return };
@@ -172,6 +173,9 @@ impl Engine {
             self.play_from_queue();
         } else {
             self.sh().loading = false;
+            self.load_failed = true;
+            self.paused = true;
+            self.publish_soon();
             self.release_idle();
         }
     }
