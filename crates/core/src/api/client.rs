@@ -521,7 +521,12 @@ impl Api {
     /// Скачать файл потоком на диск; поднятый `stop` прерывает загрузку на следующем куске.
     pub fn download_to(&self, url: &str, path: &std::path::Path, stop: &std::sync::atomic::AtomicBool) -> Res<u64> {
         use std::io::{Read as _, Write as _};
-        let mut resp = self.get_url(url).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
+        // `get_url` не годится: его таймаут — на весь файл целиком. identity — ради сверки размера.
+        let mut resp = self.stream_http.get(url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .send()
+            .map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status()));
         }
@@ -716,5 +721,37 @@ mod tests {
         assert!(resp.read(&mut rest).is_err());
         assert!(started.elapsed() < Duration::from_millis(450));
         h.join().unwrap();
+    }
+
+    #[test]
+    fn download_to_is_limited_by_stall_not_by_total_time() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        // Паузы между байтами: короче таймаута простоя — файл скачивается, длиннее — ошибка.
+        for (pause, ok) in [(80, true), (600, false)] {
+            let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = server.local_addr().unwrap();
+            let h = std::thread::spawn(move || {
+                let (mut sock, _) = server.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 256];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = sock.read(&mut buf).unwrap();
+                    if n == 0 { break; }
+                    request.extend_from_slice(&buf[..n]);
+                }
+                sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n").unwrap();
+                for b in b"abcdef" {
+                    std::thread::sleep(Duration::from_millis(pause));
+                    if sock.write_all(&[*b]).is_err() { break; }
+                }
+            });
+            let api = Api::local_server_with_stream_timeout(format!("http://{addr}"), Duration::from_millis(300));
+            let path = std::env::temp_dir().join(format!("yamusic-download-test-{}-{pause}", std::process::id()));
+            let res = api.download_to(&format!("http://{addr}/track.flac"), &path, &std::sync::atomic::AtomicBool::new(false));
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(res.ok(), ok.then_some(6), "пауза {pause} мс");
+            h.join().unwrap();
+        }
     }
 }
