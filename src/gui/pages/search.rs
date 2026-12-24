@@ -167,6 +167,9 @@ impl Ctx {
             st.search.results_key = key;
             // Новый запрос идёт без перехода: его ошибку показываем, даже если текст тот же.
             st.nav.failed.clear();
+            if let Some(net) = &st.net {
+                net.forget_failed(false);
+            }
             st.search.results_shown = None;
             st.search.results.clear();
             for block in ["sr-artists", "sr-albums", "sr-playlists"] {

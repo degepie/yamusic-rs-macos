@@ -355,6 +355,18 @@ impl Engine {
     }
 
     pub(super) fn do_seek(&mut self, sec: f32) {
+        // Звук у края докачанного: колбэк ждёт байтов, и `try_seek` ждал бы их вместе с ним.
+        // Источник открываем заново, это место уже скачано.
+        if let Some(s) = self.sink().filter(|_| !self.seek_ready(self.pos() + 1.0)) {
+            self.cut.store(true, Ordering::SeqCst);
+            s.clear();
+            // Второй clear — обнулить счётчик очистки в rodio: иначе он съел бы новый источник.
+            self.track_sink();
+            if !self.restore_at(sec.max(0.0)) {
+                log("seek: источник не открылся");
+            }
+            return;
+        }
         if let Some(s) = self.sink() {
             if let Err(e) = s.try_seek(Duration::from_secs_f32(sec.max(0.0))) {
                 log(format!("seek: {e:?}"));

@@ -32,7 +32,7 @@ fn play_retries_the_track_that_failed_to_load() {
     for _ in 0..5 {
         e.on_load_error("сеть".into());
     }
-    assert!(e.paused && !e.sh().loading);
+    assert!(e.standing() && !e.paused && !e.sh().loading);
     let gen = e.gen;
     e.cmd(Cmd::Resume);
     assert!(e.gen > gen && e.sh().loading && !e.paused);
@@ -49,12 +49,17 @@ fn after_failed_loads_a_new_wave_does_not_bring_the_old_track_back() {
     for _ in 0..5 {
         e.on_load_error("сеть".into());
     }
-    assert!(e.paused && !e.sh().loading);
+    assert!(e.standing() && !e.paused && !e.sh().loading);
     let gen = e.gen;
     e.cmd(Cmd::Wave(Source::Wave));
     e.cmd(Cmd::Resume);
     assert_eq!(e.gen, gen);
-    assert!(!e.paused);
+    assert!(!e.standing());
+    // Первая попытка сорвалась, порция пришла по повтору (replace = false): волна всё равно играет.
+    let tracks = vec![crate::api::parse_track(&serde_json::json!({"id": 50, "title": "w"})).unwrap()];
+    e.on_batch(crate::api::Batch { tracks, liked: Vec::new(), batch_id: String::new(), session: String::new(), seeds: Vec::new() }, false);
+    assert_eq!(e.q.current.as_ref().map(|t| t.id.as_str()), Some("50"));
+    assert!(e.sh().loading);
 }
 
 #[test]
@@ -62,14 +67,26 @@ fn after_failed_loads_next_plays_without_an_extra_play() {
     let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
     e.q.current = Some(t(1));
+    e.q.history.push(t(100));
     e.q.queue = (2..=9).map(t).collect();
     e.paused = false;
     for _ in 0..5 {
         e.on_load_error("сеть".into());
     }
-    assert!(e.paused && !e.sh().loading);
+    assert!(e.standing() && !e.paused && !e.sh().loading);
+    e.cmd(Cmd::Prev);
+    assert!(!e.standing() && e.sh().loading, "назад");
+    e.errors_in_row = 4;
+    e.on_load_error("сеть".into());
+    assert!(e.standing());
     e.cmd(Cmd::Next);
-    assert!(!e.paused && e.sh().loading);
+    assert!(!e.standing() && e.sh().loading, "дальше");
+    // Остановил человек: после неудачи «Дальше» остаётся на паузе.
+    e.paused = true;
+    e.errors_in_row = 4;
+    e.on_load_error("сеть".into());
+    e.cmd(Cmd::Next);
+    assert!(e.paused);
 }
 
 #[test]

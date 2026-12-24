@@ -123,6 +123,7 @@ impl Engine {
         let later = RELEASE_IDLE && paused && self.audio.is_none();
         if !later && !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");
+            self.load_failed = true;
             self.sh().loading = false;
             return;
         }
@@ -170,11 +171,10 @@ impl Engine {
         !self.loaded && self.q.current.is_some() && !self.load_failed
     }
 
-    /// Уходим с трека, на котором остановила серия ошибок: паузу поставил движок, а не человек.
-    pub(super) fn leave_failed(&mut self) {
-        if self.load_failed && self.errors_in_row >= 5 {
-            self.paused = false;
-        }
+    /// Звука нет и сам он не появится: пауза или трек, который не загрузился. Своё `paused` неудача
+    /// не меняет, чтобы «Дальше», «Назад» и дизлайк после неё играли или молчали, как было выбрано.
+    pub(super) fn standing(&self) -> bool {
+        self.paused || (self.load_failed && self.q.current.is_some())
     }
 
     pub(super) fn on_load_error(&mut self, e: String) {
@@ -196,7 +196,6 @@ impl Engine {
         } else {
             self.sh().loading = false;
             self.load_failed = true;
-            self.paused = true;
             self.publish_soon();
             self.release_idle();
         }

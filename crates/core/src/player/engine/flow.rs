@@ -15,8 +15,12 @@ impl Engine {
         self.end_current(Some("skip"), true, "other_track");
         self.clear_queue();
         self.q.list = None;
-        // Незагрузившийся трек больше не нужен: следующий за командой Resume не должен брать его снова.
-        self.load_failed = false;
+        // Незагрузившийся трек больше не нужен: Resume после команды не должен брать его снова, а порция
+        // волны должна начать играть, даже если придёт не с первой попытки.
+        if std::mem::take(&mut self.load_failed) {
+            self.q.current = None;
+            self.sh().track = None;
+        }
         self.set_source(src);
         self.feedback("radioStarted", None, None);
         if fetch {

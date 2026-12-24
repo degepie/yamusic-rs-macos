@@ -341,7 +341,7 @@ impl Engine {
     /// Человек запускает музыку здесь: новое или то, что стояло на паузе.
     pub(super) fn starts_here(&self, c: &Cmd) -> bool {
         match c {
-            Cmd::PlayPause | Cmd::Resume | Cmd::Next | Cmd::Prev => self.paused,
+            Cmd::PlayPause | Cmd::Resume | Cmd::Next | Cmd::Prev => self.standing(),
             Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_) => true,
             _ => false,
         }
@@ -378,7 +378,7 @@ impl Engine {
         let me = self.remote_id.clone();
         let Some(snap) = &self.snap else { return };
         let (st, at) = (snap.st.clone(), snap.at);
-        let playing_received = !self.paused;
+        let playing_received = !self.standing();
         let Some(rx) = self.receiver.as_mut() else { return };
         let now = Instant::now();
         let active = st.active.as_deref() == Some(me.as_str());
@@ -504,6 +504,7 @@ impl Engine {
                 return;
             }
             self.cancel_receive();
+            self.cancel_handback();
             if let Some(rx) = self.receiver.as_mut() {
                 rx.synced = Some(item.id.clone());
                 rx.timing = (!st.paused).then(|| Timing { since: Instant::now(), queue: "своя", file: "?" });
@@ -529,7 +530,7 @@ impl Engine {
             self.receiver_start(st, at, true);
         }
         let position_ms = st.position_ms(at.elapsed());
-        if st.paused != self.paused {
+        if st.paused != self.standing() {
             if st.paused {
                 if let Some(rx) = self.receiver.as_mut() {
                     rx.timing = None;
@@ -823,7 +824,7 @@ impl Engine {
         let me = self.remote_id.clone();
         let Some((id, duration_ms)) = self.q.current.as_ref().map(|t| (t.id.clone(), t.duration_ms)) else { return false };
         let Some(now) = self.ynison_now() else { return false };
-        let (paused, position_ms) = (self.paused, (self.local_position() * 1000.0) as u64);
+        let (paused, position_ms) = (self.standing(), (self.local_position() * 1000.0) as u64);
         let out = [
             self.report_queue(&me, &now, true),
             ynison::set_active(&me, Some(&me)),
@@ -901,7 +902,7 @@ impl Engine {
         let (active, idle) = (active_id.as_deref() == Some(me.as_str()), active_id.is_none());
         let free = idle || (!active && other_paused);
         let Some((id, duration_ms)) = self.q.current.as_ref().map(|t| (t.id.clone(), t.duration_ms)) else { return };
-        let (paused, loaded) = (self.paused, self.loaded);
+        let (paused, loaded) = (self.standing(), self.loaded);
         let position_ms = (self.local_position() * 1000.0) as u64;
         let Some(rx) = self.receiver.as_mut().filter(|rx| !rx.pending && !rx.settling()) else { return };
         if paused {

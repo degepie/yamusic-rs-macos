@@ -277,7 +277,7 @@ impl Engine {
     /// Через сколько нужен следующий `tick`: 200 мс, пока что-то идёт или грузится, иначе 1 с, но не позже ближайшего срока.
     /// Всё остальное (команды, загрузки, ответы сети) приходит сообщением и будит цикл само.
     fn tick_wait(&self) -> Duration {
-        let busy = !self.paused || self.fading.is_some() || self.sh().loading || self.remote_busy();
+        let busy = !self.standing() || self.fading.is_some() || self.sh().loading || self.remote_busy();
         let mut wait = Duration::from_millis(if busy { 200 } else { 1000 });
         let now = Instant::now();
         let deadlines = [
@@ -357,10 +357,11 @@ impl Engine {
     /// Состояние движка → Shared для UI.
     pub(super) fn sync(&mut self) {
         let playing = self.loaded && !self.paused && self.sink().map(|s| !s.is_paused()).unwrap_or(false);
+        let standing = self.standing();
         let pos = if self.loaded { self.pos() } else { 0.0 };
         let mut s = self.shared.lock().unwrap();
         s.playing = playing;
-        s.paused = self.paused;
+        s.paused = standing;
         if s.seek_request == self.handled_seek || s.track.is_none() {
             s.position = pos;
         }
@@ -739,13 +740,12 @@ impl Engine {
                 }
                 let _ = done.send(());
             }
-            Cmd::PlayPause if self.paused => self.resume(),
+            Cmd::PlayPause if self.standing() => self.resume(),
             Cmd::PlayPause => {
                 self.pause_local();
                 self.publish_soon();
             }
             Cmd::Next => {
-                self.leave_failed();
                 self.errors_in_row = 0;
                 if self.q.current.is_some() {
                     self.advance(End::Skip);
@@ -827,7 +827,6 @@ impl Engine {
                 if i >= self.q.queue.len() {
                     return;
                 }
-                self.leave_failed();
                 self.end_current(Some("skip"), true, "other_track");
                 if self.q.jump(i) {
                     self.stop_audio();
