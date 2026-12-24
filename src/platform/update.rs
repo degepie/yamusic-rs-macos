@@ -169,10 +169,18 @@ fn no_access(path: &Path, e: std::io::Error) -> String {
 /// Скачать новую версию, проверить и подменить запущенную. Возвращает, что запускать.
 pub fn install(r: &Release) -> Result<PathBuf, String> {
     let t = target().ok_or("обновление ставится только вручную")?;
-    let a = r.file.as_ref().ok_or_else(|| format!("в релизе нет {}", t.asset))?;
-    let bytes = download(a)?;
+    // Windows ставит релиз с версией в теге, его файлы не пересоздаются.
+    let a = if cfg!(windows) { r.file.clone() } else { latest_asset(r.file.as_ref(), check) };
+    let a = a.ok_or_else(|| format!("в релизе нет {}", t.asset))?;
+    let bytes = download(&a)?;
     replace(&t.path, &bytes)?;
     Ok(t.path.clone())
+}
+
+/// nightly пересоздаётся под теми же адресами, и запомненные проверкой размер и SHA-256 к новому
+/// файлу не подходят: перед загрузкой спрашиваем заново. Не вышло — берём запомненные.
+fn latest_asset(known: Option<&Asset>, check: impl FnOnce() -> Result<Option<Release>, String>) -> Option<Asset> {
+    check().ok().flatten().and_then(|r| r.file).or_else(|| known.cloned())
 }
 
 /// Windows: запущенный exe нельзя перезаписать, но можно переименовать в `.old.exe`.
@@ -530,6 +538,19 @@ mod tests {
             assert_eq!(sibling(Path::new("/home/u/.local/bin/yamusic-rs"), "new"), Path::new("/home/u/.local/bin/.yamusic-rs.new"));
         }
         assert_eq!(APP.name, "yamusic-rs");
+    }
+
+    #[test]
+    fn republished_nightly_replaces_the_remembered_file() {
+        let asset = |sha: &str| Asset { url: "https://x/a".into(), size: 1, sha256: sha.into() };
+        let release = |file| Release { version: String::new(), page: String::new(), changes: String::new(), file };
+        let known = asset("aa");
+        let got = |answer| latest_asset(Some(&known), || answer).map(|a| a.sha256);
+        assert_eq!(got(Ok(Some(release(Some(asset("bb")))))).as_deref(), Some("bb"));
+        // Ошибка или лимит GitHub, релиза нет, в релизе нет файла — остаётся запомненный.
+        for answer in [Err("403".to_string()), Ok(None), Ok(Some(release(None)))] {
+            assert_eq!(got(answer).as_deref(), Some("aa"));
+        }
     }
 
     #[test]
