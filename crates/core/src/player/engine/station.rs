@@ -519,10 +519,11 @@ impl Engine {
         }
     }
 
-    /// Трек, тип и id источника на колонке; `None`, если источника у неё нет.
+    /// Трек, тип и id волны на колонке; `None`, если на ней не волна. Список колонки сюда не годится:
+    /// телефон присылает от него один трек, и тот играл бы по кругу.
     pub(super) fn station_playing(&self) -> Option<(String, String, String)> {
         let f = self.mode()?.frame.as_ref()?;
-        (!f.entity_id.is_empty() && f.entity_type != "VARIOUS").then(|| (f.track_id.clone(), f.entity_type.clone(), f.entity_id.clone()))
+        (!f.entity_id.is_empty() && f.entity_type == "RADIO").then(|| (f.track_id.clone(), f.entity_type.clone(), f.entity_id.clone()))
     }
 
     /// Телефон выбрал компьютер: колонка получает паузу, если играет то, что включили мы. Чужую музыку не трогаем.
@@ -562,8 +563,14 @@ impl Engine {
             self.resume();
         } else {
             self.resume_at = None;
-            let track_ids = std::iter::once(id).chain(frame.next.clone().filter(|n| !n.is_empty())).collect();
-            self.ask_handback(Playing { entity_type: frame.entity_type, entity_id: frame.entity_id, track_ids, index: 0, progress_ms: position_ms });
+            // Всего списка колонка не присылает, а из пары треков он играл бы по кругу: берём один трек, дальше волна по нему.
+            let playing = if frame.entity_type == "RADIO" {
+                let track_ids = std::iter::once(id).chain(frame.next.clone().filter(|n| !n.is_empty())).collect();
+                Playing { entity_type: frame.entity_type, entity_id: frame.entity_id, track_ids, index: 0, progress_ms: position_ms }
+            } else {
+                Playing { entity_type: "VARIOUS".into(), entity_id: String::new(), track_ids: vec![id], index: 0, progress_ms: position_ms }
+            };
+            self.ask_handback(playing);
         }
     }
 

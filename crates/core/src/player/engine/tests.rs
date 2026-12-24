@@ -1938,13 +1938,13 @@ fn handing_back_goes_to_a_queued_or_played_track_locally_and_asks_the_api_for_a_
     r.cmd(Cmd::PlayOn(None));
     assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("3"));
     assert!(!r.e.paused && r.e.handback_asked.is_none());
-    // Чужой трек: список и место из кадра, дальше всё по API.
+    // Чужой трек из списка колонки: один, без списка, — дальше по нему пойдёт волна.
     let mut r = Rig::at_station(0.0);
     r.e.api = Some(Api::new(""));
     r.speaker_frame(glagol::Frame { entity_type: "PLAYLIST".into(), entity_id: "1:2".into(), ..speaker_frame("55") });
     r.cmd(Cmd::PlayOn(None));
     let asked = r.e.handback_asked.take().expect("трек запрошен у API");
-    assert_eq!((asked.entity_type.as_str(), asked.entity_id.as_str(), asked.track_ids.clone(), asked.index), ("PLAYLIST", "1:2", vec!["55".to_string(), "8".to_string()], 0));
+    assert_eq!((asked.entity_type.as_str(), asked.entity_id.as_str(), asked.track_ids.clone(), asked.index), ("VARIOUS", "", vec!["55".to_string()], 0));
     assert!(r.shown().loading);
 }
 
@@ -2418,4 +2418,13 @@ fn system_volume_replaces_the_players_own() {
     r.cmd(Cmd::SystemVolume(None));
     r.e.sync();
     assert_eq!((r.shown().volume, r.shown().shared_volume, r.e.gain()), (0.5, false, 0.25));
+}
+
+#[test]
+fn a_station_list_is_not_passed_on_to_a_lone_track_from_the_phone() {
+    let mut r = Rig::at_station(0.0);
+    r.e.age_station(Duration::from_secs(2));
+    assert!(r.e.station_playing().is_some_and(|(_, kind, _)| kind == "RADIO"));
+    r.speaker_frame(glagol::Frame { entity_type: "PLAYLIST".into(), entity_id: "1:2".into(), ..speaker_frame("7") });
+    assert_eq!(r.e.station_playing(), None);
 }
