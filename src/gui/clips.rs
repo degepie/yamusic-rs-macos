@@ -12,6 +12,8 @@ use super::{with_ctx, Ctx};
 thread_local! {
     /// Играла ли музыка, когда открыли первый клип: после закрытия окна она продолжается только тогда.
     static RESUME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Номер последнего выбранного клипа: окно одно, и ответ по прежнему выбору его не занимает.
+    static REQUEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Опрос загрузки видео: живёт, пока плеер не готов или не отказал, и кончается сам.
     static WATCH: slint::Timer = slint::Timer::default();
 }
@@ -33,9 +35,19 @@ impl Ctx {
     pub(super) fn play_clip(self: &Rc<Self>, id: String) {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let api = net.api.clone();
+        #[cfg(target_os = "macos")]
+        let request = {
+            REQUEST.set(REQUEST.get() + 1);
+            REQUEST.get()
+        };
         std::thread::spawn(move || {
             let res = api.clip(&id).and_then(|clip| clip_target(&api, &clip).map(|url| (clip, url)));
             let _ = slint::invoke_from_event_loop(move || {
+                // На остальных системах каждый клик открывает свою вкладку браузера.
+                #[cfg(target_os = "macos")]
+                if REQUEST.get() != request {
+                    return;
+                }
                 with_ctx(|c| match res {
                     Ok((clip, url)) => c.show_clip(&clip, &url),
                     Err(e) => c.toast(format!("Не удалось открыть клип: {e}")),
