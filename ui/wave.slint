@@ -70,7 +70,19 @@ component GlassButton inherits Rectangle {
     }
 }
 
-// Слот колеса. `p` — расстояние от центра в слайдах; сдвиг и прозрачность — формула оригинала.
+// Место слота колеса по расстоянию `p` от центра — формула оригинала. Нужно слоту и наведению.
+global SlotPos {
+    public pure function x(p: float, wrap-x: length) -> length {
+        let t = abs(p) / 4;
+        let f = t <= 1 ? 3.14159265 - t * 1.57079633 : t <= 2 ? 1.57079633 - (t - 1) * 1.57079633 : 0;
+        wrap-x + 120px * (1 + cos(f * 1rad))
+    }
+    public pure function y(p: float, slide-h: length, area-h: length) -> length {
+        area-h / 2 + p * slide-h - 40px
+    }
+}
+
+// Слот колеса. `p` — расстояние от центра в слайдах; прозрачность — формула оригинала.
 component WheelSlot inherits Rectangle {
     in property <WheelEntry> entry;
     in property <float> p;
@@ -78,20 +90,20 @@ component WheelSlot inherits Rectangle {
     in property <length> wrap-x;
     in property <length> area-h;
     in property <length> area-w;
-    in property <length> pointer-x;
-    in property <length> pointer-y;
+    // Указатель над слотом и над значком play.
+    in property <bool> hot;
+    in property <bool> zoomed;
     callback clicked;
 
     property <float> t: abs(p) / 4;
-    property <float> f: t <= 1 ? 3.14159265 - t * 1.57079633 : t <= 2 ? 1.57079633 - (t - 1) * 1.57079633 : 0;
     property <float> a: min(t / 2, 1);
     property <float> s: max(0, min(1, (a - 0.42) / 0.58));
-    property <length> yc: area-h / 2 + p * slide-h;
+    property <length> yc: root.y + 40px;
     // Маска оригинала: прозрачные 15% сверху и снизу.
     property <float> edge: yc < area-h * 0.15 ? yc / (area-h * 0.15) : yc > area-h * 0.85 ? (area-h - yc) / (area-h * 0.15) : 1;
 
-    x: wrap-x + 120px * (1 + cos(f * 1rad));
-    y: yc - 40px;
+    x: SlotPos.x(p, wrap-x);
+    y: SlotPos.y(p, slide-h, area-h);
     width: area-w - wrap-x;
     height: 80px;
     // Прозрачность раздаётся детям: opacity на слоте — слой на каждый слот в каждом кадре.
@@ -108,14 +120,12 @@ component WheelSlot inherits Rectangle {
         source: entry.cover;
         alpha: root.alpha;
         if !entry.control-accent: HoverIcon {
-            property <bool> hot: abs(root.p) < 2.5 && root.pointer-x >= 0px && root.pointer-x < root.width
-                && root.pointer-y >= 0px && root.pointer-y < root.height;
-            property <float> reveal: hot ? 1 : 0;
+            property <float> reveal: root.hot ? 1 : 0;
             animate reveal { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
             visible: self.reveal > 0;
             source: Icons.play-filled;
             size: 40px;
-            zoomed: hot && abs(root.pointer-x - 40px) < 20px && abs(root.pointer-y - 40px) < 20px;
+            zoomed: root.zoomed;
             alpha: root.alpha * self.reveal;
         }
     }
@@ -627,7 +637,43 @@ export component WavePage inherits Rectangle {
             App.wheel-offset = target;
         }
 
+        // Наведение считается здесь один раз: координаты мыши в слотах перерисовывали бы окно
+        // на каждое движение. Номера слотов под указателем; при низком окне соседние
+        // перекрываются, поэтому их бывает два.
+        property <int> none: -1000000;
+        property <int> hot-a: none;
+        property <int> hot-b: none;
+        property <int> zoom-at: none;
+        // Указатель относительно слота.
+        pure function left(ordinal: int) -> length {
+            wheel-input.mouse-x - SlotPos.x(ordinal - wheel.offset, wheel.wrap-x)
+        }
+        pure function top(ordinal: int) -> length {
+            wheel-input.mouse-y - SlotPos.y(ordinal - wheel.offset, wheel.slide-h, wheel.height)
+        }
+        pure function over(ordinal: int) -> bool {
+            wheel-input.has-hover && abs(ordinal - wheel.offset) < 2.5
+                && wheel.left(ordinal) >= 0px && wheel.left(ordinal) < wheel.width - wheel.wrap-x
+                && wheel.top(ordinal) >= 0px && wheel.top(ordinal) < 80px
+        }
+        pure function on-play(ordinal: int) -> bool {
+            ordinal != wheel.none && abs(wheel.left(ordinal) - 40px) < 20px && abs(wheel.top(ordinal) - 40px) < 20px
+        }
+        function hover() {
+            // Нижний слот, начавшийся выше указателя, и слот над ним.
+            let low = floor((wheel-input.mouse-y + 40px - wheel.height / 2) / wheel.slide-h + wheel.offset);
+            wheel.hot-a = wheel.over(low) ? low : wheel.none;
+            wheel.hot-b = wheel.over(low - 1) ? low - 1 : wheel.none;
+            wheel.zoom-at = wheel.on-play(wheel.hot-a) ? wheel.hot-a : wheel.on-play(wheel.hot-b) ? wheel.hot-b : wheel.none;
+        }
+        changed offset => { self.hover(); }
+        changed width => { self.hover(); }
+        changed height => { self.hover(); }
+
         wheel-input := TouchArea {
+            changed mouse-x => { wheel.hover(); }
+            changed mouse-y => { wheel.hover(); }
+            changed has-hover => { wheel.hover(); }
             scroll-event(e) => {
                 // Колесо проходит 0,3 прокрутки, как у оригинала (Swiper, mousewheel.sensitivity: .3):
                 // в Windows щелчок теперь даёт пиксели Chromium. На Linux Slint даёт 60 px на щелчок —
@@ -641,8 +687,8 @@ export component WavePage inherits Rectangle {
                 property <int> idx: mod(mod(ordinal, wheel.n) + wheel.n, wheel.n);
                 entry: App.wheel[idx];
                 p: ordinal - wheel.offset;
-                pointer-x: wheel-input.has-hover ? wheel-input.mouse-x - self.x : -1px;
-                pointer-y: wheel-input.mouse-y - self.y;
+                hot: ordinal == wheel.hot-a || ordinal == wheel.hot-b;
+                zoomed: ordinal == wheel.zoom-at;
                 slide-h: wheel.slide-h;
                 wrap-x: wheel.wrap-x;
                 area-h: wheel.height;
