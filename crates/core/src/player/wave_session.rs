@@ -134,7 +134,12 @@ impl Resume {
 }
 
 pub(super) fn fetch_resume(api: &Api, cancelled: &dyn Fn() -> bool) -> Res<Option<Resume>> {
-    resume_from(api, crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id(), cancelled)?)
+    let at = Instant::now();
+    let playing = crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id(), cancelled)?;
+    let state = at.elapsed();
+    let resume = resume_from(api, playing);
+    log(format!("запуск: состояние Ynison за {} мс, треки ещё за {} мс", state.as_millis(), (at.elapsed() - state).as_millis()));
+    resume
 }
 
 /// То же по уже известному состоянию: так игра возвращается с другого устройства.

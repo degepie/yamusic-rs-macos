@@ -54,48 +54,13 @@ mod imp {
     use std::cell::RefCell;
     use std::ffi::c_void;
 
+    use yamusic_core::audio::hal::{code, default_output, get, listen, put, unlisten, Address, DEFAULT_OUTPUT, SYSTEM};
+
     use super::Follow;
 
-    #[repr(C)]
-    struct Address {
-        selector: u32,
-        scope: u32,
-        element: u32,
-    }
-
-    type Listener = extern "C" fn(u32, u32, *const Address, *mut c_void) -> i32;
-
-    #[link(name = "CoreAudio", kind = "framework")]
-    extern "C" {
-        fn AudioObjectGetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
-        fn AudioObjectSetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: u32, data: *const c_void) -> i32;
-        fn AudioObjectAddPropertyListener(object: u32, address: *const Address, listener: Listener, data: *mut c_void) -> i32;
-        fn AudioObjectRemovePropertyListener(object: u32, address: *const Address, listener: Listener, data: *mut c_void) -> i32;
-    }
-
-    const fn code(s: &[u8; 4]) -> u32 {
-        u32::from_be_bytes(*s)
-    }
-
-    const SYSTEM: u32 = 1;
-    const DEFAULT_OUTPUT: Address = Address { selector: code(b"dOut"), scope: code(b"glob"), element: 0 };
     /// Общая громкость устройства: та же, что у клавиш и ползунка системы.
     const VOLUME: Address = Address { selector: code(b"vmvc"), scope: code(b"outp"), element: 0 };
     const MUTE: Address = Address { selector: code(b"mute"), scope: code(b"outp"), element: 0 };
-
-    /// `T` — ровно тот тип, что у свойства: f32 у громкости, u32 у остальных.
-    fn get<T: Default>(object: u32, address: &Address) -> Option<T> {
-        let mut value = T::default();
-        let mut size = size_of::<T>() as u32;
-        // SAFETY: буфер — живая переменная указанного размера, CoreAudio пишет не больше `size`.
-        let status = unsafe { AudioObjectGetPropertyData(object, address, 0, std::ptr::null(), &mut size, (&raw mut value).cast()) };
-        (status == 0 && size == size_of::<T>() as u32).then_some(value)
-    }
-
-    fn put<T>(object: u32, address: &Address, value: T) {
-        // SAFETY: значение живёт до конца вызова, размер — его собственный.
-        unsafe { AudioObjectSetPropertyData(object, address, 0, std::ptr::null(), size_of::<T>() as u32, (&raw const value).cast()) };
-    }
 
     /// Зовётся из потока CoreAudio: здесь только передаём событие главному потоку.
     extern "C" fn changed(_object: u32, _count: u32, _addresses: *const Address, _data: *mut c_void) -> i32 {
@@ -117,12 +82,7 @@ mod imp {
 
     /// Слушать смену выхода по умолчанию.
     fn listen_output(tag: usize) {
-        // SAFETY: слушатель — статическая функция, метка — только число.
-        unsafe { AudioObjectAddPropertyListener(SYSTEM, &DEFAULT_OUTPUT, changed, tag as *mut c_void) };
-    }
-
-    fn default_output() -> Option<u32> {
-        get::<u32>(SYSTEM, &DEFAULT_OUTPUT).filter(|d| *d != 0)
+        listen(SYSTEM, &DEFAULT_OUTPUT, changed, tag);
     }
 
     /// Выход компьютера и его громкость до колонки.
@@ -139,8 +99,7 @@ mod imp {
             let volume = get::<f32>(device, &VOLUME)?;
             let muted = get::<u32>(device, &MUTE).is_some_and(|m| m != 0);
             for address in [&VOLUME, &MUTE] {
-                // SAFETY: слушатель — статическая функция, метка — только число; снимается в `stop`.
-                unsafe { AudioObjectAddPropertyListener(device, address, changed, tag as *mut c_void) };
+                listen(device, address, changed, tag);
             }
             Some(Self { tag, device, volume, muted })
         }
@@ -161,8 +120,7 @@ mod imp {
 
         fn stop(&self) {
             for address in [&VOLUME, &MUTE] {
-                // SAFETY: та же пара «функция, метка», что в `open`.
-                unsafe { AudioObjectRemovePropertyListener(self.device, address, changed, self.tag as *mut c_void) };
+                unlisten(self.device, address, changed, self.tag);
             }
         }
 
@@ -262,8 +220,7 @@ mod imp {
             (None, None) => {}
             (None, Some(_)) => {
                 if let Some(a) = active.take() {
-                    // SAFETY: снимаем то, что поставили при начале.
-                    unsafe { AudioObjectRemovePropertyListener(SYSTEM, &DEFAULT_OUTPUT, changed, STATION as *mut c_void) };
+                    unlisten(SYSTEM, &DEFAULT_OUTPUT, changed, STATION);
                     if let Some(output) = a.output {
                         output.close();
                     }

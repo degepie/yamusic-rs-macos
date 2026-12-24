@@ -58,6 +58,11 @@ pub(super) fn open_output() -> Result<Output, rodio::StreamError> {
     if let Some(out) = open_surround() {
         return Ok(out);
     }
+    #[cfg(target_os = "macos")]
+    match Output::open_hal() {
+        Ok(out) => return Ok(out),
+        Err(e) => log(format!("аудиовыход: напрямую не открылся: {e}")),
+    }
     let dev = rodio::cpal::default_host().default_output_device().ok_or(rodio::StreamError::NoDevice)?;
     Output::open(&dev)
 }
@@ -307,6 +312,11 @@ impl Engine {
     }
 
     pub(super) fn check_broken(&mut self) {
+        if self.audio.as_ref().is_some_and(|(out, _)| out.moved()) {
+            log("выход сменился, переоткрывается");
+            self.reopen_output(self.pos(), true);
+            return;
+        }
         if !self.audio.as_ref().is_some_and(|(out, _)| out.broken()) {
             return;
         }

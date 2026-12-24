@@ -92,11 +92,36 @@ fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], mixer: &mut DynamicMix
     TAP.writes.fetch_add(1, Ordering::Relaxed);
 }
 
+enum Stream {
+    Cpal(cpal::Stream),
+    #[cfg(target_os = "macos")]
+    Hal(super::hal::Stream),
+}
+
+impl Stream {
+    fn play(&self) -> Result<(), String> {
+        match self {
+            Stream::Cpal(s) => s.play().map_err(|e| e.to_string()),
+            #[cfg(target_os = "macos")]
+            Stream::Hal(s) => s.play(),
+        }
+    }
+
+    fn pause(&self) -> Result<(), String> {
+        match self {
+            Stream::Cpal(s) => s.pause().map_err(|e| e.to_string()),
+            #[cfg(target_os = "macos")]
+            Stream::Hal(s) => s.pause(),
+        }
+    }
+}
+
 pub struct Output {
-    stream: cpal::Stream,
+    stream: Stream,
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
+    moved: Arc<AtomicBool>,
 }
 
 /// Частота, на которой микширует само устройство. 0 — открывать так, как выбрал cpal.
@@ -166,7 +191,23 @@ impl Output {
         .map_err(StreamError::BuildStreamError)?;
         stream.play().map_err(StreamError::PlayStreamError)?;
         TAP.rate.store(sample_rate, Ordering::Relaxed);
-        Ok(Output { stream, mixer, sample_rate, broken })
+        Ok(Output { stream: Stream::Cpal(stream), mixer, sample_rate, broken, moved: Arc::default() })
+    }
+
+    /// Выход macOS по умолчанию без AudioUnit (почему — в `hal`).
+    #[cfg(target_os = "macos")]
+    pub fn open_hal() -> Result<Output, String> {
+        let moved = Arc::new(AtomicBool::new(false));
+        let mut opened = None;
+        let stream = super::hal::Stream::open(&moved, |rate, channels| {
+            let (mixer, mut out) = dynamic_mixer::mixer::<f32>(channels, rate);
+            opened = Some((mixer, rate));
+            Box::new(move |data| fill(data, &mut out, channels as usize))
+        })?;
+        stream.play()?;
+        let (mixer, sample_rate) = opened.ok_or("поток не создан")?;
+        TAP.rate.store(sample_rate, Ordering::Relaxed);
+        Ok(Output { stream: Stream::Hal(stream), mixer, sample_rate, broken: Arc::default(), moved })
     }
 
     /// Оставить выход на этом потоке (Android): хэндл просто держит [`Output`].
@@ -176,6 +217,7 @@ impl Output {
             mixer: self.mixer.clone(),
             sample_rate: self.sample_rate,
             broken: self.broken.clone(),
+            moved: self.moved.clone(),
             keep: Keep::Local(self),
         }
     }
@@ -187,6 +229,7 @@ pub struct OutputHandle {
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
+    moved: Arc<AtomicBool>,
     keep: Keep,
 }
 
@@ -233,12 +276,17 @@ impl OutputHandle {
     pub fn play(&self) -> bool {
         let Keep::Thread { ctl: Some(ctl), .. } = &self.keep else { return true };
         let (tx, rx) = mpsc::channel();
-        ctl.send(Ctl::Play(tx)).is_ok() && rx.recv().unwrap_or(false) && !self.broken()
+        ctl.send(Ctl::Play(tx)).is_ok() && rx.recv().unwrap_or(false) && !self.broken() && !self.moved()
     }
 
     /// Поток сообщил об ошибке и больше не надёжен.
     pub fn broken(&self) -> bool {
         self.broken.load(Ordering::Relaxed)
+    }
+
+    /// Система выбрала другой выход или сменила его формат: пора открыть заново. Только macOS без AudioUnit.
+    pub fn moved(&self) -> bool {
+        self.moved.load(Ordering::Relaxed)
     }
 }
 
@@ -259,6 +307,7 @@ struct Opened {
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
+    moved: Arc<AtomicBool>,
     ctl: Sender<Ctl>,
     took: Duration,
 }
@@ -280,7 +329,7 @@ impl PendingOutput {
                 match open() {
                     Ok(out) => {
                         let (ctl, commands) = mpsc::channel();
-                        let opened = Opened { mixer: out.mixer.clone(), sample_rate: out.sample_rate, broken: out.broken.clone(), ctl, took: at.elapsed() };
+                        let opened = Opened { mixer: out.mixer.clone(), sample_rate: out.sample_rate, broken: out.broken.clone(), moved: out.moved.clone(), ctl, took: at.elapsed() };
                         if tx.send(Ok(opened)).is_err() {
                             return;
                         }
@@ -321,6 +370,7 @@ impl PendingOutput {
                     mixer: o.mixer,
                     sample_rate: o.sample_rate,
                     broken: o.broken,
+                    moved: o.moved,
                     keep: Keep::Thread { ctl: Some(o.ctl), join: Some(self.join) },
                 },
                 o.took,

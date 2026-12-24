@@ -313,7 +313,7 @@ fn open(url: &str, token: &str, protocol: &Value) -> Result<Socket, Fail> {
     let tcp = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| format!("ynison: {e}"))?;
     tcp.set_read_timeout(Some(TIMEOUT)).map_err(|e| format!("ynison: {e}"))?;
     tcp.set_write_timeout(Some(TIMEOUT)).map_err(|e| format!("ynison: {e}"))?;
-    match tungstenite::client_tls_with_config(req, tcp, None, None) {
+    match tungstenite::client_tls_with_config(req, tcp, None, Some(tungstenite::Connector::Rustls(crate::net::tls()))) {
         Ok((ws, _)) => Ok(ws),
         Err(e) if matches!(&e, tungstenite::HandshakeError::Failure(f) if denied(f)) => Err(Fail::Denied(format!("ynison: {e}"))),
         Err(e) => Err(Fail::Other(format!("ynison: {e}"))),
