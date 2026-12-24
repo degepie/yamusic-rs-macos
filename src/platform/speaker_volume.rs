@@ -201,12 +201,15 @@ mod imp {
     pub fn scale_here(factor: f32) -> bool {
         let out = WATCH.with_borrow_mut(|w| {
             let w = w.as_mut()?;
-            let level = w.output.as_ref()?.set(w.level? * factor);
-            w.level = Some(level);
-            Some((w.send, level))
+            let o = w.output.as_ref()?;
+            // Не `level()` и не `set()`: при выключенном звуке это 0, и прежний уровень пропал бы.
+            let volume = get::<f32>(o.device, &VOLUME)?;
+            put(o.device, &VOLUME, (volume * factor).clamp(0.0, 1.0));
+            w.level = o.level();
+            Some((w.send, w.level))
         });
         if let Some((send, level)) = out {
-            send(Some(level));
+            send(level);
         }
         out.is_some()
     }
