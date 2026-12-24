@@ -7,7 +7,7 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::Resampler as _;
 use rubato::{Async, FixedAsync, Indexing, SincInterpolationParameters, WindowFunction};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -16,6 +16,8 @@ use std::time::Duration;
 const CHUNK: usize = 1024;
 /// Сколько звука держать готовым. Больше — дольше доходят правки эквалайзера.
 const AHEAD: Duration = Duration::from_millis(250);
+/// Как часто колбэк без готового звука смотрит, не пора ли бросить источник.
+const CUT_CHECK: Duration = Duration::from_millis(20);
 
 struct Shared {
     /// Растёт при каждой перемотке: порции со старым номером выбрасываются.
@@ -34,6 +36,7 @@ pub struct Ahead<S> {
     channels: u16,
     rate: u32,
     total: Option<Duration>,
+    cut: Arc<AtomicBool>,
 }
 
 impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
@@ -69,7 +72,14 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
             .expect("decode thread")
             .thread()
             .clone();
-        Ahead { resampler, shared, rx, worker, chunk: Vec::new(), at: 0, ended: false, channels, rate: output_rate, total }
+        Ahead { resampler, shared, rx, worker, chunk: Vec::new(), at: 0, ended: false, channels, rate: output_rate, total, cut: Arc::default() }
+    }
+
+    /// Поднятый флаг заканчивает источник, если декодер ждёт докачки: иначе колбэк стоит вместе
+    /// с ним, а с колбэком — `Sink::clear` и закрытие выхода.
+    pub fn cut_by(mut self, cut: Arc<AtomicBool>) -> Self {
+        self.cut = cut;
+        self
     }
 }
 
@@ -90,7 +100,18 @@ impl<S> Iterator for Ahead<S> {
                 self.at += 1;
                 return Some(x);
             }
-            let (gen, chunk) = self.rx.recv().ok()?;
+            // Готовую порцию забираем без срока и без флага: он нужен, только когда ждать приходится.
+            let (gen, chunk) = match self.rx.try_recv() {
+                Ok(x) => x,
+                Err(_) => match self.rx.recv_timeout(CUT_CHECK) {
+                    Ok(x) => x,
+                    Err(RecvTimeoutError::Timeout) if !self.cut.load(Ordering::SeqCst) => continue,
+                    Err(_) => {
+                        self.ended = true;
+                        return None;
+                    }
+                },
+            };
             if gen != self.shared.gen.load(Ordering::SeqCst) {
                 continue;
             }
@@ -501,6 +522,64 @@ mod tests {
             .collect();
         let source = rodio::buffer::SamplesBuffer::new(2, input_rate, samples);
         Resampler::new(source, output_rate).collect()
+    }
+
+    /// Декодер, ждущий докачки: отдаёт конец, только когда отпустят отправителя.
+    struct Stuck(mpsc::Receiver<()>);
+
+    impl Iterator for Stuck {
+        type Item = f32;
+
+        fn next(&mut self) -> Option<f32> {
+            let _ = self.0.recv();
+            None
+        }
+    }
+
+    impl Source for Stuck {
+        fn current_frame_len(&self) -> Option<usize> {
+            None
+        }
+
+        fn channels(&self) -> u16 {
+            1
+        }
+
+        fn sample_rate(&self) -> u32 {
+            48_000
+        }
+
+        fn total_duration(&self) -> Option<Duration> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_cut_source_lets_the_sink_clear_while_the_decoder_waits() {
+        let (hold, wait) = mpsc::channel();
+        let cut = Arc::new(AtomicBool::new(false));
+        let (sink, mut queue) = rodio::Sink::new_idle();
+        sink.append(Ahead::new(Stuck(wait), 48_000).cut_by(cut.clone()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        // Звуковой колбэк: без него `clear` не выполнится.
+        let callback = thread::spawn(move || {
+            while !stopped.load(Ordering::SeqCst) {
+                queue.next();
+            }
+        });
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            cut.store(true, Ordering::SeqCst);
+            sink.clear();
+            tx.send(sink).unwrap();
+        });
+        let cleared = rx.recv_timeout(Duration::from_secs(2));
+        stop.store(true, Ordering::SeqCst);
+        drop(hold);
+        callback.join().unwrap();
+        assert!(cleared.is_ok(), "очистка ждёт декодер");
     }
 
     #[test]

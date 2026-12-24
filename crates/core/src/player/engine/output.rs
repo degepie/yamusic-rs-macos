@@ -1,5 +1,6 @@
 //! Аудиовыход движка: устройство, громкость, кроссфейд, зависания и восстановление.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -173,9 +174,10 @@ impl Engine {
     /// Источник для звука: эквалайзер, декодирование наперёд и затухание для кроссфейда.
     pub(super) fn source(&mut self, src: Decoded, fade_in: Duration) -> impl rodio::Source<Item = f32> + Send + 'static {
         self.fade_out = Arc::default();
+        self.cut = Arc::default();
         let rate = self.audio.as_ref().map_or_else(|| src.sample_rate(), |(out, _)| out.sample_rate());
         let eq = Eq::new(src, self.eq.clone());
-        Fade::new(Ahead::new(eq, rate), fade_in, self.fade_out.clone())
+        Fade::new(Ahead::new(eq, rate).cut_by(self.cut.clone()), fade_in, self.fade_out.clone())
     }
 
     pub(super) fn crossfade_due(&self) -> bool {
@@ -209,6 +211,8 @@ impl Engine {
         if self.loaded && self.audio.is_some() {
             self.held_pos = Some(self.pos());
         }
+        // Закрытие выхода дожидается колбэка, а тот может стоять на недокачанном.
+        self.cut.store(true, Ordering::SeqCst);
         self.audio = None;
         self.fading = None;
     }
@@ -276,6 +280,7 @@ impl Engine {
     }
 
     fn reopen_output(&mut self, pos: f32, available: bool) {
+        self.cut.store(true, Ordering::SeqCst);
         self.audio = None;
         self.fading = None;
         #[cfg(windows)]
@@ -324,6 +329,10 @@ impl Engine {
 
     pub(super) fn stop_audio(&mut self) {
         if let Some(s) = self.sink() {
+            // Пустой `Sink` — сразу после кроссфейда: флаг оборвал бы затухающий трек.
+            if !s.empty() {
+                self.cut.store(true, Ordering::SeqCst);
+            }
             s.clear();
         }
         self.fading = None;

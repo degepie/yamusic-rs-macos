@@ -12,6 +12,7 @@ mod station;
 mod tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -72,6 +73,8 @@ pub(super) struct Engine {
     /// Выход, который открывается заранее (параллельно входу и Ynison); `ensure_audio` заберёт его вместо второго открытия.
     prewarm: Option<PendingOutput>,
     fade_out: Arc<FadeOut>,
+    /// Бросить ждущий докачки текущий источник, см. `Ahead::cut_by`.
+    cut: Arc<AtomicBool>,
     fading: Option<Sink>,
     crossfade: Duration,
     fade_in: Duration,
@@ -232,6 +235,7 @@ impl Engine {
             link_refused: false,
             link_closing: None,
             fade_out: Arc::default(),
+            cut: Arc::default(),
             fading: None,
             crossfade: Duration::ZERO,
             fade_in: Duration::ZERO,
