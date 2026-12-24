@@ -2493,3 +2493,17 @@ fn changing_mind_about_a_station_taken_with_nothing_of_ours_leaves_its_music_alo
     assert!(r.out().is_empty());
     assert!(r.e.pending.is_none() && !r.e.station_mode());
 }
+
+#[test]
+fn a_failed_metadata_request_is_repeated_after_a_pause() {
+    let mut r = Rig::controlling();
+    let asked = |r: &Rig| r.e.remote.as_ref().unwrap().asked();
+    assert!(asked(&r) > 0);
+    r.e.handle(Msg::RemoteTracks(Err("сеть".into())));
+    assert_eq!(asked(&r), 0);
+    r.state(Some("phone"), false);
+    assert_eq!(asked(&r), 0, "срок повтора не вышел");
+    r.e.remote.as_mut().unwrap().retry_now();
+    r.state(Some("phone"), false);
+    assert!(asked(&r) > 0);
+}

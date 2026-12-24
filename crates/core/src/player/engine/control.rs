@@ -19,6 +19,9 @@ use crate::player::{Cmd, Likes, Msg, RemoteDevice, RemoteLink, Shared, Source, S
 use super::station::{g, Mode, Sent};
 use super::{Engine, UPCOMING};
 
+/// Через сколько после неудачи метаданные треков устройства можно спросить снова.
+const TRACKS_RETRY: Duration = Duration::from_secs(5);
+
 /// Сколько ждать, пока устройство станет активным после передачи ему очереди.
 const TAKE_OVER_WAIT: Duration = Duration::from_secs(15);
 
@@ -42,6 +45,8 @@ pub(super) struct Control {
     tracks: HashMap<String, Track>,
     /// Запрошенные у API: повторно не просим.
     asked: HashSet<String>,
+    /// Запрос метаданных не удался: до этого срока новых не шлём, иначе каждый кадр заводил бы поток.
+    retry_at: Option<Instant>,
     /// Поколение `tracks`: после ответа API очередь в Shared собирается заново.
     meta: u64,
     /// Какой трек показан и пришли ли для него метаданные.
@@ -67,6 +72,7 @@ impl Control {
             until: None,
             tracks: HashMap::new(),
             asked: HashSet::new(),
+            retry_at: None,
             meta: 0,
             shown: None,
             upcoming_meta: 0,
@@ -84,6 +90,17 @@ impl Control {
     #[cfg(test)]
     pub(super) fn expire(&mut self) {
         self.until = Some(Instant::now());
+    }
+
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> usize {
+        self.asked.len()
+    }
+
+    /// Тест: срок повтора запроса метаданных вышел.
+    #[cfg(test)]
+    pub(super) fn retry_now(&mut self) {
+        self.retry_at = Some(Instant::now());
     }
 
     /// Показать то, что видит пульт: у колонки своё состояние, у устройств Ynison — общее.
@@ -315,6 +332,9 @@ impl Engine {
         let Some(api) = self.api.clone() else { return };
         let ids: Vec<String> = {
             let (Some(ctl), Some(snap)) = (self.remote.as_ref(), self.view()) else { return };
+            if ctl.retry_at.is_some_and(|at| Instant::now() < at) {
+                return;
+            }
             let st = &snap.st;
             st.index
                 .into_iter()
@@ -350,7 +370,13 @@ impl Engine {
                 ctl.tracks.extend(tracks.into_iter().map(|t| (t.id.clone(), t)));
                 ctl.meta += 1;
             }
-            Err(e) => log(format!("пульт, треки: {e}")),
+            Err(e) => {
+                log(format!("пульт, треки: {e}"));
+                // Неполученные спросим снова по первому кадру после срока.
+                let Control { asked, tracks, .. } = ctl;
+                asked.retain(|id| tracks.contains_key(id));
+                ctl.retry_at = Some(Instant::now() + TRACKS_RETRY);
+            }
         }
     }
 
