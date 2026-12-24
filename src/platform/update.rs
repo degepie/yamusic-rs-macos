@@ -13,6 +13,8 @@
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use yamusic_core::update::{get, AppInfo, Asset, Release};
@@ -355,6 +357,7 @@ pub fn relaunch(path: &Path) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 pub fn relaunch(app: &Path) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
+    HANDED_OVER.store(true, Ordering::Relaxed);
     let watcher = std::fs::write(pending(), b"").and_then(|_| {
         std::process::Command::new(executable(&sibling(app, "old")))
             .arg(WATCH)
@@ -368,6 +371,7 @@ pub fn relaunch(app: &Path) -> Result<(), String> {
         yamusic_core::config::log(format!("обновление: сторож не запустился, отката не будет: {e}"));
     }
     open(app, AFTER_UPDATE).inspect_err(|_| {
+        HANDED_OVER.store(false, Ordering::Relaxed);
         let _ = std::fs::remove_file(pending());
     })
 }
@@ -389,11 +393,26 @@ fn pending() -> PathBuf {
     yamusic_core::config::dir().join("update-pending")
 }
 
+/// Эта копия уже передала запуск новой версии (`relaunch`) и закрывается.
+#[cfg(target_os = "macos")]
+static HANDED_OVER: AtomicBool = AtomicBool::new(false);
+
 /// Приложение работает (или закрыто пользователем, а не упало): прежняя версия больше не нужна.
 #[cfg(target_os = "macos")]
 pub fn started() {
-    let _ = std::fs::remove_file(pending());
-    cleanup();
+    if confirm(&pending(), HANDED_OVER.load(Ordering::Relaxed)) {
+        cleanup();
+    }
+}
+
+/// Снять метку запуска; `false` — трогать нечего. Передавшая запуск копия при выходе
+/// ничего не подтверждает: метка и `.old` нужны сторожу, чтобы вернуть прежнюю версию.
+#[cfg(any(test, target_os = "macos"))]
+fn confirm(pending: &Path, handed_over: bool) -> bool {
+    if !handed_over {
+        let _ = std::fs::remove_file(pending);
+    }
+    !handed_over
 }
 
 /// Этот процесс — сторож обновления: дождаться, чем кончится запуск новой версии, и вернуть
@@ -511,6 +530,14 @@ mod tests {
             assert_eq!(sibling(Path::new("/home/u/.local/bin/yamusic-rs"), "new"), Path::new("/home/u/.local/bin/.yamusic-rs.new"));
         }
         assert_eq!(APP.name, "yamusic-rs");
+    }
+
+    #[test]
+    fn handed_over_copy_keeps_the_pending_mark() {
+        let mark = std::env::temp_dir().join(format!("yamusic-rs-pending-{}", std::process::id()));
+        std::fs::write(&mark, b"").unwrap();
+        assert!(!confirm(&mark, true) && mark.exists());
+        assert!(confirm(&mark, false) && !mark.exists());
     }
 
     #[cfg(target_os = "macos")]
