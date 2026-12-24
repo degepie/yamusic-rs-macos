@@ -88,6 +88,10 @@ impl Ctx {
             let set = move |code: String, err: String| {
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
+                    // Запоздалый ответ прежнего запроса не затирает код нового входа.
+                    if LOGIN_GEN.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
                     if let Some(ui) = w.upgrade() {
                         let app = ui.global::<App>();
                         let chars: Vec<SharedString> = code.chars().map(|c| SharedString::from(c.to_string())).collect();
