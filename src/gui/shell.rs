@@ -766,8 +766,9 @@ fn install_media(ui: &AppWindow, player: &Player) {
             let s = p.state();
             match e {
                 MediaEvent::PlayPause => app.invoke_play_pause(),
-                MediaEvent::Play if !s.playing => app.invoke_play_pause(),
-                MediaEvent::Pause if s.playing => app.invoke_play_pause(),
+                // По намерению, а не по звуку: пока трек грузится, `playing` ложно и без паузы.
+                MediaEvent::Play if s.paused => app.invoke_play_pause(),
+                MediaEvent::Pause if !s.paused => app.invoke_play_pause(),
                 MediaEvent::Play | MediaEvent::Pause => {}
                 MediaEvent::Next => p.send(Cmd::Next),
                 MediaEvent::Prev => p.send(Cmd::Prev),
