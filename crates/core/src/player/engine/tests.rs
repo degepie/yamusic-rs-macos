@@ -2482,3 +2482,14 @@ fn a_queue_edit_from_the_phone_keeps_the_download_the_current_track_waits_for() 
     assert!(r.e.q.queue.iter().any(|t| t.id == "5"), "очередь обновлена");
     assert!(r.e.prefetching == Some(PrefetchKey::current("2")));
 }
+
+#[test]
+fn changing_mind_about_a_station_taken_with_nothing_of_ours_leaves_its_music_alone() {
+    let mut r = Rig::with_station();
+    r.e.q.current = None;
+    r.pick_station();
+    r.cmd(Cmd::PlayOn(None));
+    r.speaker_frame(speaker_frame("99"));
+    assert!(r.out().is_empty());
+    assert!(r.e.pending.is_none() && !r.e.station_mode());
+}

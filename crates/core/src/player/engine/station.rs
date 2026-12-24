@@ -365,7 +365,8 @@ impl Engine {
                 // Пока ждали, музыку сюда прислал телефон: дальше на колонку она не идёт.
                 if cancelled || !ours_now || self.phone_music {
                     // Колонка заиграла то, что мы включили и от чего уже отказались: останавливаем её.
-                    if let Some(p) = self.pending.take() {
+                    // Без нашего трека мы ничего не включали, её музыка не наша.
+                    if let Some(p) = self.pending.take().filter(|p| p.track.is_some()) {
                         p.link.send(g::pause());
                     }
                     return;
