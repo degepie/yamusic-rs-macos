@@ -9,7 +9,7 @@ use crate::audio::stream::Buf;
 use crate::config::log;
 use crate::player::{Audio, Cmd, Msg, PrefetchKey};
 
-use super::output::RELEASE_IDLE;
+use super::output::OPEN_ON_PLAY;
 use super::Engine;
 
 pub(super) fn load_track(api: &Api, t: &Track, quality: u8) -> Res<Audio> {
@@ -119,8 +119,8 @@ impl Engine {
     pub(super) fn play_loaded(&mut self, (buf, src, format): Audio) {
         let Some(t) = self.q.current.clone() else { return };
         let paused = self.paused;
-        // На паузе карту зря не занимаем и остановленную не будим: это сделает Play, с запомненного места.
-        let later = (RELEASE_IDLE || self.parked.is_some()) && paused && self.audio.is_none();
+        // На паузе карту зря не занимаем: её откроет Play, с запомненного места.
+        let later = OPEN_ON_PLAY && paused && self.audio.is_none();
         if !later && !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");
             self.load_failed = true;

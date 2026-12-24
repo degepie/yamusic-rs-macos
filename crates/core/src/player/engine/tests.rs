@@ -875,7 +875,7 @@ fn local_load_finished_in_remote_mode_leaves_the_shown_device_track() {
     assert!(r.e.gen > gen && r.e.sh().loading);
 
     // Без выхода на паузе трек принимается только там, где она отпускает карту.
-    if super::output::RELEASE_IDLE {
+    if super::output::OPEN_ON_PLAY {
         let mut r = Rig::controlling();
         let buf = Buf::from_bytes(include_bytes!("../../../tests/fixtures/silence.mp3"));
         let format = r.e.sh().format.clone();

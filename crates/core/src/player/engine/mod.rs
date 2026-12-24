@@ -271,7 +271,7 @@ impl Engine {
     pub(super) fn run(mut self, rx: Receiver<Msg>) {
         // Android открывает выход позже, когда известна частота устройства (`set_device_rate`).
         #[cfg(not(target_os = "android"))]
-        if !output::RELEASE_IDLE {
+        if !output::OPEN_ON_PLAY {
             self.prewarm = Some(PendingOutput::start(output::open_output));
         }
         loop {

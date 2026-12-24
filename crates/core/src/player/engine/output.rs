@@ -92,8 +92,12 @@ const STALL_LIMIT: Duration = Duration::from_secs(3);
 const BROKEN_AGAIN: Duration = Duration::from_secs(30);
 
 /// Отпускать звуковую карту, пока ничего не играет. На чистом ALSA она занята монопольно, в PipeWire граф
-/// остаётся на частоте этого выхода; на macOS и Windows этого нет, а открытие заняло бы до секунд перед Play.
+/// остаётся на частоте этого выхода; на macOS и Windows этого нет.
 pub(super) const RELEASE_IDLE: bool = cfg!(any(target_os = "android", target_os = "linux"));
+
+/// Не открывать выход до Play. На macOS запущенный выход, даже с тишиной, перетягивает на компьютер AirPods,
+/// которые играют с телефона или планшета. На Windows его открываем заранее: это может занять секунды.
+pub(super) const OPEN_ON_PLAY: bool = RELEASE_IDLE || cfg!(target_os = "macos");
 
 /// На macOS открытое устройство и без музыки тратит процессор и не даёт компьютеру заснуть. После такой паузы поток
 /// останавливается, а устройство остаётся открытым: Play запускает его без долгого открытия.
@@ -144,10 +148,6 @@ impl Engine {
             let prewarmed = res.is_some();
             if let Some(Err(e)) = &res {
                 log(format!("audio device: {e}"));
-                res = None;
-            }
-            // Пока ждали трека, выход мог смениться: старый открывать незачем.
-            if matches!(&res, Some(Ok((out, _))) if out.moved() || out.broken()) {
                 res = None;
             }
             let res = res.unwrap_or_else(open_blocking);
@@ -240,7 +240,7 @@ impl Engine {
     /// `Sink` нет, место в `held_pos`, Play откроет источник заново.
     pub(super) fn park_idle(&mut self) {
         let Some(after) = PARK_AFTER else { return };
-        if !self.standing() || (self.audio.is_none() && self.prewarm.is_none()) {
+        if !self.standing() || self.audio.is_none() {
             self.idle_since = None;
             return;
         }
@@ -248,10 +248,6 @@ impl Engine {
             return;
         }
         self.idle_since = None;
-        // Открытый заранее выход мог так и не понадобиться.
-        if !self.ensure_audio() {
-            return;
-        }
         if self.loaded {
             self.held_pos = Some(self.pos());
         }
@@ -317,6 +313,11 @@ impl Engine {
 
     pub(super) fn check_broken(&mut self) {
         if self.audio.as_ref().is_some_and(|(out, _)| out.moved()) {
+            // На паузе новый выход не занимаем: откроет Play.
+            if self.standing() {
+                self.release_output();
+                return;
+            }
             log("выход сменился, переоткрывается");
             self.reopen_output(self.pos(), true);
             return;
