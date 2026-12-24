@@ -2451,3 +2451,20 @@ fn a_late_hand_back_answer_does_not_replace_what_the_user_started_meanwhile() {
     r.e.handle(Msg::Handback(request, answer()));
     assert!(r.e.q.current.is_none() && !r.e.sh().loading);
 }
+
+#[test]
+fn music_started_here_while_the_phone_queue_loads_is_not_replaced_by_it() {
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 200_000})).unwrap();
+    let mut r = Rig::receiver();
+    r.base(Frame::default());
+    r.frame(Frame { active: Some("me"), paused: false, queue_v: 2, status_v: 2, ..Frame::default() });
+    let request = r.e.receiver.as_ref().unwrap().request_for_test();
+    r.e.api = None;
+    r.cmd(Cmd::PlayList { source: Source::List { kind: crate::player::ListKind::Album, id: "1".into(), title: String::new() }, tracks: vec![t(9)], start: 0, after: After::Loop });
+    let res = Ok(Some(Resume { source: Source::Wave, tracks: vec![t(2)], index: 0, position: 0.0 }));
+    r.e.handle(Msg::Received { request, paused: false, refresh: false, res });
+    assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("9"));
+    r.drain();
+    r.e.receiver_report(false);
+    assert_eq!(r.drain().iter().map(action).next(), Some("update_player_state"), "телефон узнаёт о выборе");
+}

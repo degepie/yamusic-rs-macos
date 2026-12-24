@@ -340,6 +340,14 @@ impl Engine {
     /// Человек сам включил музыку здесь: старую очередь теперь можно сообщать серверу, а чужое
     /// приостановленное устройство — перехватить. Пауза и просто играющая здесь музыка этого не дают.
     pub(super) fn receiver_user_action(&mut self, c: &Cmd) {
+        // Включил другое, пока грузится очередь с телефона: последнее действие — здесь, она уже не нужна.
+        let new_music = matches!(c, Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_));
+        if self.remote.is_none() && new_music && self.receiver.as_ref().is_some_and(|rx| rx.pending) {
+            self.cancel_receive();
+            if let Some(rx) = self.receiver.as_mut() {
+                rx.synced = None;
+            }
+        }
         if self.starts_here(c) {
             self.receiver_user_started();
         } else if matches!(c, Cmd::PlayPause) {
