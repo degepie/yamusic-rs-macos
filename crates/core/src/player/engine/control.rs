@@ -202,6 +202,11 @@ impl Engine {
 
     pub(super) fn check_remote(&mut self) {
         self.check_pending();
+        // Кадры приходят только при изменениях на устройстве: повторяем по сроку, а не ждём следующего.
+        if let Some(ctl) = self.remote.as_mut().filter(|c| c.retry_at.is_some_and(|at| Instant::now() >= at)) {
+            ctl.retry_at = None;
+            self.fetch_remote_tracks();
+        }
         let Some(ctl) = self.remote.as_ref().filter(|c| c.until.is_some_and(|at| Instant::now() >= at)) else { return };
         let why = format!("«{}» не ответило", ctl.title);
         self.exit_remote(Some(why));
@@ -372,7 +377,7 @@ impl Engine {
             }
             Err(e) => {
                 log(format!("пульт, треки: {e}"));
-                // Неполученные спросим снова по первому кадру после срока.
+                // Неполученные спросит снова check_remote, когда наступит срок.
                 let Control { asked, tracks, .. } = ctl;
                 asked.retain(|id| tracks.contains_key(id));
                 ctl.retry_at = Some(Instant::now() + TRACKS_RETRY);
@@ -708,7 +713,7 @@ impl Engine {
     pub(super) fn cancel_handback(&mut self) {
         if std::mem::take(&mut self.handback_pending) {
             self.handback_request += 1;
-            self.sh().loading = !self.loaded && self.q.current.is_some();
+            self.sh().loading = self.awaits_load();
         }
     }
 
@@ -726,7 +731,7 @@ impl Engine {
                 self.phone_music = false;
             }
             res => {
-                self.sh().loading = !self.loaded && self.q.current.is_some();
+                self.sh().loading = self.awaits_load();
                 match res {
                     Err(e) => self.error(format!("Не удалось продолжить здесь: {e}")),
                     _ => self.error("На устройстве уже ничего не играет"),
@@ -737,7 +742,7 @@ impl Engine {
 
     /// Присланный список включить нельзя: прежний трек и очередь остаются, «загрузка» снимается.
     pub(super) fn refuse_explicit(&mut self) {
-        self.sh().loading = !self.loaded && self.q.current.is_some();
+        self.sh().loading = self.awaits_load();
         self.error("Здесь только треки 18+. Их можно включить в меню профиля");
     }
 
@@ -758,7 +763,7 @@ impl Engine {
     pub(super) fn exit_remote(&mut self, why: Option<String>) {
         let Some(ctl) = self.remote.take() else { return };
         {
-            let (loaded, pos) = (self.loaded, if self.loaded { self.pos() } else { 0.0 });
+            let pos = if self.loaded { self.pos() } else { 0.0 };
             let mut s = self.shared.lock().unwrap();
             s.remote = None;
             s.remote_source = None;
@@ -766,7 +771,7 @@ impl Engine {
             s.format = ctl.format;
             s.track_generation = self.gen;
             s.upcoming = Arc::default();
-            s.loading = !loaded && self.q.current.is_some() && !self.load_failed;
+            s.loading = self.awaits_load();
             s.position = pos;
             match &self.q.current {
                 Some(t) => {

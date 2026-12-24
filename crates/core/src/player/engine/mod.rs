@@ -489,7 +489,7 @@ impl Engine {
                 self.receiver_user_action(&c);
                 self.note_origin(&c);
                 // Человек включил другое: запоздалый ответ «продолжить здесь» это не заменит.
-                if matches!(c, Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_)) {
+                if self.brings_music(&c) {
                     self.cancel_handback();
                 }
                 if let Some(c) = self.route_remote(c) {
@@ -745,6 +745,7 @@ impl Engine {
                 self.publish_soon();
             }
             Cmd::Next => {
+                self.leave_failed();
                 self.errors_in_row = 0;
                 if self.q.current.is_some() {
                     self.advance(End::Skip);
@@ -826,6 +827,7 @@ impl Engine {
                 if i >= self.q.queue.len() {
                     return;
                 }
+                self.leave_failed();
                 self.end_current(Some("skip"), true, "other_track");
                 if self.q.jump(i) {
                     self.stop_audio();

@@ -165,6 +165,18 @@ impl Engine {
         self.prefetch_next();
     }
 
+    /// Текущий трек ещё загрузится сам. После неудачи (`load_failed`) его поднимет только Play.
+    pub(super) fn awaits_load(&self) -> bool {
+        !self.loaded && self.q.current.is_some() && !self.load_failed
+    }
+
+    /// Уходим с трека, на котором остановила серия ошибок: паузу поставил движок, а не человек.
+    pub(super) fn leave_failed(&mut self) {
+        if self.load_failed && self.errors_in_row >= 5 {
+            self.paused = false;
+        }
+    }
+
     pub(super) fn on_load_error(&mut self, e: String) {
         // Играет другое устройство: локальную очередь и его трек на экране не трогаем, загрузит Play после пульта.
         if self.remote.is_some() {

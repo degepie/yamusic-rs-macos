@@ -316,7 +316,7 @@ impl Engine {
     /// Запрос очереди отменён (ушли на другое устройство, выключили приёмник, новый вход): снять «загрузку».
     pub(super) fn cancel_receive(&mut self) {
         if self.receiver.as_mut().is_some_and(|rx| rx.cancel()) {
-            self.sh().loading = !self.loaded && self.q.current.is_some();
+            self.sh().loading = self.awaits_load();
         }
     }
 
@@ -325,6 +325,16 @@ impl Engine {
         self.cancel_receive();
         if let Some(rx) = self.receiver.as_mut() {
             rx.reset();
+        }
+    }
+
+    /// Команда заменит музыку новой. Список, который движок отвергнет (пустой, целиком 18+), не считается.
+    pub(super) fn brings_music(&self, c: &Cmd) -> bool {
+        match c {
+            Cmd::PlayList { tracks, .. } => tracks.iter().any(|t| crate::api::allow_explicit() || !t.explicit),
+            Cmd::Jump(i) => *i < self.q.queue.len(),
+            Cmd::Wave(_) | Cmd::TuneWave(_) => true,
+            _ => false,
         }
     }
 
@@ -341,8 +351,7 @@ impl Engine {
     /// приостановленное устройство — перехватить. Пауза и просто играющая здесь музыка этого не дают.
     pub(super) fn receiver_user_action(&mut self, c: &Cmd) {
         // Включил другое, пока грузится очередь с телефона: последнее действие — здесь, она уже не нужна.
-        let new_music = matches!(c, Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_));
-        if self.remote.is_none() && new_music && self.receiver.as_ref().is_some_and(|rx| rx.pending) {
+        if self.remote.is_none() && self.brings_music(c) && self.receiver.as_ref().is_some_and(|rx| rx.pending) {
             self.cancel_receive();
             if let Some(rx) = self.receiver.as_mut() {
                 rx.synced = None;
@@ -733,7 +742,7 @@ impl Engine {
                 if refresh {
                     return;
                 }
-                self.sh().loading = !self.loaded && self.q.current.is_some();
+                self.sh().loading = self.awaits_load();
                 // Свою старую очередь вместо присланной серверу не отдаём, пока человек сам не включит музыку.
                 if let Some(rx) = self.receiver.as_mut() {
                     rx.synced = None;

@@ -40,6 +40,39 @@ fn play_retries_the_track_that_failed_to_load() {
 }
 
 #[test]
+fn after_failed_loads_a_new_wave_does_not_bring_the_old_track_back() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
+    e.q.current = Some(t(1));
+    e.q.queue = (2..=9).map(t).collect();
+    e.paused = false;
+    for _ in 0..5 {
+        e.on_load_error("сеть".into());
+    }
+    assert!(e.paused && !e.sh().loading);
+    let gen = e.gen;
+    e.cmd(Cmd::Wave(Source::Wave));
+    e.cmd(Cmd::Resume);
+    assert_eq!(e.gen, gen);
+    assert!(!e.paused);
+}
+
+#[test]
+fn after_failed_loads_next_plays_without_an_extra_play() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "t"})).unwrap();
+    e.q.current = Some(t(1));
+    e.q.queue = (2..=9).map(t).collect();
+    e.paused = false;
+    for _ in 0..5 {
+        e.on_load_error("сеть".into());
+    }
+    assert!(e.paused && !e.sh().loading);
+    e.cmd(Cmd::Next);
+    assert!(!e.paused && e.sh().loading);
+}
+
+#[test]
 fn excellent_quality_opens_flac_and_falls_back_to_playable_mp3() {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
@@ -2507,9 +2540,39 @@ fn a_failed_metadata_request_is_repeated_after_a_pause() {
     assert_eq!(asked(&r), 0);
     r.state(Some("phone"), false);
     assert_eq!(asked(&r), 0, "срок повтора не вышел");
+    // Новых кадров нет: повторяет сам движок, когда срок вышел.
+    r.e.check_remote();
+    assert_eq!(asked(&r), 0);
     r.e.remote.as_mut().unwrap().retry_now();
-    r.state(Some("phone"), false);
+    r.e.check_remote();
     assert!(asked(&r) > 0);
+}
+
+#[test]
+fn a_track_that_failed_under_remote_control_does_not_look_loading_after_a_failed_hand_back() {
+    let mut r = Rig::controlling();
+    r.e.loaded = false;
+    r.e.on_load_error("сеть".into());
+    r.e.exit_remote(None);
+    r.e.handle(Msg::Handback(r.e.handback_request, Err("сеть".into())));
+    assert!(r.e.q.current.is_some() && !r.e.sh().loading);
+}
+
+#[test]
+fn a_rejected_list_is_not_new_music() {
+    let _flag = EXPLICIT.lock().unwrap_or_else(|e| e.into_inner());
+    let list = |explicit: bool| Cmd::PlayList {
+        source: Source::Wave,
+        tracks: vec![crate::api::parse_track(&serde_json::json!({"id": 1, "title": "x", "explicit": explicit})).unwrap()],
+        start: 0,
+        after: After::Loop,
+    };
+    let r = Rig::receiver();
+    let previous = crate::api::ALLOW_EXPLICIT.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let (rejected, accepted) = (r.e.brings_music(&list(true)), r.e.brings_music(&list(false)));
+    crate::api::ALLOW_EXPLICIT.store(previous, std::sync::atomic::Ordering::Relaxed);
+    assert!(!rejected && accepted);
+    assert!(!r.e.brings_music(&Cmd::Jump(r.e.q.queue.len())));
 }
 
 #[test]

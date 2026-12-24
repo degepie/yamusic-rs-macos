@@ -15,6 +15,8 @@ impl Engine {
         self.end_current(Some("skip"), true, "other_track");
         self.clear_queue();
         self.q.list = None;
+        // Незагрузившийся трек больше не нужен: следующий за командой Resume не должен брать его снова.
+        self.load_failed = false;
         self.set_source(src);
         self.feedback("radioStarted", None, None);
         if fetch {
