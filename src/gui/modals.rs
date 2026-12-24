@@ -595,18 +595,22 @@ impl Ctx {
 
     /// Скачать список в «Музыка/Яндекс Музыка/<папка>», по одному треку, с прогрессом.
     /// Скачать треки в папку с названием списка.
-    pub(super) fn download_list(self: &Rc<Self>, title: String, tracks: Vec<Track>) {
+    /// `list_key` — чей это список: по нему прогресс в шапке и отмена. Открытым он быть не обязан (чарт).
+    pub(super) fn download_list(self: &Rc<Self>, list_key: String, title: String, tracks: Vec<Track>) {
         let (folder, naming) = list_dir(None, &title);
-        self.download_tracks(folder, naming, tracks);
+        self.download_tracks(list_key, folder, naming, tracks);
     }
 
-    fn download_tracks(self: &Rc<Self>, folder: std::path::PathBuf, naming: Naming, tracks: Vec<Track>) {
+    fn download_tracks(self: &Rc<Self>, list_key: String, folder: std::path::PathBuf, naming: Naming, tracks: Vec<Track>) {
         if tracks.is_empty() {
             return;
         }
-        if let Some(stop) = self.st.borrow().download_stop() {
-            stop.store(true, Ordering::Relaxed);
-            return;
+        {
+            let st = self.st.borrow();
+            if let Some(stop) = st.list.download.as_ref().and_then(|d| d.stop_for(&st.uid, Some(&list_key))) {
+                stop.store(true, Ordering::Relaxed);
+                return;
+            }
         }
         if self.st.borrow().list.download.is_some() {
             self.toast("Скачивание уже идёт");
@@ -614,7 +618,6 @@ impl Ctx {
         }
         let Some(net) = self.st.borrow().net.clone() else { return };
         let stop = Arc::new(AtomicBool::new(false));
-        let Some(list_key) = self.st.borrow().list.key.clone() else { return };
         let total = tracks.len();
         self.st.borrow_mut().list.download = Some(ListDownload {
             list_key: ListDownload::key(&net.uid, &list_key),
@@ -734,8 +737,9 @@ pub(super) fn bind(app: &App) {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
+            let Some(key) = c.st.borrow().list.key.clone() else { return };
             let (folder, naming) = list_dir(l.album.as_ref().map(|a| a.artists.as_str()), &l.title);
-            c.download_tracks(folder, naming, l.tracks.clone());
+            c.download_tracks(key, folder, naming, l.tracks.clone());
         })
     });
 }
@@ -773,6 +777,12 @@ fn download_cancellation_belongs_to_the_selected_list() {
     assert!(job.stop_for("10", None).is_none());
     job.stop_for("10", Some("playlist:10:7")).unwrap().store(true, Ordering::Relaxed);
     assert!(job.stop.load(Ordering::Relaxed));
+
+    // Чарт качается под своим ключом и не останавливает загрузку открытого перед ним альбома.
+    let chart = ListDownload { list_key: ListDownload::key("10", "playlist:30:1076"), ..job };
+    assert!(chart.stop_for("10", Some("album:7")).is_none());
+    assert!(chart.stop_for("10", Some("playlist:30:1076")).is_some());
+    let job = chart;
 
     // У «Мне нравится» ключ страницы одинаков для всех аккаунтов.
     let likes = ListDownload { list_key: ListDownload::key("10", "likes"), ..job };

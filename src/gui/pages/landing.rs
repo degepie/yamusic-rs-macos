@@ -1069,9 +1069,10 @@ pub(super) fn register(app: &App) {
     });
     app.on_chart_download(|| {
         with_ctx(|c| {
+            let Some(target) = c.chart_target() else { return };
             let tracks = LS.with(|l| l.borrow().chart_tracks.clone());
             let (_, title) = c.chart_id();
-            c.download_list(title, tracks);
+            c.download_list(target, title, tracks);
         })
     });
     app.on_open_chart_menu(|x, y| with_ctx(|c| c.open_chart_menu(x, y)));
