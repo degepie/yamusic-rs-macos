@@ -1511,6 +1511,14 @@ fn back_cancels_a_seek_waiting_for_the_download() {
 }
 
 #[test]
+fn output_is_not_reopened_at_an_undownloaded_position() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    assert_eq!(e.restore_from(90.0), 90.0);
+    e.seek_wait = Some(90.0);
+    assert_eq!(e.restore_from(90.0), 0.0);
+}
+
+#[test]
 fn active_receiver_prepares_the_next_track_at_once() {
     let mut r = Rig::receiver();
     r.phone_plays_here();

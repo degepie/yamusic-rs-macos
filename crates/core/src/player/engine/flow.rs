@@ -142,8 +142,7 @@ impl Engine {
             return;
         }
         if let Some(pos) = self.held_pos.filter(|_| self.loaded && self.audio.is_none()) {
-            // Место перемотки ещё не докачано: открываем с начала и молчим, на место поставит сама перемотка.
-            if !self.restore_at(if self.seek_wait.is_some() { 0.0 } else { pos }) {
+            if !self.restore_at(self.restore_from(pos)) {
                 self.paused = true;
                 self.error(NO_OUTPUT);
                 return;

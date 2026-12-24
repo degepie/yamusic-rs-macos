@@ -290,7 +290,7 @@ impl Engine {
         if !self.loaded {
             return;
         }
-        if !available || !self.restore_at(pos) {
+        if !available || !self.restore_at(self.restore_from(pos)) {
             self.held_pos = Some(pos);
             if !self.paused {
                 self.paused = true;
@@ -301,6 +301,12 @@ impl Engine {
             }
             (self.notify)();
         }
+    }
+
+    /// С какого места открыть источник заново. Место перемотки ещё не докачано: открываем с начала
+    /// (`restore_at` при этом молчит), на место поставит сама перемотка.
+    pub(super) fn restore_from(&self, pos: f32) -> f32 {
+        if self.seek_wait.is_some() { 0.0 } else { pos }
     }
 
     pub(super) fn restore_at(&mut self, pos: f32) -> bool {
