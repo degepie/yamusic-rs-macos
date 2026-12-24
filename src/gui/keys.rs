@@ -444,6 +444,8 @@ fn command(code: KeyCode) -> bool {
         let app = ui.global::<App>();
         done = match code {
             KeyCode::KeyF if !app.get_logged_out() => {
+                // Под полноэкранным плеером страница скрыта, и поле не удержало бы фокус.
+                app.set_fullscreen(false);
                 app.invoke_navigate(Page::Search);
                 // Страница поиска появляется к следующему кадру: фокус в поле после него.
                 let weak = ui.as_weak();
@@ -457,6 +459,7 @@ fn command(code: KeyCode) -> bool {
             }
             KeyCode::Comma if !app.get_logged_out() => {
                 app.set_account_open(false);
+                app.set_fullscreen(false);
                 app.invoke_navigate(Page::Settings);
                 true
             }

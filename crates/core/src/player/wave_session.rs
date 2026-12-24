@@ -133,8 +133,8 @@ impl Resume {
     }
 }
 
-pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
-    resume_from(api, crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id())?)
+pub(super) fn fetch_resume(api: &Api, cancelled: &dyn Fn() -> bool) -> Res<Option<Resume>> {
+    resume_from(api, crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id(), cancelled)?)
 }
 
 /// То же по уже известному состоянию: так игра возвращается с другого устройства.

@@ -103,9 +103,9 @@ pub fn device_id() -> String {
 }
 
 /// Состояние плеера с сервера. Подключаемся «тенью»: в списке устройств нас не видно, и чужое
-/// состояние мы не перезаписываем.
-pub fn playing(token: &str, device_id: &str) -> Res<Playing> {
-    let (mut ws, state) = connect(token, device_id, &hello(device_id, false), &|| false)?;
+/// состояние мы не перезаписываем. `cancelled` — ответ больше не нужен.
+pub fn playing(token: &str, device_id: &str, cancelled: &dyn Fn() -> bool) -> Res<Playing> {
+    let (mut ws, state) = connect(token, device_id, &hello(device_id, false), cancelled)?;
     let _ = ws.close(None);
     parse(&state).ok_or_else(|| "ynison: пустое состояние".into())
 }
@@ -1218,7 +1218,7 @@ mod tests {
     fn live_round_trip() {
         let token = crate::config::Config::load().token.expect("нужен вход");
         let device = super::device_id();
-        let p = super::playing(&token, &device).unwrap();
+        let p = super::playing(&token, &device, &|| false).unwrap();
         println!("было: {} {} трек {:?} на {} мс", p.entity_type, p.entity_id, p.track_id(), p.progress_ms);
         let id = p.track_id().expect("ничего не играло").to_string();
         let now = super::Now {
@@ -1232,7 +1232,7 @@ mod tests {
             session: String::new(),
         };
         super::publish(&token, &device, &now).unwrap();
-        let after = super::playing(&token, &device).unwrap();
+        let after = super::playing(&token, &device, &|| false).unwrap();
         println!("стало: {} {} трек {:?} на {} мс", after.entity_type, after.entity_id, after.track_id(), after.progress_ms);
         assert_eq!(after.track_id(), Some(id.as_str()));
         assert_eq!(after.progress_ms, 30_000);

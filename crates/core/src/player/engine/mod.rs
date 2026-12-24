@@ -100,6 +100,10 @@ pub(super) struct Engine {
     resume_pending: bool,
     /// Ответ Ynison пришёл раньше входа и ждёт его. Внешний `Some` — вход ещё идёт.
     early_resume: Option<Option<Res<Option<Resume>>>>,
+    /// Спросили ещё до входа: сети могло не быть, и после ошибки стоит спросить ещё раз.
+    resume_early: bool,
+    /// Жив, пока ответ нужен: по нему брошенный запрос не открывает соединение, которое вытеснило бы новое.
+    resume_alive: Arc<()>,
     /// Номер запроса «где остановились»: ответ с прежним номером не принимается.
     resume_request: u64,
     /// Запуск приложения: этапы до первого звука пишутся в лог, потом `None`.
@@ -209,6 +213,8 @@ impl Engine {
             resume_at: None,
             resume_pending: false,
             early_resume: None,
+            resume_early: false,
+            resume_alive: Default::default(),
             resume_request: 0,
             born: Some(Instant::now()),
             progress: HashMap::new(),
@@ -339,6 +345,8 @@ impl Engine {
     fn cancel_resume(&mut self) {
         self.resume_pending = false;
         self.early_resume = None;
+        self.resume_early = false;
+        self.resume_alive = Default::default();
         self.resume_request += 1;
     }
 
@@ -346,13 +354,20 @@ impl Engine {
     fn ask_resume(&mut self, api: &Api) {
         self.resume_pending = true;
         self.resume_request += 1;
-        let (request, api, tx) = (self.resume_request, api.clone(), self.tx.clone());
+        self.resume_alive = Default::default();
+        let (request, api, tx, alive) = (self.resume_request, api.clone(), self.tx.clone(), Arc::downgrade(&self.resume_alive));
         thread::spawn(move || {
-            let _ = tx.send(Msg::Resume(request, fetch_resume(&api)));
+            let _ = tx.send(Msg::Resume(request, fetch_resume(&api, &|| alive.strong_count() == 0)));
         });
     }
 
     fn on_resume(&mut self, res: Res<Option<Resume>>) {
+        let early = std::mem::take(&mut self.resume_early);
+        if let (true, Err(e), Some(api)) = (early, &res, self.api.clone()) {
+            log(format!("продолжение: {e}; спрашиваю ещё раз"));
+            self.ask_resume(&api);
+            return;
+        }
         self.resume_pending = false;
         self.update_link();
         if self.remote.is_some() {
@@ -722,6 +737,7 @@ impl Engine {
                 // Прежнее соединение с тем же id ещё закрывается: тогда спросим после входа, как только оно уйдёт.
                 if self.link_closing.is_none() {
                     self.early_resume = Some(None);
+                    self.resume_early = true;
                     self.ask_resume(&api);
                 }
                 {
