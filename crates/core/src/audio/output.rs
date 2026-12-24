@@ -211,9 +211,9 @@ impl Output {
     /// Выход macOS по умолчанию без AudioUnit (почему — в `hal`).
     #[cfg(target_os = "macos")]
     pub fn open_hal() -> Result<Output, String> {
-        let moved = Arc::new(AtomicBool::new(false));
+        let (moved, broken) = (Arc::default(), Arc::default());
         let mut opened = None;
-        let stream = super::hal::Stream::open(&moved, |rate, channels| {
+        let stream = super::hal::Stream::open(&moved, &broken, |rate, channels| {
             let (mixer, mut out) = dynamic_mixer::mixer::<f32>(channels.max(2), rate);
             opened = Some((mixer, rate));
             if channels > 1 {
@@ -232,7 +232,7 @@ impl Output {
         stream.play()?;
         let (mixer, sample_rate) = opened.ok_or("поток не создан")?;
         TAP.rate.store(sample_rate, Ordering::Relaxed);
-        Ok(Output { stream: Stream::Hal(stream), mixer, sample_rate, broken: Arc::default(), moved })
+        Ok(Output { stream: Stream::Hal(stream), mixer, sample_rate, broken, moved })
     }
 
     /// Оставить выход на этом потоке (Android): хэндл просто держит [`Output`].
@@ -300,6 +300,10 @@ impl OutputHandle {
     /// Запустить остановленный поток; `false` — выход пора открывать заново.
     pub fn play(&self) -> bool {
         let Keep::Thread { ctl: Some(ctl), .. } = &self.keep else { return true };
+        // Выход сменился за время паузы: старый не запускаем даже на миг.
+        if self.broken() || self.moved() {
+            return false;
+        }
         let (tx, rx) = mpsc::channel();
         ctl.send(Ctl::Play(tx)).is_ok() && rx.recv().unwrap_or(false) && !self.broken() && !self.moved()
     }

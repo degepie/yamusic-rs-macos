@@ -277,8 +277,6 @@ impl Engine {
         loop {
             match rx.recv_timeout(self.tick_wait()) {
                 Ok(msg) => {
-                    // На пропавшем выходе перемотка и смена трека ждали бы колбэка вечно.
-                    self.check_broken();
                     self.handle(msg);
                     self.sync();
                     (self.notify)();

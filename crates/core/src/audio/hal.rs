@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 #[repr(C)]
@@ -165,9 +165,11 @@ extern "C" fn moved_on(_object: u32, _count: u32, _addresses: *const Address, da
 
 /// Как часто поток-хозяин зовёт [`Stream::tend`], пока звук идёт.
 pub const TEND: Duration = Duration::from_millis(100);
+/// Сколько звука `tend` вычитывает за раз: командам `Sink` хватает, а трек, пока выход раскачивается, почти стоит.
+const SIP: Duration = Duration::from_millis(10);
 /// Устройство молчит столько — звук вычитывает `tend`. Медленному выходу (Bluetooth) хватает на раскачку.
 const SILENT: Duration = Duration::from_secs(3);
-/// А столько — выход пора открыть заново.
+/// А столько — выход сломан.
 const DEAD: Duration = Duration::from_secs(10);
 
 /// Что слушаем у системы: другой выход по умолчанию и перезапуск звуковой службы.
@@ -181,6 +183,7 @@ pub struct Stream {
     id: *mut c_void,
     callback: &'static Callback,
     moved: Arc<AtomicBool>,
+    broken: Arc<AtomicBool>,
     tag: usize,
     rate: u32,
     /// Последнее известное `calls` и когда оно менялось.
@@ -189,10 +192,10 @@ pub struct Stream {
 
 impl Stream {
     /// `start` получает частоту и число каналов и отдаёт то, что заполняет буферы. Поток ещё не запущен.
-    pub fn open(moved: &Arc<AtomicBool>, start: impl FnOnce(u32, u16) -> Fill) -> Result<Stream, String> {
+    pub fn open(moved: &Arc<AtomicBool>, broken: &Arc<AtomicBool>, start: impl FnOnce(u32, u16) -> Fill) -> Result<Stream, String> {
         let device = default_output().ok_or("нет выхода по умолчанию")?;
         let format = get::<Format>(device, &FORMAT).ok_or("формат не прочитан")?;
-        if !format.plain() || streams(device, &STREAMS) != 1 {
+        if !format.plain() || streams(device, &STREAMS) != Some(1) {
             return Err("необычный формат".into());
         }
         let (rate, channels) = (format.sample_rate as u32, u16::try_from(format.channels).map_err(|_| "слишком много каналов")?);
@@ -204,7 +207,7 @@ impl Stream {
             calls: AtomicU32::new(0),
         }));
         let tag = Arc::into_raw(moved.clone()) as usize;
-        let mut stream = Stream { device, id: std::ptr::null_mut(), callback, moved: moved.clone(), tag, rate, seen: Cell::new((0, Instant::now())) };
+        let mut stream = Stream { device, id: std::ptr::null_mut(), callback, moved: moved.clone(), broken: broken.clone(), tag, rate, seen: Cell::new((0, Instant::now())) };
         SYSTEM_EVENTS.iter().for_each(|a| listen(SYSTEM, a, moved_on, tag));
         DEVICE_EVENTS.iter().for_each(|a| listen(device, a, moved_on, tag));
         // Сменились между чтением и подпиской: об этом уже не сообщат.
@@ -219,9 +222,11 @@ impl Stream {
     }
 
     pub fn play(&self) -> Result<(), String> {
-        self.seen.set((self.callback.calls.load(Ordering::Relaxed), Instant::now()));
         // SAFETY: процедура зарегистрирована в `open`.
-        check(unsafe { AudioDeviceStart(self.device, self.id) })
+        let started = check(unsafe { AudioDeviceStart(self.device, self.id) });
+        // Сам запуск может занять секунды: молчание считаем после него.
+        self.seen.set((self.callback.calls.load(Ordering::Relaxed), Instant::now()));
+        started
     }
 
     pub fn pause(&self) -> Result<(), String> {
@@ -242,10 +247,16 @@ impl Stream {
             return;
         }
         if at.elapsed() > DEAD {
-            self.moved.store(true, Ordering::Relaxed);
+            self.broken.store(true, Ordering::Relaxed);
         }
-        if let Some(fill) = lock(&self.callback.fill).as_mut() {
-            let frames = self.rate as usize * TEND.as_millis() as usize / 1000;
+        let mut fill = match self.callback.fill.try_lock() {
+            Ok(fill) => fill,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            // Колбэк работает, просто ждёт докачки трека.
+            Err(TryLockError::WouldBlock) => return self.seen.set((calls, Instant::now())),
+        };
+        if let Some(fill) = fill.as_mut() {
+            let frames = self.rate as usize * SIP.as_millis() as usize / 1000;
             fill(&mut vec![0.0; frames * self.callback.channels as usize]);
         }
     }
@@ -262,18 +273,14 @@ impl Drop for Stream {
                 AudioDeviceDestroyIOProcID(self.device, self.id);
             }
         }
-        let fill = lock(&self.callback.fill).take();
+        let fill = self.callback.fill.lock().unwrap_or_else(PoisonError::into_inner).take();
         drop(fill);
     }
 }
 
-fn lock(fill: &Mutex<Option<Fill>>) -> MutexGuard<'_, Option<Fill>> {
-    fill.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Процедура подписана и на вход устройства: у гарнитуры это включило бы микрофон и запрос доступа к нему.
 fn skip_input(device: u32, id: *mut c_void) -> Result<(), String> {
-    let inputs = streams(device, &INPUTS);
+    let inputs = streams(device, &INPUTS).ok_or("входы не прочитаны")?;
     if inputs == 0 {
         return Ok(());
     }
@@ -287,11 +294,11 @@ fn skip_input(device: u32, id: *mut c_void) -> Result<(), String> {
 }
 
 /// Сколько у устройства потоков: выходных или входных.
-fn streams(device: u32, address: &Address) -> usize {
+fn streams(device: u32, address: &Address) -> Option<usize> {
     let mut size = 0;
     // SAFETY: пишется только размер.
     let status = unsafe { AudioObjectGetPropertyDataSize(device, address, 0, std::ptr::null(), &mut size) };
-    if status == 0 { size as usize / size_of::<u32>() } else { 0 }
+    (status == 0).then_some(size as usize / size_of::<u32>())
 }
 
 fn check(status: i32) -> Result<(), String> {
@@ -324,7 +331,7 @@ fn hal_output_plays_and_never_hangs() {
     // Остановленное железо — как пропавшее: `clear` должен дождаться `tend`.
     let flag = Arc::new(AtomicBool::new(false));
     let mut mixer = None;
-    let stream = Stream::open(&flag, |rate, channels| {
+    let stream = Stream::open(&flag, &Arc::default(), |rate, channels| {
         let (control, mut source) = rodio::dynamic_mixer::mixer::<f32>(channels, rate);
         mixer = Some(control);
         Box::new(move |data| data.iter_mut().for_each(|d| *d = source.next().unwrap_or(0.0)))
