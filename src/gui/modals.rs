@@ -278,6 +278,10 @@ impl Ctx {
             st.plus_warned = false;
             st.likes_private = false;
             st.uid.clear();
+            // Колесо и настройки волны — личные, а ключ «Моей волны» у всех аккаунтов один.
+            st.wave.wheel_seeds = None;
+            st.wave.wheel.clear();
+            st.wave.tune_seeds.clear();
             st.collection.pins.clear();
             st.collection.liked_playlists.clear();
             st.collection.pending_playlist_likes.clear();
@@ -291,6 +295,7 @@ impl Ctx {
         app.set_login(SharedString::new());
         app.set_avatar(Image::default());
         app.set_pins(ModelRc::default());
+        app.set_wheel(ModelRc::default());
         app.set_fullscreen(false);
         self.navigate(Page::Wave, None, false);
         self.login_start();

@@ -314,11 +314,20 @@ impl Ctx {
         self.st.borrow_mut().wave.wheel_seeds = Some(seeds.clone());
         std::thread::spawn(move || {
             let wheel = net.api.wheel(&seeds);
+            if let Err(e) = &wheel {
+                log(format!("wheel: {e}"));
+                // Ключ забывается не сразу: `sync_wheel` зовётся из каждого sync_player, запросы шли бы подряд.
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
             let _ = slint::invoke_from_event_loop(move || {
-                with_ctx(|c| match wheel {
-                    Ok(w) if c.st.borrow().wave.wheel_seeds.as_ref() == Some(&seeds) => c.set_wheel(w),
-                    Ok(_) => {}
-                    Err(e) => log(format!("wheel: {e}")),
+                with_ctx(|c| {
+                    if c.st.borrow().wave.wheel_seeds.as_ref() != Some(&seeds) {
+                        return;
+                    }
+                    match wheel {
+                        Ok(w) => c.set_wheel(w),
+                        Err(_) => c.st.borrow_mut().wave.wheel_seeds = None,
+                    }
                 })
             });
         });
