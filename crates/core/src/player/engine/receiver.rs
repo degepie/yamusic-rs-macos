@@ -499,6 +499,10 @@ impl Engine {
             // Телефон переключил трек внутри того же списка, а трек у нас уже есть: идём локально, без API.
             let pure = !entity_changed && !ids_changed;
             let known = lone || (pure && self.receiver.as_ref().is_some_and(|rx| rx.synced.is_some()));
+            // Отсчёт до переключения: загруженный заранее трек заиграет прямо в нём.
+            if let Some(rx) = self.receiver.as_mut() {
+                rx.timing = (!st.paused).then(|| Timing { since: Instant::now(), queue: "своя", file: "?" });
+            }
             if !(known && self.receiver_step_to(&item.id)) {
                 self.receiver_start(st, at, false);
                 return;
@@ -507,7 +511,6 @@ impl Engine {
             self.cancel_handback();
             if let Some(rx) = self.receiver.as_mut() {
                 rx.synced = Some(item.id.clone());
-                rx.timing = (!st.paused).then(|| Timing { since: Instant::now(), queue: "своя", file: "?" });
             }
         }
         let options = (
