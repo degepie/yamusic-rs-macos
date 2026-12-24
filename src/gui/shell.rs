@@ -195,6 +195,9 @@ thread_local! {
 
 /// Переключить частоту тика; таймер перезапускается, только когда режим сменился.
 pub(super) fn retime_tick(fast: bool, _w: &slint::Window) {
+    // Спрятанному в трей окну рисовать нечего, а смену трека и паузу приносит сам плеер.
+    #[cfg(target_os = "linux")]
+    let fast = fast && super::pages::wave::window_shown(_w);
     TICK_WANTED.set(fast);
     #[cfg(target_os = "macos")]
     LIVE.set(FOCUSED.get() || sys::focus_on_other_screen(_w));
@@ -360,7 +363,11 @@ pub(super) fn reveal(ui: &AppWindow) {
     }
     finish_reveal(ui.as_weak(), first, 0);
     #[cfg(target_os = "linux")]
-    platform::tray::refresh();
+    {
+        platform::tray::refresh();
+        // Позиция и быстрый тик возвращаются сразу, а не через секунду.
+        Timer::single_shot(Duration::ZERO, || with_ctx(|c| c.sync_player()));
+    }
 }
 
 
