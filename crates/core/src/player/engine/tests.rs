@@ -1466,6 +1466,23 @@ fn seek_beyond_the_downloaded_part_does_not_block_the_engine() {
 }
 
 #[test]
+fn back_cancels_a_seek_waiting_for_the_download() {
+    let mut r = Rig::new();
+    r.e.loaded = true;
+    r.e.paused = false;
+    r.e.sh().duration = 100.0;
+    let buf = crate::audio::stream::Buf::partial_for_test(1_000_000, 10_000_000);
+    r.e.current_buf = Some(buf.clone());
+    r.cmd(Cmd::Seek(90.0));
+    r.cmd(Cmd::Prev);
+    assert!(r.e.seek_wait.is_none());
+    assert!(r.e.pos() != 90.0);
+    buf.grow_for_test(9_900_000);
+    r.e.tick();
+    assert!(r.e.pos() != 90.0, "после докачки на старое место не прыгаем");
+}
+
+#[test]
 fn active_receiver_prepares_the_next_track_at_once() {
     let mut r = Rig::receiver();
     r.phone_plays_here();

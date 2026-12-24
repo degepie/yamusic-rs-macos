@@ -201,12 +201,8 @@ impl Engine {
 
     /// В начало трека; если выход отпущен на паузе — в начало откроется при Play.
     fn rewind(&mut self) {
-        match self.sink() {
-            Some(s) => {
-                let _ = s.try_seek(Duration::ZERO);
-            }
-            None => self.held_pos = Some(0.0),
-        }
+        // Как обычная перемотка: она же отменяет ожидание докачки, иначе трек потом прыгнет на старое место.
+        self.cmd(Cmd::Seek(0.0));
     }
 
     pub(super) fn prev(&mut self) {
