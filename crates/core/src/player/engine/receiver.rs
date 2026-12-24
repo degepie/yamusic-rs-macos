@@ -701,6 +701,15 @@ impl Engine {
                     }
                     return;
                 }
+                // До `switch_to`: он закрывает играющее, а такой список потом не включится.
+                if r.blocked() {
+                    self.refuse_explicit();
+                    if let Some(rx) = self.receiver.as_mut() {
+                        rx.synced = None;
+                        rx.hold = true;
+                    }
+                    return;
+                }
                 // Пока ждали ответ, телефон мог нажать паузу или перемотать: берём свежее из кадра.
                 let mut paused = paused;
                 if let Some(snap) = self.snap.as_ref().filter(|s| s.st.active.as_deref() == Some(self.remote_id.as_str()) && s.st.current().map(|i| &i.id) == id.as_ref()) {

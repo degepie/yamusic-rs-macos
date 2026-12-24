@@ -125,6 +125,12 @@ impl Resume {
     pub(super) fn hidden(&self) -> bool {
         !crate::api::allow_explicit() && self.tracks.get(self.index).is_some_and(|t| t.explicit)
     }
+
+    /// Список целиком из треков 18+ при выключенном выключателе: `Cmd::PlayList` его не включит.
+    /// Волна не в счёт, она подберёт другое.
+    pub(super) fn blocked(&self) -> bool {
+        !crate::api::allow_explicit() && self.source.station().is_none() && self.tracks.iter().all(|t| t.explicit)
+    }
 }
 
 pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {

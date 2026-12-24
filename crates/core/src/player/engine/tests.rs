@@ -314,8 +314,12 @@ fn queued_likes_keep_the_last_saved_state_on_error() {
     assert!(likes.contains("9"));
 }
 
+/// `ALLOW_EXPLICIT` общий на весь процесс: тесты, которые его меняют, идут по очереди.
+static EXPLICIT: Mutex<()> = Mutex::new(());
+
 #[test]
 fn explicit_filter_survives_repeat_and_previous() {
+    let _flag = EXPLICIT.lock().unwrap_or_else(|e| e.into_inner());
     let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     let blocked = crate::api::parse_track(&serde_json::json!({"id":1,"title":"E","explicit":true})).unwrap();
     let allowed = crate::api::parse_track(&serde_json::json!({"id":2,"title":"A"})).unwrap();
@@ -2506,4 +2510,28 @@ fn a_failed_metadata_request_is_repeated_after_a_pause() {
     r.e.remote.as_mut().unwrap().retry_now();
     r.state(Some("phone"), false);
     assert!(asked(&r) > 0);
+}
+
+#[test]
+fn a_list_of_only_explicit_tracks_from_outside_leaves_the_music_as_it_was() {
+    let _flag = EXPLICIT.lock().unwrap_or_else(|e| e.into_inner());
+    let answer = || {
+        let tracks: Vec<_> = [1, 2].map(|id| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "explicit": true})).unwrap()).into();
+        Ok(Some(Resume { source: Source::List { kind: crate::player::ListKind::Album, id: "1".into(), title: String::new() }, tracks, index: 0, position: 0.0 }))
+    };
+    let mut phone = Rig::receiver();
+    phone.base(Frame::default());
+    phone.frame(Frame { active: Some("me"), paused: false, queue_v: 2, status_v: 2, ..Frame::default() });
+    let request = phone.e.receiver.as_ref().unwrap().request_for_test();
+    let mut device = Rig::new();
+    (phone.e.loaded, device.e.loaded) = (true, true);
+    let previous = crate::api::ALLOW_EXPLICIT.swap(false, std::sync::atomic::Ordering::Relaxed);
+    phone.e.handle(Msg::Received { request, paused: false, refresh: false, res: answer() });
+    device.e.handle(Msg::Handback(device.e.handback_request, answer()));
+    crate::api::ALLOW_EXPLICIT.store(previous, std::sync::atomic::Ordering::Relaxed);
+    for r in [phone, device] {
+        let s = r.e.sh();
+        assert!(!s.loading && s.error.is_some());
+        assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
+    }
 }

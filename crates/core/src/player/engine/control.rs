@@ -718,6 +718,7 @@ impl Engine {
             return;
         }
         match res {
+            Ok(Some(r)) if r.blocked() => self.refuse_explicit(),
             Ok(Some(r)) => {
                 // Продолжили здесь по просьбе человека: это тоже запуск музыки.
                 self.receiver_user_started();
@@ -732,6 +733,12 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Присланный список включить нельзя: прежний трек и очередь остаются, «загрузка» снимается.
+    pub(super) fn refuse_explicit(&mut self) {
+        self.sh().loading = !self.loaded && self.q.current.is_some();
+        self.error("Здесь только треки 18+. Их можно включить в меню профиля");
     }
 
     /// Игра начинается здесь: прежний локальный трек закрыт, присланная очередь становится нашей.
