@@ -765,6 +765,34 @@ fn stale_audio_batch_and_resume_do_not_start_playback_in_remote_mode() {
 }
 
 #[test]
+fn local_load_finished_in_remote_mode_leaves_the_shown_device_track() {
+    let mut r = Rig::controlling();
+    let next = crate::api::parse_track(&serde_json::json!({"id": 8, "title": "Next"})).unwrap();
+    r.e.q.queue.push_back(next.clone());
+    let shown = r.e.sh().track.as_ref().map(|t| t.id.clone());
+    r.e.handle(Msg::Audio { gen: r.e.gen, res: Err("сеть".into()) });
+    r.e.sync();
+    assert_eq!(r.e.sh().track.as_ref().map(|t| t.id.clone()), shown);
+    assert_eq!(r.e.q.queue.len(), 1);
+    r.e.exit_remote(None);
+    assert!(!r.e.sh().loading, "загрузка не идёт");
+    let gen = r.e.gen;
+    r.cmd(Cmd::Resume);
+    assert!(r.e.gen > gen && r.e.sh().loading);
+
+    // Без выхода на паузе трек принимается только там, где она отпускает карту.
+    if super::output::RELEASE_IDLE {
+        let mut r = Rig::controlling();
+        let buf = Buf::from_bytes(include_bytes!("../../../tests/fixtures/silence.mp3"));
+        let format = r.e.sh().format.clone();
+        r.e.play_loaded((buf.clone(), Decoded::open(buf.reader()).unwrap(), "MP3".into()));
+        assert_eq!(r.e.sh().format, format);
+        r.e.exit_remote(None);
+        assert_eq!(r.e.sh().format, "MP3");
+    }
+}
+
+#[test]
 fn seek_requests_follow_the_remote_track() {
     let (tx, rx) = mpsc::channel();
     let mut r = Rig::controlling();

@@ -139,7 +139,10 @@ impl Engine {
             }
         }
         self.current_buf = Some(buf);
-        self.sh().format = format;
+        match self.remote.as_mut() {
+            Some(ctl) => ctl.format = format,
+            None => self.sh().format = format,
+        }
         self.loaded = true;
         self.held_pos = later.then_some(0.0);
         self.sh().loading = false;
@@ -163,6 +166,13 @@ impl Engine {
     }
 
     pub(super) fn on_load_error(&mut self, e: String) {
+        // Играет другое устройство: локальную очередь и его трек на экране не трогаем, загрузит Play после пульта.
+        if self.remote.is_some() {
+            log(format!("трек не загрузился: {e}"));
+            self.wave.listen = None;
+            self.load_failed = true;
+            return;
+        }
         self.errors_in_row += 1;
         let name = self.q.current.as_ref().map(|t| t.title.clone()).unwrap_or_default();
         self.error(format!("«{name}» не загрузился: {e}"));

@@ -48,7 +48,7 @@ pub(super) struct Control {
     shown: Option<(String, bool)>,
     upcoming_meta: u64,
     /// Формат локального трека: Shared вернёт его при выходе.
-    format: String,
+    pub(super) format: String,
     /// Это колонка Яндекса: у неё своё соединение и состояние, Ynison здесь ни при чём.
     pub(super) station: Option<Mode>,
 }
@@ -721,7 +721,7 @@ impl Engine {
             s.format = ctl.format;
             s.track_generation = self.gen;
             s.upcoming = Arc::default();
-            s.loading = !loaded && self.q.current.is_some();
+            s.loading = !loaded && self.q.current.is_some() && !self.load_failed;
             s.position = pos;
             match &self.q.current {
                 Some(t) => {
