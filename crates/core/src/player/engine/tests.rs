@@ -171,6 +171,9 @@ fn login_retries_after_network_error() {
     e.handle(Msg::Account(Err("сеть: connection refused".into())));
     assert_eq!(e.sh().status, Status::Connecting);
     assert_eq!(e.account_retry.map(|(_, n)| n), Some(2));
+    e.handle(Msg::Account(Err("HTTP 502 Bad Gateway: <html>".into())));
+    assert!(e.api.is_some());
+    assert_eq!(e.account_retry.map(|(_, n)| n), Some(3));
     e.handle(Msg::Account(Err("нет доступа (HTTP 401) — токен не подошёл или истёк.".into())));
     assert!(e.account_retry.is_none() && e.api.is_none());
     assert_eq!(account_retry_delay(1), Duration::from_secs(2));

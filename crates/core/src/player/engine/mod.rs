@@ -528,7 +528,8 @@ impl Engine {
                         });
                     }
                 }
-                Err(e) if e.starts_with("сеть") && self.api.is_some() => {
+                // Отказ во входе всегда называет токен; всё остальное (5xx, страница вместо JSON) проходит само.
+                Err(e) if !e.contains("токен") && self.api.is_some() => {
                     log(format!("account: {e}"));
                     let n = self.account_retry.map_or(0, |(_, n)| n) + 1;
                     self.account_retry = Some((Instant::now() + account_retry_delay(n), n));
