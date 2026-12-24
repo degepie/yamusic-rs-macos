@@ -207,7 +207,11 @@ fn replace(exe: &Path, bytes: &[u8]) -> Result<(), String> {
 fn replace(file: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let new = sibling(file, "new");
-    std::fs::write(&new, bytes).map_err(|e| no_access(file, e))?;
+    // При нехватке места остаётся записанная часть: убираем, она занимает последнее.
+    std::fs::write(&new, bytes).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        no_access(file, e)
+    })?;
     let done = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).and_then(|_| std::fs::rename(&new, file));
     if let Err(e) = done {
         let _ = std::fs::remove_file(&new);
@@ -225,7 +229,10 @@ fn replace(app: &Path, bytes: &[u8]) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&new);
     // Запущенную сборку разбираем до подмены: после неё подписи прежней уже не увидеть.
     let identity = signing_identity(app);
-    std::fs::write(&dmg, bytes).map_err(|e| no_access(app, e))?;
+    std::fs::write(&dmg, bytes).map_err(|e| {
+        let _ = std::fs::remove_file(&dmg);
+        no_access(app, e)
+    })?;
     let res = extract(&dmg, &mnt, &new).and_then(|_| prepare(&new, identity.as_deref())).and_then(|_| swap(app, &new, &sibling(app, "old")));
     let _ = std::fs::remove_file(&dmg);
     if res.is_err() {
@@ -559,6 +566,22 @@ mod tests {
         std::fs::write(&mark, b"").unwrap();
         assert!(!confirm(&mark, true) && mark.exists());
         assert!(confirm(&mark, false) && !mark.exists());
+    }
+
+    /// Нехватку места изображает /dev/full за ссылкой на месте недокачанного.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn full_disk_leaves_no_partial_file() {
+        let dir = std::env::temp_dir().join(format!("yamusic-rs-full-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("app");
+        std::fs::write(&file, "old").unwrap();
+        let new = sibling(&file, "new");
+        std::os::unix::fs::symlink("/dev/full", &new).unwrap();
+        assert!(replace(&file, b"new").is_err());
+        assert!(new.symlink_metadata().is_err(), "остаток не убран");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(target_os = "macos")]
