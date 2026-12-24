@@ -61,6 +61,13 @@ pub(super) fn player_tint(c: [u8; 3]) -> Color {
 }
 
 impl Ctx {
+    /// Тост об ошибке загрузки страницы: один раз до следующего перехода.
+    pub(super) fn load_failed(self: &Rc<Self>, msg: String) {
+        if self.st.borrow_mut().nav.failed.insert(msg.clone()) {
+            self.toast(msg);
+        }
+    }
+
     pub(super) fn toast(self: &Rc<Self>, msg: impl Into<String>) {
         let ui = self.ui();
         ui.global::<App>().set_toast_has_cover(false);

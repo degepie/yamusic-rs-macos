@@ -52,7 +52,7 @@ impl Ctx {
             None => app.set_search_loading(true),
             Some(Err(e)) => {
                 app.set_search_loading(false);
-                self.toast(format!("Не удалось загрузить поиск: {e}"));
+                self.load_failed(format!("Не удалось загрузить поиск: {e}"));
             }
             Some(Ok(data)) => {
                 app.set_search_loading(false);

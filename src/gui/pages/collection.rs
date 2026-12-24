@@ -169,7 +169,7 @@ impl Ctx {
             None => app.set_coll_loading(true),
             Some(Err(e)) => {
                 app.set_coll_loading(false);
-                self.toast(format!("Не удалось загрузить коллекцию: {e}"));
+                self.load_failed(format!("Не удалось загрузить коллекцию: {e}"));
             }
             Some(Ok(data)) => {
                 app.set_coll_loading(false);

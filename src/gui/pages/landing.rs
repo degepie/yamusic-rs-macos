@@ -202,7 +202,7 @@ impl Ctx {
                 }
                 Some(Err(e)) => {
                     app.set_landing_loading(false);
-                    self.toast(format!("Не удалось загрузить страницу: {e}"));
+                    self.load_failed(format!("Не удалось загрузить страницу: {e}"));
                     return;
                 }
                 Some(Ok(d)) => Some(d),
@@ -716,7 +716,7 @@ impl Ctx {
             None => app.set_chart_loading(true),
             Some(Err(e)) => {
                 app.set_chart_loading(false);
-                self.toast(format!("Не удалось загрузить чарт: {e}"));
+                self.load_failed(format!("Не удалось загрузить чарт: {e}"));
             }
             Some(Ok(data)) => {
                 app.set_chart_loading(false);

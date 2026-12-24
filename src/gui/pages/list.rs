@@ -37,7 +37,7 @@ impl Ctx {
             None => app.set_list_loading(true),
             Some(Err(e)) => {
                 app.set_list_loading(false);
-                self.toast(format!("Не удалось загрузить: {e}"));
+                self.load_failed(format!("Не удалось загрузить: {e}"));
             }
             Some(Ok(data)) => {
                 app.set_list_loading(false);

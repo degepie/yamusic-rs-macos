@@ -27,7 +27,7 @@ impl Ctx {
             None => app.set_ar_loading(true),
             Some(Err(e)) => {
                 app.set_ar_loading(false);
-                self.toast(format!("Не удалось загрузить исполнителя: {e}"));
+                self.load_failed(format!("Не удалось загрузить исполнителя: {e}"));
             }
             Some(Ok(data)) => {
                 app.set_ar_loading(false);

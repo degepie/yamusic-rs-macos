@@ -63,6 +63,8 @@ pub(super) struct VibeAnim {
 pub(super) struct NavState {
     pub history: Vec<scroll_memory::Visit>,
     pub forward: Vec<scroll_memory::Visit>,
+    /// Показанные ошибки загрузки: страница перерисовывается часто, тост нужен один раз.
+    pub failed: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -165,6 +167,8 @@ pub(super) struct MenuState {
 pub(super) struct LyricsState {
     pub for_key: Option<String>,
     pub track: Option<String>,
+    /// Был ли текст на экране при прошлой сверке.
+    pub visible: bool,
     pub lines: Vec<yamusic_core::api::SyncLine>,
     /// Текст без меток времени: все строки видны, прокрутка свободная.
     pub is_static: bool,
@@ -191,6 +195,7 @@ impl Default for LyricsState {
         Self {
             for_key: None,
             track: None,
+            visible: false,
             lines: Vec::new(),
             is_static: false,
             target: -1,

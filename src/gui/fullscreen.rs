@@ -65,8 +65,14 @@ impl Ctx {
     pub(super) fn sync_lyrics(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        if !self.lyrics_visible() {
+        let visible = self.lyrics_visible();
+        // Полный экран переключает режим и без нас, поэтому открытие текста замечаем здесь.
+        let was_visible = std::mem::replace(&mut self.st.borrow_mut().lyrics.visible, visible);
+        if !visible {
             return;
+        }
+        if !was_visible {
+            self.retry_lyrics();
         }
         let forced = self.st.borrow().lyrics.forced;
         let Some((key, pickable)) = self.player.with_state(|s| s.track.as_ref().map(|t| (t.lyrics_key_in(forced), t.external_lyrics()))) else { return };
@@ -133,10 +139,26 @@ impl Ctx {
         }
     }
 
+    /// Текст открыли снова: неудачный ответ забывается, и он запрашивается заново.
+    fn retry_lyrics(&self) {
+        let mut st = self.st.borrow_mut();
+        let Some(net) = st.net.clone() else { return };
+        net.forget_failed(true);
+        // Показанный ключ пропал из кэша: без сброса пришедший текст не попал бы на экран.
+        if st.lyrics.for_key.as_deref().is_some_and(|k| net.peek(k).is_none()) {
+            st.lyrics.for_key = None;
+            drop(st);
+            self.ui().global::<App>().set_lyrics_empty("".into());
+        }
+    }
+
     pub(super) fn reset_lyrics(&self) {
         self.ui().global::<App>().set_lyrics_provider("".into());
         {
             let mut st = self.st.borrow_mut();
+            if let Some(net) = &st.net {
+                net.forget_failed(true);
+            }
             st.lyrics.for_key = None;
             st.lyrics.lines.clear();
             st.lyrics.is_static = false;

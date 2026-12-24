@@ -66,7 +66,7 @@ impl Ctx {
             None => app.set_hist_loading(HS.with(|h| h.borrow().shown.is_none())),
             Some(Err(e)) => {
                 app.set_hist_loading(false);
-                self.toast(format!("Не удалось загрузить историю: {e}"));
+                self.load_failed(format!("Не удалось загрузить историю: {e}"));
             }
             Some(Ok(data)) => {
                 app.set_hist_loading(false);

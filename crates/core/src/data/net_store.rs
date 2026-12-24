@@ -250,6 +250,14 @@ impl Net {
         self.store.lock().unwrap().remove(key);
     }
 
+    /// Выкинуть неудачные ответы, чтобы повторное действие пользователя спросило заново. Тексты песен
+    /// (`lyrics:`) отдельно: панели текста после этого надо забыть показанный ключ.
+    pub fn forget_failed(&self, lyrics: bool) {
+        self.store.lock().unwrap().retain(|key, s| {
+            key.starts_with("lyrics:") != lyrics || s.loading || !matches!(s.data, Some(Err(_)))
+        });
+    }
+
     pub fn dislike_saved(&self, track: &Track) {
         self.forget("dislikes");
         // Дизлайк мог относиться к треку, у которого вообще не было лайка.
@@ -386,6 +394,30 @@ impl Net {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forget_failed_drops_only_errors_of_its_kind() {
+        let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
+        let slot = |data, loading| Slot { data, loading, refresh_again: false, at: Instant::now() };
+        let err = || Some(Err("сеть".to_string()));
+        {
+            let mut store = net.store.lock().unwrap();
+            store.insert("album:1".into(), slot(err(), false));
+            store.insert("lyrics:1".into(), slot(err(), false));
+            store.insert("album:2".into(), slot(Some(Ok(Arc::new(Data::History(Vec::new())))), false));
+            store.insert("album:3".into(), slot(None, true));
+            store.insert("album:4".into(), slot(err(), true));
+        }
+        let left = |net: &Net| {
+            let mut keys: Vec<String> = net.store.lock().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        net.forget_failed(false);
+        assert_eq!(left(&net), ["album:2", "album:3", "album:4", "lyrics:1"]);
+        net.forget_failed(true);
+        assert_eq!(left(&net), ["album:2", "album:3", "album:4"]);
+    }
 
     #[test]
     fn saved_like_updates_open_and_cached_favorites() {

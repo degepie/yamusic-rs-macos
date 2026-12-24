@@ -92,6 +92,14 @@ impl Ctx {
         app.set_can_forward(!self.st.borrow().nav.forward.is_empty());
         ui.global::<Theme>().set_dark(self.page_dark(page));
         super::shell::sync_titlebar(&ui);
+        // Переход — повод спросить заново то, что не загрузилось.
+        {
+            let mut st = self.st.borrow_mut();
+            st.nav.failed.clear();
+            if let Some(net) = &st.net {
+                net.forget_failed(false);
+            }
+        }
         match page {
             Page::List => {
                 if let Some(k) = key {
