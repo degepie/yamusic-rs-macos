@@ -202,10 +202,23 @@ impl Ctx {
             )
         };
         if let Some(refresh) = main {
+            let sent = refresh.clone();
             std::thread::spawn(move || match yamusic_core::api::auth::refresh(&refresh) {
                 Ok(t) => {
                     let _ = slint::invoke_from_event_loop(move || {
                         with_ctx(|c| {
+                            // Пока шёл запрос, вышли или вошли заново: ответ прежнему входу не нужен.
+                            if !same_login(c.st.borrow().cfg.refresh_token.as_deref(), &sent) {
+                                // Отзывать только без входа: у нового токена то же устройство, отзыв может погасить и его.
+                                if c.st.borrow().cfg.token.is_none() {
+                                    std::thread::spawn(move || {
+                                        if let Err(e) = yamusic_core::api::auth::revoke(&t.access) {
+                                            log(format!("продление после выхода: токен не отозван: {e}"));
+                                        }
+                                    });
+                                }
+                                return;
+                            }
                             let mut st = c.st.borrow_mut();
                             st.cfg.token = Some(t.access);
                             if t.refresh.is_some() {
@@ -798,6 +811,19 @@ fn download_cancellation_belongs_to_the_selected_list() {
 /// Пора ли продлевать токен: до конца меньше месяца. Срока нет — токен не продлеваем.
 fn renewal_due(expires: Option<u64>, now: u64) -> bool {
     expires.is_some_and(|e| e <= now + 30 * 86400)
+}
+
+/// Тот ли это ещё вход, для которого ушёл запрос продления с refresh-токеном `sent`.
+fn same_login(saved: Option<&str>, sent: &str) -> bool {
+    saved == Some(sent)
+}
+
+#[cfg(test)]
+#[test]
+fn renewal_is_kept_only_for_the_same_login() {
+    assert!(same_login(Some("y0_old"), "y0_old"));
+    assert!(!same_login(None, "y0_old"));
+    assert!(!same_login(Some("y0_other"), "y0_old"));
 }
 
 #[test]
