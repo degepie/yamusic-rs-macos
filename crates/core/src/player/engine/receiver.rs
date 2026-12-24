@@ -629,6 +629,8 @@ impl Engine {
             }
         }
         let paused = st.paused;
+        // Телефон прислал своё, пока ждали «продолжить здесь»: тот ответ его не перебьёт.
+        self.cancel_handback();
         let options = (
             match st.repeat.as_str() {
                 "ONE" => Repeat::One,

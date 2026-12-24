@@ -661,6 +661,8 @@ impl Engine {
     pub(super) fn ask_handback(&mut self, playing: ynison::Playing) {
         let Some(api) = self.api.clone() else { return };
         self.sh().loading = true;
+        self.handback_request += 1;
+        self.handback_pending = true;
         #[cfg(test)]
         {
             let _ = api;
@@ -668,14 +670,24 @@ impl Engine {
         }
         #[cfg(not(test))]
         {
-            let tx = self.tx.clone();
+            let (tx, request) = (self.tx.clone(), self.handback_request);
             thread::spawn(move || {
-                let _ = tx.send(Msg::Handback(crate::player::wave_session::resume_from(&api, playing)));
+                let _ = tx.send(Msg::Handback(request, crate::player::wave_session::resume_from(&api, playing)));
             });
         }
     }
 
+    /// Ответ «продолжить здесь» больше не нужен. «Загрузку» снимаем сразу: отменившее действие может
+    /// ничего не включить.
+    pub(super) fn cancel_handback(&mut self) {
+        if std::mem::take(&mut self.handback_pending) {
+            self.handback_request += 1;
+            self.sh().loading = !self.loaded && self.q.current.is_some();
+        }
+    }
+
     pub(super) fn on_handback(&mut self, res: crate::api::Res<Option<crate::player::wave_session::Resume>>) {
+        self.handback_pending = false;
         if self.remote.is_some() {
             return;
         }

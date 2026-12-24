@@ -152,6 +152,10 @@ pub(super) struct Engine {
     station_sent: Option<Receiver<serde_json::Value>>,
     #[cfg(test)]
     handback_asked: Option<crate::api::ynison::Playing>,
+    /// Номер запроса «продолжить здесь»: ответ с прежним номером не принимается.
+    handback_request: u64,
+    /// Ответ на этот запрос ещё ждут.
+    handback_pending: bool,
     /// Сервер не принял токен: до нового входа соединение не открываем.
     link_refused: bool,
     /// Прежнее соединение закрывается: новое с тем же id открываем после него.
@@ -238,6 +242,8 @@ impl Engine {
             station_sent: None,
             #[cfg(test)]
             handback_asked: None,
+            handback_request: 0,
+            handback_pending: false,
             link_refused: false,
             link_closing: None,
             fade_out: Arc::default(),
@@ -330,6 +336,7 @@ impl Engine {
         // Ответ прежнего аккаунта больше не нужен.
         self.resume_pending = false;
         self.resume_request += 1;
+        self.cancel_handback();
         self.gen += 1;
         self.wave.reset(self.api.clone(), &self.bg);
         self.q.reset();
@@ -481,6 +488,10 @@ impl Engine {
             Msg::Cmd(c) => {
                 self.receiver_user_action(&c);
                 self.note_origin(&c);
+                // Человек включил другое: запоздалый ответ «продолжить здесь» это не заменит.
+                if matches!(c, Cmd::PlayList { .. } | Cmd::Wave(_) | Cmd::TuneWave(_) | Cmd::Jump(_)) {
+                    self.cancel_handback();
+                }
                 if let Some(c) = self.route_remote(c) {
                     self.cmd(c);
                 }
@@ -551,7 +562,8 @@ impl Engine {
             Msg::Station { link, event } => self.on_station_event(link, event),
             Msg::Stations(res) => self.on_stations(res),
             Msg::RemoteTracks(res) => self.on_remote_tracks(res),
-            Msg::Handback(res) => self.on_handback(res),
+            Msg::Handback(request, _) if request != self.handback_request => {}
+            Msg::Handback(_, res) => self.on_handback(res),
             Msg::Received { request, paused, refresh, res } => self.on_received(request, paused, refresh, res),
             Msg::Resume(request, _) if request != self.resume_request => {}
             Msg::Resume(_, res) => {

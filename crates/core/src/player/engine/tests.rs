@@ -748,7 +748,7 @@ fn handing_back_stops_the_device_and_continues_its_track_here() {
     assert_eq!(r.e.sh().track.as_ref().map(|t| t.id.as_str()), Some("7"));
     // Ответ с треками устройства: играет именно он, с того же места.
     let track = crate::api::parse_track(&serde_json::json!({"id": 2, "title": "tb", "durationMs": 200_000})).unwrap();
-    r.e.handle(Msg::Handback(Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 12.5 }))));
+    r.e.handle(Msg::Handback(r.e.handback_request, Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 12.5 }))));
     assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("2"));
     assert!(!r.e.paused);
     assert_eq!(r.e.resume_at.as_ref().map(|(id, p)| (id.as_str(), *p)), Some(("2", 12.5)));
@@ -2427,4 +2427,27 @@ fn a_station_list_is_not_passed_on_to_a_lone_track_from_the_phone() {
     assert!(r.e.station_playing().is_some_and(|(_, kind, _)| kind == "RADIO"));
     r.speaker_frame(glagol::Frame { entity_type: "PLAYLIST".into(), entity_id: "1:2".into(), ..speaker_frame("7") });
     assert_eq!(r.e.station_playing(), None);
+}
+
+#[test]
+fn a_late_hand_back_answer_does_not_replace_what_the_user_started_meanwhile() {
+    let t = |id: u32| crate::api::parse_track(&serde_json::json!({"id": id, "title": "x", "durationMs": 200_000})).unwrap();
+    let playing = || crate::api::ynison::Playing { entity_type: "VARIOUS".into(), entity_id: String::new(), track_ids: vec!["2".into()], index: 0, progress_ms: 0 };
+    let answer = || Ok(Some(Resume { source: Source::Wave, tracks: vec![t(2)], index: 0, position: 0.0 }));
+    // Включил другой список.
+    let mut r = Rig::new();
+    r.e.ask_handback(playing());
+    let request = r.e.handback_request;
+    r.e.api = None;
+    r.cmd(Cmd::PlayList { source: Source::List { kind: crate::player::ListKind::Album, id: "1".into(), title: String::new() }, tracks: vec![t(9)], start: 0, after: After::Loop });
+    r.e.handle(Msg::Handback(request, answer()));
+    assert_eq!(r.e.q.current.as_ref().map(|t| t.id.as_str()), Some("9"));
+    // Вышел из аккаунта.
+    let mut r = Rig::new();
+    r.e.ask_handback(playing());
+    let request = r.e.handback_request;
+    r.e.api = None;
+    r.cmd(Cmd::Logout);
+    r.e.handle(Msg::Handback(request, answer()));
+    assert!(r.e.q.current.is_none() && !r.e.sh().loading);
 }
