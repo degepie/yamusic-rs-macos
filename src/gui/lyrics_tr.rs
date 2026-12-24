@@ -70,12 +70,17 @@ impl Ctx {
         self.poll_tr_menu();
         let ui = self.ui();
         let app = ui.global::<App>();
+        // Без копий: вызов идёт с каждым тиком, а перевод обычно выключен.
+        let Some(nonmusic) = self.player.with_state(|s| s.track.as_ref().map(|t| t.is_nonmusic())) else { return };
+        // Кнопка видна, когда поиск возможен; сам запрос — только при включённом переводе.
+        let searchable = !nonmusic && !self.st.borrow().lyrics.lines.iter().all(|l| l.text.trim().is_empty());
+        app.set_lyrics_tr_searchable(searchable);
+        // «Перевод…» гаснет на каждом выходе, кроме ожидания ответа: иначе свойство мигало бы каждый тик.
+        if !searchable || !app.get_lyrics_tr_on() {
+            return app.set_lyrics_tr_searching(false);
+        }
         let Some(t) = self.player.with_state(|s| s.track.clone()) else { return };
         let texts: Vec<String> = self.st.borrow().lyrics.lines.iter().map(|l| l.text.clone()).collect();
-        // Кнопка видна, когда поиск возможен; сам запрос — только при включённом переводе.
-        let searchable = !t.is_nonmusic() && !texts.iter().all(|l| l.trim().is_empty());
-        app.set_lyrics_tr_searchable(searchable);
-        app.set_lyrics_tr_searching(false);
         // Язык, выбранный в меню, первым; если перевода на него нет — языки по умолчанию.
         let mut langs: Vec<String> = self.st.borrow().lyrics.tr_lang.iter().cloned().collect();
         for l in lt::langs_for(&texts) {
@@ -83,15 +88,15 @@ impl Ctx {
                 langs.push(l.to_string());
             }
         }
-        if !searchable || langs.is_empty() || !app.get_lyrics_tr_on() {
-            return;
+        if langs.is_empty() {
+            return app.set_lyrics_tr_searching(false);
         }
-        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(net) = self.st.borrow().net.clone() else { return app.set_lyrics_tr_searching(false) };
         let src = self.st.borrow().lyrics.tr_src;
         let refs: Vec<&str> = langs.iter().map(String::as_str).collect();
         let key = lt::request_key(&tr_meta(&t), &refs, src);
         if self.st.borrow().lyrics.tr_key.as_deref() == Some(key.as_str()) {
-            return;
+            return app.set_lyrics_tr_searching(false);
         }
         let Some(res) = net.get(&key) else { return app.set_lyrics_tr_searching(true) };
         let tr = match res.as_deref() {
@@ -103,6 +108,7 @@ impl Ctx {
             self.st.borrow_mut().lyrics.tr_src = TrSource::Auto;
             return self.search_translation();
         }
+        app.set_lyrics_tr_searching(false);
         app.set_lyrics_tr_available(tr.is_some());
         app.set_lyrics_tr_source(tr.as_ref().map(|t| format!("{}, {}", t.source, lt::lang_label(&t.lang))).unwrap_or_default().into());
         {
