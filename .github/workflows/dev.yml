@@ -15,6 +15,7 @@ on:
   push:
     branches: [dev]
     # Правки только документации и мобильных каталогов сборку не запускают.
+    # Тот же список повторён фильтром в шаге «Пререлиз nightly»: менять оба.
     paths-ignore: ['**.md', 'docs/**', 'plan/**', 'fastlane/**', 'android/**', 'LICENSE']
   workflow_dispatch:
   schedule:
@@ -146,21 +147,30 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+    outputs:
+      published: ${{ steps.release.outputs.published }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
       - name: Пререлиз nightly
+        id: release
         run: |
           ls -l dist
           # Пока шла сборка, в dev мог прийти новый коммит. Его сборка выпустит своё, а тег на
           # старом коммите с другими файлами workflow токену создать нельзя (403): удалили бы
-          # nightly и остались без релиза. Поэтому выпускаем только голову ветки.
+          # nightly и остались без релиза. Поэтому выпускаем голову ветки. Исключение — после
+          # нашего коммита легли только пути из paths-ignore: сборки для них не будет, а файлы
+          # workflow те же. Любое сомнение (ошибка запроса, 300 файлов — предел ответа) — выходим.
           head=$(gh api "repos/$GH_REPO/commits/dev" -q .sha)
           if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "dev ушёл вперёд ($head), nightly выпустит его сборка"
-            exit 0
+            docs_only=$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...$head" -q '.status == "ahead" and (.files | length) < 300 and ([.files[] | .filename, (.previous_filename // empty)] | all(test("\\.md$|^(docs|plan|fastlane|android)/|^LICENSE$")))') || docs_only=false
+            if [ "$docs_only" != true ]; then
+              echo "dev ушёл вперёд ($head), nightly выпустит его сборка"
+              exit 0
+            fi
+            echo "dev ушёл вперёд ($head) только документацией, выпускаем"
           fi
           sha=$(echo "$GITHUB_SHA" | cut -c1-7)
           {
@@ -179,6 +189,7 @@ jobs:
           gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
           gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" \
             --title "nightly (dev, $sha)" --notes-file notes.md
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
   badges:
     needs: [compat, nightly]
@@ -196,7 +207,7 @@ jobs:
         env:
           COMPAT_MSG: ${{ needs.compat.outputs.message }}
           COMPAT_COLOR: ${{ needs.compat.outputs.color }}
-          BUILT: ${{ needs.nightly.result == 'success' }}
+          BUILT: ${{ needs.nightly.outputs.published == 'true' }}
         run: |
           git config user.name ci; git config user.email ci@localhost
           if git ls-remote --exit-code origin badges >/dev/null; then
