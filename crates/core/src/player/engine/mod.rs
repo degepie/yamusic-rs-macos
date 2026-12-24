@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use rodio::Sink;
 
 use crate::api::glagol::Station;
-use crate::api::{Api, Track};
+use crate::api::{Api, Res, Track};
 use crate::audio::decode::Decoded;
 use crate::audio::eq::EqParams;
 use crate::audio::fade::FadeOut;
@@ -30,7 +30,7 @@ use crate::config::log;
 
 use super::queue::QueueState;
 use super::remote::Link;
-use super::wave_session::{fetch_resume, Feedback, WaveTracker};
+use super::wave_session::{fetch_resume, Feedback, Resume, WaveTracker};
 use super::{Audio, Cmd, Job, Likes, Loudness, Msg, Notify, PrefetchKey, Reaction, Repeat, Shared, Source, Status};
 
 use reactions::ReactionWrite;
@@ -71,6 +71,10 @@ pub(super) struct Engine {
     audio: Option<(OutputHandle, Sink)>,
     /// Выход, который открывается заранее (параллельно входу и Ynison); `ensure_audio` заберёт его вместо второго открытия.
     prewarm: Option<PendingOutput>,
+    /// Открытое, но остановленное на долгой паузе устройство (`park_idle`); `ensure_audio` запустит его снова.
+    parked: Option<OutputHandle>,
+    /// С какого момента открытый выход стоит без дела.
+    idle_since: Option<Instant>,
     fade_out: Arc<FadeOut>,
     /// Текущий источник: ждёт ли докачки и команда бросить ожидание.
     feed: Arc<crate::audio::ahead::Feed>,
@@ -94,6 +98,8 @@ pub(super) struct Engine {
     resume_at: Option<(String, f32)>,
     /// После входа ждём из Ynison, что играло: Play до ответа включит этот трек, а не новую волну.
     resume_pending: bool,
+    /// Ответ Ynison пришёл раньше входа и ждёт его. Внешний `Some` — вход ещё идёт.
+    early_resume: Option<Option<Res<Option<Resume>>>>,
     /// Номер запроса «где остановились»: ответ с прежним номером не принимается.
     resume_request: u64,
     /// Запуск приложения: этапы до первого звука пишутся в лог, потом `None`.
@@ -185,6 +191,8 @@ impl Engine {
             eq,
             audio: None,
             prewarm: None,
+            parked: None,
+            idle_since: None,
             #[cfg(windows)]
             out_name: None,
             #[cfg(windows)]
@@ -200,6 +208,7 @@ impl Engine {
             seek_wait: None,
             resume_at: None,
             resume_pending: false,
+            early_resume: None,
             resume_request: 0,
             born: Some(Instant::now()),
             progress: HashMap::new(),
@@ -327,14 +336,46 @@ impl Engine {
         self.prefetching = None;
     }
 
+    fn cancel_resume(&mut self) {
+        self.resume_pending = false;
+        self.early_resume = None;
+        self.resume_request += 1;
+    }
+
+    /// Спросить у Ynison, на чём остановились. Вход для этого не нужен, только токен.
+    fn ask_resume(&mut self, api: &Api) {
+        self.resume_pending = true;
+        self.resume_request += 1;
+        let (request, api, tx) = (self.resume_request, api.clone(), self.tx.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Resume(request, fetch_resume(&api)));
+        });
+    }
+
+    fn on_resume(&mut self, res: Res<Option<Resume>>) {
+        self.resume_pending = false;
+        self.update_link();
+        if self.remote.is_some() {
+            return;
+        }
+        match res {
+            // Play, нажатый до ответа, ничего другого не начал (`resume` ждал): трек играет сразу.
+            Ok(Some(r)) if self.q.current.is_none() && !r.hidden() => self.apply_resume(r),
+            Ok(_) => self.fetch_batch(),
+            Err(e) => {
+                log(format!("продолжение: {e}"));
+                self.fetch_batch();
+            }
+        }
+    }
+
     fn reset(&mut self) {
         self.stop_audio();
         self.release_idle();
         self.paused = true;
         self.resume_at = None;
         // Ответ прежнего аккаунта больше не нужен.
-        self.resume_pending = false;
-        self.resume_request += 1;
+        self.cancel_resume();
         self.cancel_handback();
         self.gen += 1;
         self.wave.reset(self.api.clone(), &self.bg);
@@ -386,6 +427,7 @@ impl Engine {
         self.check_output();
         self.check_broken();
         self.check_stall();
+        self.park_idle();
         self.check_remote();
         self.receiver_tick();
         if let Some(sec) = self.seek_wait.filter(|s| self.seek_ready(*s)) {
@@ -523,17 +565,14 @@ impl Engine {
                         s.error = None;
                     }
                     self.feedback("radioStarted", None, None);
+                    let early = self.early_resume.take();
                     if let Some(api) = self.api.clone() {
                         let tx = self.tx.clone();
-                        let (resume_api, resume_tx) = (api.clone(), tx.clone());
-                        self.resume_pending = true;
-                        self.resume_request += 1;
-                        let request = self.resume_request;
+                        if early.is_none() {
+                            self.ask_resume(&api);
+                        }
                         // Продолжение читает Ynison под этим же id: соединение приёмника откроется после ответа.
                         self.update_link();
-                        thread::spawn(move || {
-                            let _ = resume_tx.send(Msg::Resume(request, fetch_resume(&resume_api)));
-                        });
                         let uid = acc.uid;
                         thread::spawn(move || {
                             let ids = api.liked_ids(&uid);
@@ -542,16 +581,22 @@ impl Engine {
                             let _ = tx.send(Msg::Dislikes(uid, ids));
                         });
                     }
+                    if let Some(res) = early.flatten() {
+                        self.on_resume(res);
+                    }
                 }
                 // Отказ во входе всегда называет токен; всё остальное (5xx, страница вместо JSON) проходит само.
                 Err(e) if !e.contains("токен") && self.api.is_some() => {
                     log(format!("account: {e}"));
+                    // Вход может затянуться: на чём остановились, спросим после него.
+                    self.cancel_resume();
                     let n = self.account_retry.map_or(0, |(_, n)| n) + 1;
                     self.account_retry = Some((Instant::now() + account_retry_delay(n), n));
                     self.sh().status = if n == 1 { Status::Failed(e) } else { Status::Connecting };
                 }
                 Err(e) => {
                     log(format!("account: {e}"));
+                    self.cancel_resume();
                     self.account_retry = None;
                     self.api = None;
                     self.sh().status = Status::Failed(e);
@@ -568,19 +613,9 @@ impl Engine {
             Msg::Resume(request, _) if request != self.resume_request => {}
             Msg::Resume(_, res) => {
                 self.startup("ответ Ynison");
-                self.resume_pending = false;
-                self.update_link();
-                if self.remote.is_some() {
-                    return;
-                }
-                match res {
-                    // Play, нажатый до ответа, ничего другого не начал (`resume` ждал): трек играет сразу.
-                    Ok(Some(r)) if self.q.current.is_none() && !r.hidden() => self.apply_resume(r),
-                    Ok(_) => self.fetch_batch(),
-                    Err(e) => {
-                        log(format!("продолжение: {e}"));
-                        self.fetch_batch();
-                    }
+                match &mut self.early_resume {
+                    Some(early) => *early = Some(res),
+                    None => self.on_resume(res),
                 }
             }
             Msg::Likes(uid, _) if uid != self.uid => {}
@@ -684,6 +719,11 @@ impl Engine {
                 self.likes_changed();
                 let api = Api::new(&token);
                 self.api = Some(api.clone());
+                // Прежнее соединение с тем же id ещё закрывается: тогда спросим после входа, как только оно уйдёт.
+                if self.link_closing.is_none() {
+                    self.early_resume = Some(None);
+                    self.ask_resume(&api);
+                }
                 {
                     let mut s = self.sh();
                     s.status = Status::Connecting;

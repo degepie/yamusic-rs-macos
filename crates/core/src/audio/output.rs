@@ -93,7 +93,7 @@ fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], mixer: &mut DynamicMix
 }
 
 pub struct Output {
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
@@ -166,7 +166,7 @@ impl Output {
         .map_err(StreamError::BuildStreamError)?;
         stream.play().map_err(StreamError::PlayStreamError)?;
         TAP.rate.store(sample_rate, Ordering::Relaxed);
-        Ok(Output { _stream: stream, mixer, sample_rate, broken })
+        Ok(Output { stream, mixer, sample_rate, broken })
     }
 
     /// Оставить выход на этом потоке (Android): хэндл просто держит [`Output`].
@@ -194,9 +194,20 @@ enum Keep {
     /// Поток cpal лежит в самом хэндле (тот же поток, что открыл).
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     Local(#[allow(dead_code)] Output),
-    /// Поток cpal держит вспомогательный поток: он закрывает его, когда `stop` отпущен.
-    Thread { stop: Option<Sender<()>>, join: Option<JoinHandle<()>> },
+    /// Поток cpal держит вспомогательный поток: он закрывает его, когда `ctl` отпущен.
+    Thread { ctl: Option<Sender<Ctl>>, join: Option<JoinHandle<()>> },
 }
+
+/// Команда вспомогательному потоку.
+enum Ctl {
+    Pause,
+    /// Запустить снова; в ответ — вышло ли.
+    Play(Sender<bool>),
+}
+
+/// Столько поток ещё играет перед остановкой: колбэк успевает выбросить из микшера источник отпущенного `Sink`,
+/// иначе скачанный трек лежал бы в памяти до следующего запуска.
+const DRAIN: Duration = Duration::from_millis(100);
 
 impl OutputHandle {
     pub fn sample_rate(&self) -> u32 {
@@ -210,6 +221,21 @@ impl OutputHandle {
         sink
     }
 
+    /// Остановить поток, не закрывая устройство: пока он идёт, macOS тратит процессор и не даёт компьютеру заснуть.
+    /// Все `Sink` этого выхода должны быть уже отпущены: их `clear` и `try_seek` ждут колбэка, а его не будет.
+    pub fn pause(&self) {
+        if let Keep::Thread { ctl: Some(ctl), .. } = &self.keep {
+            let _ = ctl.send(Ctl::Pause);
+        }
+    }
+
+    /// Запустить остановленный поток; `false` — выход пора открывать заново.
+    pub fn play(&self) -> bool {
+        let Keep::Thread { ctl: Some(ctl), .. } = &self.keep else { return true };
+        let (tx, rx) = mpsc::channel();
+        ctl.send(Ctl::Play(tx)).is_ok() && rx.recv().unwrap_or(false) && !self.broken()
+    }
+
     /// Поток сообщил об ошибке и больше не надёжен.
     pub fn broken(&self) -> bool {
         self.broken.load(Ordering::Relaxed)
@@ -219,8 +245,8 @@ impl OutputHandle {
 impl Drop for OutputHandle {
     fn drop(&mut self) {
         // Устройство должно быть закрыто до возврата: следом может идти повторное открытие.
-        if let Keep::Thread { stop, join } = &mut self.keep {
-            drop(stop.take());
+        if let Keep::Thread { ctl, join } = &mut self.keep {
+            drop(ctl.take());
             if let Some(join) = join.take() {
                 let _ = join.join();
             }
@@ -233,7 +259,7 @@ struct Opened {
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
-    stop: Sender<()>,
+    ctl: Sender<Ctl>,
     took: Duration,
 }
 
@@ -253,13 +279,29 @@ impl PendingOutput {
                 let at = Instant::now();
                 match open() {
                     Ok(out) => {
-                        let (stop, stopped) = mpsc::channel::<()>();
-                        let opened = Opened { mixer: out.mixer.clone(), sample_rate: out.sample_rate, broken: out.broken.clone(), stop, took: at.elapsed() };
+                        let (ctl, commands) = mpsc::channel();
+                        let opened = Opened { mixer: out.mixer.clone(), sample_rate: out.sample_rate, broken: out.broken.clone(), ctl, took: at.elapsed() };
                         if tx.send(Ok(opened)).is_err() {
                             return;
                         }
-                        // Поток живёт, пока жив хэндл: recv вернёт Err, когда отправитель отпущен.
-                        let _ = stopped.recv();
+                        // Поток живёт, пока жив хэндл: цикл кончится, когда отправитель отпущен.
+                        for command in commands {
+                            match command {
+                                Ctl::Pause => {
+                                    thread::sleep(DRAIN);
+                                    if let Err(e) = out.stream.pause() {
+                                        log(format!("аудиовыход: не остановился: {e}"));
+                                    }
+                                }
+                                Ctl::Play(done) => {
+                                    let played = out.stream.play();
+                                    if let Err(e) = &played {
+                                        log(format!("аудиовыход: не запустился: {e}"));
+                                    }
+                                    let _ = done.send(played.is_ok());
+                                }
+                            }
+                        }
                         drop(out);
                     }
                     Err(e) => {
@@ -279,7 +321,7 @@ impl PendingOutput {
                     mixer: o.mixer,
                     sample_rate: o.sample_rate,
                     broken: o.broken,
-                    keep: Keep::Thread { stop: Some(o.stop), join: Some(self.join) },
+                    keep: Keep::Thread { ctl: Some(o.ctl), join: Some(self.join) },
                 },
                 o.took,
             )),

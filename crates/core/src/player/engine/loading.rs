@@ -119,8 +119,8 @@ impl Engine {
     pub(super) fn play_loaded(&mut self, (buf, src, format): Audio) {
         let Some(t) = self.q.current.clone() else { return };
         let paused = self.paused;
-        // На паузе карту зря не занимаем: её откроет Play, с запомненного места.
-        let later = RELEASE_IDLE && paused && self.audio.is_none();
+        // На паузе карту зря не занимаем и остановленную не будим: это сделает Play, с запомненного места.
+        let later = (RELEASE_IDLE || self.parked.is_some()) && paused && self.audio.is_none();
         if !later && !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");
             self.load_failed = true;

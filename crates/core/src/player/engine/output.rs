@@ -90,6 +90,10 @@ const BROKEN_AGAIN: Duration = Duration::from_secs(30);
 /// остаётся на частоте этого выхода; на macOS и Windows этого нет, а открытие заняло бы до секунд перед Play.
 pub(super) const RELEASE_IDLE: bool = cfg!(any(target_os = "android", target_os = "linux"));
 
+/// На macOS открытое устройство и без музыки тратит процессор и не даёт компьютеру заснуть. После такой паузы поток
+/// останавливается, а устройство остаётся открытым: Play запускает его без долгого открытия.
+const PARK_AFTER: Option<Duration> = if cfg!(target_os = "macos") { Some(Duration::from_secs(30)) } else { None };
+
 /// После естественного конца `clear()` оставляет в rodio позицию прошлого трека до первого чтения нового
 /// источника. У нового `Sink` на том же выходе счётчик свой.
 pub(super) fn prepare_sink(sink: &mut Sink, create: impl FnOnce() -> Sink) {
@@ -124,6 +128,12 @@ impl Engine {
     pub(super) fn ensure_audio(&mut self) -> bool {
         if self.audio.is_none() {
             let started = Instant::now();
+            if let Some(out) = self.parked.take().filter(|out| out.play()) {
+                log(format!("звук: устройство запущено за {} мс", started.elapsed().as_millis()));
+                let sink = out.sink();
+                self.audio = Some((out, sink));
+                return true;
+            }
             // Заранее начатое открытие не повторяем: ждём его. Не вышло или не начиналось — открываем как раньше.
             let mut res = self.prewarm.take().map(PendingOutput::wait);
             let prewarmed = res.is_some();
@@ -215,6 +225,34 @@ impl Engine {
         self.feed.cut.store(true, Ordering::SeqCst);
         self.audio = None;
         self.fading = None;
+    }
+
+    /// Долгая пауза: остановить поток, не закрывая устройство. Дальше всё как у отпущенного выхода (`release_output`):
+    /// `Sink` нет, место в `held_pos`, Play откроет источник заново.
+    pub(super) fn park_idle(&mut self) {
+        let Some(after) = PARK_AFTER else { return };
+        if !self.standing() || (self.audio.is_none() && self.prewarm.is_none()) {
+            self.idle_since = None;
+            return;
+        }
+        if self.idle_since.get_or_insert_with(Instant::now).elapsed() < after {
+            return;
+        }
+        self.idle_since = None;
+        // Открытый заранее выход мог так и не понадобиться.
+        if !self.ensure_audio() {
+            return;
+        }
+        if self.loaded {
+            self.held_pos = Some(self.pos());
+        }
+        self.feed.cut.store(true, Ordering::SeqCst);
+        self.fading = None;
+        if let Some((out, sink)) = self.audio.take() {
+            drop(sink);
+            out.pause();
+            self.parked = Some(out);
+        }
     }
 
     /// Играть больше нечего: отпустить карту там, где она иначе остаётся занятой.

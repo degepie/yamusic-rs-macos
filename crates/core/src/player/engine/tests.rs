@@ -1,7 +1,6 @@
 use super::*;
 use super::loading::load_track;
 use crate::player::queue::ListPlay;
-use crate::player::wave_session::Resume;
 use crate::player::remote::{Event, Link};
 use crate::player::{After, Player, RemoteLink};
 use std::collections::VecDeque;
@@ -456,6 +455,34 @@ fn play_before_ynison_answer_starts_the_restored_track() {
     assert_eq!(e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
     assert!(!e.paused);
     assert!(!e.resume_pending);
+}
+
+#[test]
+fn ynison_answer_before_login_waits_for_it() {
+    let engine = || {
+        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+        // Как после `Cmd::Login`, только без запросов в сеть.
+        e.api = Some(Api::new(""));
+        e.resume_pending = true;
+        e.early_resume = Some(None);
+        let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track"})).unwrap();
+        e.handle(Msg::Resume(0, Ok(Some(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 37.5 }))));
+        assert!(e.q.current.is_none() && e.resume_pending, "входа ещё нет");
+        e
+    };
+
+    let mut e = engine();
+    // Дальше трек стал бы скачиваться.
+    e.api = None;
+    e.handle(Msg::Account(0, Ok(crate::api::Account { uid: "1".into(), login: "u".into(), has_plus: true })));
+    assert_eq!(e.q.current.as_ref().map(|t| t.id.as_str()), Some("7"));
+    assert!(e.early_resume.is_none() && !e.resume_pending);
+
+    let mut e = engine();
+    e.handle(Msg::Account(0, Err("сеть: operation timed out".into())));
+    assert!(e.early_resume.is_none() && !e.resume_pending, "после неудачи спросим заново");
+    e.handle(Msg::Resume(0, Ok(None)));
+    assert!(e.q.current.is_none() && !e.wave.fetching, "прежний ответ не принимается");
 }
 
 /// Пульт: движок со «связью» в виде канала. Что ушло бы в сокет — в `sent`, фоновые задачи (`/plays`, фидбек) — в `jobs`.
