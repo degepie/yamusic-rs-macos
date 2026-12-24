@@ -1,6 +1,7 @@
 //! Состояние интерфейса, разложенное по доменам.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -116,6 +117,8 @@ pub(super) struct ListState {
     pub key: Option<String>,
     pub shown: Option<Arc<Data>>,
     pub view: Vec<usize>,
+    /// Имена скачанных файлов в папке этого списка и в корне загрузок (`saved_stems`), до конца загрузки.
+    pub saved: Option<(PathBuf, HashSet<String>, HashSet<String>)>,
     /// Только что созданный плейлист: когда откроется, сразу править название.
     pub rename_key: Option<String>,
     /// Аккаунт и ключ списка, для которого можно отменить загрузку.

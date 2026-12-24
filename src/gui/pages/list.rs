@@ -54,6 +54,7 @@ impl Ctx {
                     }
                     self.show_list_header(l);
                     self.track_card_list_loaded(l);
+                    self.st.borrow_mut().list.saved = None;
                     self.apply_filter();
                 }
             }
@@ -239,8 +240,13 @@ impl Ctx {
         let root = crate::gui::modals::music_dir(&self.st.borrow().cfg);
         let (folder, naming) = list_dir(l.album.as_ref().map(|a| a.artists.as_str()), &l.title);
         let dir = root.join(folder);
-        let stems = saved_stems(&dir);
-        let root_stems = if dir == root { Default::default() } else { saved_stems(&root) };
+        // Фильтр зовётся на каждую букву, а папка загрузок может быть на сетевом или уснувшем диске.
+        let cached = self.st.borrow_mut().list.saved.take().filter(|(d, ..)| *d == dir);
+        let (dir, stems, root_stems) = cached.unwrap_or_else(|| {
+            let stems = saved_stems(&dir);
+            let root_stems = if dir == root { Default::default() } else { saved_stems(&root) };
+            (dir, stems, root_stems)
+        });
         let active_id = {
             let st = self.st.borrow();
             st.list.download.as_ref().filter(|d| d.matches(&st.uid, st.list.key.as_deref())).and_then(|d| d.active_id.clone())
@@ -286,6 +292,7 @@ impl Ctx {
                 }
             }
         }
+        self.st.borrow_mut().list.saved = Some((dir, stems, root_stems));
         album_about::set_episode_dates(l, &view, &mut items);
         self.ui().global::<App>().set_list_disks(ModelRc::from(Rc::new(VecModel::from(heads))));
         self.st.borrow_mut().list.view = view;
@@ -306,6 +313,10 @@ impl Ctx {
 
     /// Обновить значок скачивания (0 — нет, 1 — скачан, 2 — качается) у строк с `track_id`.
     pub(in crate::gui) fn set_track_dl_state(&self, track_id: &str, state: i32) {
+        // Загрузка закончилась: прочитанные имена файлов устарели.
+        if state != 2 {
+            self.st.borrow_mut().list.saved = None;
+        }
         for i in 0..self.tracks.row_count() {
             if let Some(mut row) = self.tracks.row_data(i) {
                 if row.id == track_id && row.dl_state != state {

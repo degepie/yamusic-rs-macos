@@ -317,6 +317,7 @@ impl Ctx {
         let mut st = self.st.borrow_mut();
         match page {
             Page::List => {
+                st.list.saved = None;
                 st.list.shown = None;
                 st.list.view.clear();
                 drop(st);
