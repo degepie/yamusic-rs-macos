@@ -134,10 +134,17 @@ export component AppWindow inherits Window {
     // Списки без шапки: те же, что в ClassicList.
     property <bool> classic-plain: (Classic.tracks-page && App.list-kind == "likes") || App.list-kind == "plain" || App.list-kind == "dislikes" || App.list-kind == "artist";
     property <length> classic-top: classic-header ? 0px : Classic.top;
+    // Полноэкранный плеер уже проявился и непрозрачен: страницу под ним не рисуем. Она скрыта,
+    // а не убрана, чтобы сохранить прокрутку. Флаг ставит сам плеер, при закрытии он сбрасывается.
+    property <bool> full-shown;
+    property <bool> covered: App.fullscreen && full-shown;
+    property <bool> full: App.fullscreen;
+    changed full => { if !full { full-shown = false; } }
 
     // Фон «Моей волны»: 16 ступеней палитры трека справа налево, как у оригинала.
     // На паузе все ступени чёрные: сплошная заливка вместо градиента на всё окно.
     if new-vibe && !glass: Rectangle {
+        visible: !covered;
         property <bool> flat: App.vibe-stops[0] == App.vibe-stops[15] && App.vibe-stops[0] == App.vibe-stops[7];
         background: flat ? App.vibe-stops[0] : @linear-gradient(270deg,
             App.vibe-stops[0] 0%, App.vibe-stops[1] 10%, App.vibe-stops[2] 19%, App.vibe-stops[3] 25%,
@@ -147,6 +154,7 @@ export component AppWindow inherits Window {
     }
 
     if App.classic: ClassicShell {
+        visible: !covered;
         x: 0;
         y: 0;
         width: parent.width;
@@ -154,6 +162,7 @@ export component AppWindow inherits Window {
     }
 
     if !App.classic && !glass: Navbar {
+        visible: !covered;
         x: pad;
         // На macOS слева сверху «светофор»: меню начинается под ним.
         y: App.native-frame && !App.mini ? 36px : top - 16px;
@@ -162,7 +171,7 @@ export component AppWindow inherits Window {
     }
 
     content := Rectangle {
-        visible: !glass;
+        visible: !glass && !covered;
         x: App.classic ? classic-pane : pad + navbar-w + gap;
         y: App.classic ? classic-top : new-vibe ? 20px : top;
         width: parent.width - self.x - (App.classic ? 0 : pad-r);
@@ -322,6 +331,7 @@ export component AppWindow inherits Window {
     }
 
     if App.classic: ClassicPlayer {
+        visible: !covered;
         x: 0;
         y: parent.height - Classic.player-h;
         width: parent.width;
@@ -329,6 +339,7 @@ export component AppWindow inherits Window {
     }
 
     if bar-h > 0 && !App.classic && !glass: PlayerBar {
+        visible: !covered;
         x: content.x;
         y: bar-y;
         width: content.width;
@@ -362,6 +373,10 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         rise: 48px;
+        property <bool> done: self.k >= 1;
+        changed done => { full-shown = done; }
+        // Без анимаций `k` сразу 1, и `changed` не сработает.
+        init => { if !App.motion { full-shown = true; } }
         if App.classic: ClassicBigPlayer { }
         if !App.classic: FullscreenPlayer { }
     }

@@ -680,7 +680,7 @@ export component NavArrows inherits HorizontalLayout {
 // Плавное появление содержимого: страницы, меню, окна. Работает при создании элемента.
 export component Fade inherits Rectangle {
     in property <length> rise: 0px;
-    property <float> k: App.motion ? 0 : 1;
+    out property <float> k: App.motion ? 0 : 1;
     init => { k = 1; }
     animate k { duration: App.motion ? 220ms : 0ms; easing: ease-out; }
     Rectangle {
