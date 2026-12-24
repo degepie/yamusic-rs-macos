@@ -155,6 +155,7 @@ Slint-кода), thin LTO для nightly. Меньше размер и быст�
   разницы: RSS/VRAM/кадры те же, драйвер держит свой минимум. Цель — macOS (IOSurface 57 МБ на 4 буфера).
 - Проверочные сборки — `--profile fast`; tools/appimage.sh берёт target/$PROFILE (fast, в CI release).
 - macOS (M1, «Моя волна» играет): IOSurface 57 → 20 МБ, footprint 184 → 114 МБ — два буфера оставлены.
+  25.12: на macOS снова три — с двумя окно мерцало при подключённых Sidecar и OpenDisplay.
 
 ## Третья партия 19.12.2026
 
