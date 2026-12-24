@@ -313,6 +313,7 @@ impl Ctx {
         }
         self.st.borrow_mut().wave.wheel_seeds = Some(seeds.clone());
         std::thread::spawn(move || {
+            let uid = net.uid.clone();
             let wheel = net.api.wheel(&seeds);
             if let Err(e) = &wheel {
                 log(format!("wheel: {e}"));
@@ -321,7 +322,8 @@ impl Ctx {
             }
             let _ = slint::invoke_from_event_loop(move || {
                 with_ctx(|c| {
-                    if c.st.borrow().wave.wheel_seeds.as_ref() != Some(&seeds) {
+                    // У «Моей волны» ключ у всех аккаунтов один: сверяем и аккаунт.
+                    if c.st.borrow().uid != uid || c.st.borrow().wave.wheel_seeds.as_ref() != Some(&seeds) {
                         return;
                     }
                     match wheel {

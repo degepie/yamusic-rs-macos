@@ -165,6 +165,8 @@ impl Ctx {
                 return;
             }
             st.search.results_key = key;
+            // Новый запрос идёт без перехода: его ошибку показываем, даже если текст тот же.
+            st.nav.failed.clear();
             st.search.results_shown = None;
             st.search.results.clear();
             for block in ["sr-artists", "sr-albums", "sr-playlists"] {
@@ -193,7 +195,7 @@ impl Ctx {
             None => app.set_results_loading(true),
             Some(Err(e)) => {
                 app.set_results_loading(false);
-                self.toast(format!("Поиск не удался: {e}"));
+                self.load_failed(format!("Поиск не удался: {e}"));
             }
             Some(Ok(data)) => {
                 app.set_results_loading(false);
