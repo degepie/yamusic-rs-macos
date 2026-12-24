@@ -114,6 +114,20 @@ impl Stream {
             Stream::Hal(s) => s.pause(),
         }
     }
+
+    /// Следующая команда хозяину потока; `None` — хэндл отпущен. Пока звук идёт, прямой выход macOS просит присмотра.
+    fn next(&self, commands: &Receiver<Ctl>, _playing: bool) -> Option<Ctl> {
+        #[cfg(target_os = "macos")]
+        if let (Stream::Hal(s), true) = (self, _playing) {
+            loop {
+                match commands.recv_timeout(super::hal::TEND) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => s.tend(),
+                    other => return other.ok(),
+                }
+            }
+        }
+        commands.recv().ok()
+    }
 }
 
 pub struct Output {
@@ -200,9 +214,20 @@ impl Output {
         let moved = Arc::new(AtomicBool::new(false));
         let mut opened = None;
         let stream = super::hal::Stream::open(&moved, |rate, channels| {
-            let (mixer, mut out) = dynamic_mixer::mixer::<f32>(channels, rate);
+            let (mixer, mut out) = dynamic_mixer::mixer::<f32>(channels.max(2), rate);
             opened = Some((mixer, rate));
-            Box::new(move |data| fill(data, &mut out, channels as usize))
+            if channels > 1 {
+                return Box::new(move |data| fill(data, &mut out, channels as usize));
+            }
+            // Гарнитура при звонке становится моно, а rodio при сведении выбросил бы правый канал.
+            let mut stereo = Vec::new();
+            Box::new(move |data| {
+                stereo.resize(data.len() * 2, 0.0);
+                fill(&mut stereo, &mut out, 2);
+                for (d, s) in data.iter_mut().zip(stereo.as_chunks::<2>().0) {
+                    *d = (s[0] + s[1]) / 2.0;
+                }
+            })
         })?;
         stream.play()?;
         let (mixer, sample_rate) = opened.ok_or("поток не создан")?;
@@ -334,7 +359,9 @@ impl PendingOutput {
                             return;
                         }
                         // Поток живёт, пока жив хэндл: цикл кончится, когда отправитель отпущен.
-                        for command in commands {
+                        let mut playing = true;
+                        while let Some(command) = out.stream.next(&commands, playing) {
+                            playing = matches!(command, Ctl::Play(_));
                             match command {
                                 Ctl::Pause => {
                                     thread::sleep(DRAIN);

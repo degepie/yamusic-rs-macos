@@ -2,9 +2,11 @@
 //! Первый AudioUnit в процессе ждёт системную службу со списком звуковых модулей, а та при запуске
 //! проверяет старые модули для x86 — до четырёх секунд тишины после Play.
 
+use std::cell::Cell;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 #[repr(C)]
 pub struct Address {
@@ -38,6 +40,9 @@ pub const SYSTEM: u32 = 1;
 pub const DEFAULT_OUTPUT: Address = Address { selector: code(b"dOut"), scope: code(b"glob"), element: 0 };
 const FORMAT: Address = Address { selector: code(b"sfmt"), scope: code(b"outp"), element: 0 };
 const STREAMS: Address = Address { selector: code(b"stm#"), scope: code(b"outp"), element: 0 };
+const INPUTS: Address = Address { selector: code(b"stm#"), scope: code(b"inpt"), element: 0 };
+const INPUT_USAGE: Address = Address { selector: code(b"suse"), scope: code(b"inpt"), element: 0 };
+const RESTARTED: Address = Address { selector: code(b"srst"), scope: code(b"glob"), element: 0 };
 const ALIVE: Address = Address { selector: code(b"livn"), scope: code(b"glob"), element: 0 };
 
 /// `T` — ровно тот тип, что у свойства.
@@ -119,15 +124,18 @@ type Fill = Box<dyn FnMut(&mut [f32]) + Send>;
 
 struct Callback {
     channels: u32,
-    fill: Fill,
+    /// `None` — поток закрыт. Поток устройства берёт замок только `try_lock` и никогда не ждёт.
+    fill: Mutex<Option<Fill>>,
+    /// Сколько порций забрало устройство.
+    calls: AtomicU32,
 }
 
 /// Поток устройства зовёт это за каждой порцией звука.
 unsafe extern "C" fn render(_device: u32, _now: *const c_void, _input: *const c_void, _input_time: *const c_void, out: *mut Buffers, _out_time: *const c_void, data: *mut c_void) -> i32 {
-    // SAFETY: `data` — `Callback` из `Stream::open`: живёт, пока процедура не снята с устройства, и зовётся
-    // только из одного потока. Буферы и их размеры даёт CoreAudio на время вызова.
+    // SAFETY: `data` — `Callback` из `Stream::open`, его ссылка отдана навсегда. Буферы и их размеры даёт
+    // CoreAudio на время вызова.
     unsafe {
-        let callback = &mut *data.cast::<Callback>();
+        let callback = &*data.cast::<Callback>();
         let buffers = std::slice::from_raw_parts_mut(&raw mut (*out).first, (*out).count as usize);
         for (i, buffer) in buffers.iter_mut().enumerate() {
             if buffer.data.is_null() {
@@ -136,54 +144,82 @@ unsafe extern "C" fn render(_device: u32, _now: *const c_void, _input: *const c_
             let samples = std::slice::from_raw_parts_mut(buffer.data.cast::<f32>(), buffer.bytes as usize / 4);
             // Формат только что сменился: до переоткрытия лучше тишина, чем шум.
             if i == 0 && buffer.channels == callback.channels {
-                (callback.fill)(samples);
-            } else {
-                samples.fill(0.0);
+                if let Ok(Some(fill)) = callback.fill.try_lock().as_deref_mut().map(Option::as_mut) {
+                    fill(samples);
+                    callback.calls.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
             }
+            samples.fill(0.0);
         }
     }
     0
 }
 
 /// Выбран другой выход, у этого сменился формат или он пропал.
-extern "C" fn moved(_object: u32, _count: u32, _addresses: *const Address, data: *mut c_void) -> i32 {
+extern "C" fn moved_on(_object: u32, _count: u32, _addresses: *const Address, data: *mut c_void) -> i32 {
     // SAFETY: `data` — флаг из `Stream::open`, его ссылка отдана слушателю навсегда.
     unsafe { &*data.cast::<AtomicBool>() }.store(true, Ordering::Relaxed);
     0
 }
 
+/// Как часто поток-хозяин зовёт [`Stream::tend`], пока звук идёт.
+pub const TEND: Duration = Duration::from_millis(100);
+/// Устройство молчит столько — звук вычитывает `tend`. Медленному выходу (Bluetooth) хватает на раскачку.
+const SILENT: Duration = Duration::from_secs(3);
+/// А столько — выход пора открыть заново.
+const DEAD: Duration = Duration::from_secs(10);
+
+/// Что слушаем у системы: другой выход по умолчанию и перезапуск звуковой службы.
+const SYSTEM_EVENTS: [&Address; 2] = [&DEFAULT_OUTPUT, &RESTARTED];
+/// И у самого устройства.
+const DEVICE_EVENTS: [&Address; 2] = [&FORMAT, &ALIVE];
+
 /// Звук на выходе по умолчанию. За сменой выхода не следит сам: поднимает флаг, открывает заново движок.
 pub struct Stream {
     device: u32,
     id: *mut c_void,
-    callback: *mut Callback,
-    moved: usize,
+    callback: &'static Callback,
+    moved: Arc<AtomicBool>,
+    tag: usize,
+    rate: u32,
+    /// Последнее известное `calls` и когда оно менялось.
+    seen: Cell<(u32, Instant)>,
 }
 
 impl Stream {
     /// `start` получает частоту и число каналов и отдаёт то, что заполняет буферы. Поток ещё не запущен.
-    pub fn open(flag: &Arc<AtomicBool>, start: impl FnOnce(u32, u16) -> Fill) -> Result<Stream, String> {
-        // Слушаем до чтения свойств, чтобы не пропустить смену между ними. Слушателя могут звать и во время снятия,
-        // поэтому его ссылка на флаг не освобождается: это несколько байт на открытие.
-        let tag = Arc::into_raw(flag.clone()) as usize;
-        listen(SYSTEM, &DEFAULT_OUTPUT, moved, tag);
-        let mut stream = Stream { device: 0, id: std::ptr::null_mut(), callback: std::ptr::null_mut(), moved: tag };
-        stream.device = default_output().ok_or("нет выхода по умолчанию")?;
-        for address in [&FORMAT, &ALIVE] {
-            listen(stream.device, address, moved, tag);
-        }
-        let format = get::<Format>(stream.device, &FORMAT).ok_or("формат не прочитан")?;
-        if !format.plain() || streams(stream.device) != 1 {
+    pub fn open(moved: &Arc<AtomicBool>, start: impl FnOnce(u32, u16) -> Fill) -> Result<Stream, String> {
+        let device = default_output().ok_or("нет выхода по умолчанию")?;
+        let format = get::<Format>(device, &FORMAT).ok_or("формат не прочитан")?;
+        if !format.plain() || streams(device, &STREAMS) != 1 {
             return Err("необычный формат".into());
         }
-        let channels = u16::try_from(format.channels).map_err(|_| "слишком много каналов")?;
-        stream.callback = Box::into_raw(Box::new(Callback { channels: format.channels, fill: start(format.sample_rate as u32, channels) }));
-        // SAFETY: `callback` освобождается в `drop` после снятия процедуры.
-        check(unsafe { AudioDeviceCreateIOProcID(stream.device, render, stream.callback.cast(), &mut stream.id) })?;
+        let (rate, channels) = (format.sample_rate as u32, u16::try_from(format.channels).map_err(|_| "слишком много каналов")?);
+        // Слушателя и `render` система может звать и во время снятия, а обещания дождаться их нет: `Callback` и ссылка
+        // на флаг не освобождаются. Это десятки байт на открытие, сам звук освобождает `drop`.
+        let callback: &'static Callback = Box::leak(Box::new(Callback {
+            channels: format.channels,
+            fill: Mutex::new(Some(start(rate, channels))),
+            calls: AtomicU32::new(0),
+        }));
+        let tag = Arc::into_raw(moved.clone()) as usize;
+        let mut stream = Stream { device, id: std::ptr::null_mut(), callback, moved: moved.clone(), tag, rate, seen: Cell::new((0, Instant::now())) };
+        SYSTEM_EVENTS.iter().for_each(|a| listen(SYSTEM, a, moved_on, tag));
+        DEVICE_EVENTS.iter().for_each(|a| listen(device, a, moved_on, tag));
+        // Сменились между чтением и подпиской: об этом уже не сообщат.
+        let same = get::<Format>(device, &FORMAT).is_some_and(|f| f.sample_rate == format.sample_rate && f.channels == format.channels);
+        if default_output() != Some(device) || !same {
+            moved.store(true, Ordering::Relaxed);
+        }
+        // SAFETY: `callback` живёт до конца процесса.
+        check(unsafe { AudioDeviceCreateIOProcID(device, render, std::ptr::from_ref(callback).cast_mut().cast(), &mut stream.id) })?;
+        skip_input(device, stream.id)?;
         Ok(stream)
     }
 
     pub fn play(&self) -> Result<(), String> {
+        self.seen.set((self.callback.calls.load(Ordering::Relaxed), Instant::now()));
         // SAFETY: процедура зарегистрирована в `open`.
         check(unsafe { AudioDeviceStart(self.device, self.id) })
     }
@@ -192,32 +228,69 @@ impl Stream {
         // SAFETY: как в `play`.
         check(unsafe { AudioDeviceStop(self.device, self.id) })
     }
-}
 
-impl Drop for Stream {
-    fn drop(&mut self) {
-        unlisten(SYSTEM, &DEFAULT_OUTPUT, moved, self.moved);
-        for address in [&FORMAT, &ALIVE] {
-            unlisten(self.device, address, moved, self.moved);
+    /// Устройство пропало и звук не забирает: вычитывать его самим, пока движок не откроет выход заново. Иначе
+    /// `Sink::clear` и `try_seek` ждали бы колбэка вечно, и движок вместе с ними.
+    pub fn tend(&self) {
+        let calls = self.callback.calls.load(Ordering::Relaxed);
+        let (seen, at) = self.seen.get();
+        if calls != seen {
+            self.seen.set((calls, Instant::now()));
+            return;
         }
-        // SAFETY: Stop из чужого потока дожидается идущего вызова, после Destroy новых не будет.
-        unsafe {
-            if !self.id.is_null() {
-                AudioDeviceStop(self.device, self.id);
-                AudioDeviceDestroyIOProcID(self.device, self.id);
-            }
-            if !self.callback.is_null() {
-                drop(Box::from_raw(self.callback));
-            }
+        if at.elapsed() < SILENT && !self.moved.load(Ordering::Relaxed) {
+            return;
+        }
+        if at.elapsed() > DEAD {
+            self.moved.store(true, Ordering::Relaxed);
+        }
+        if let Some(fill) = lock(&self.callback.fill).as_mut() {
+            let frames = self.rate as usize * TEND.as_millis() as usize / 1000;
+            fill(&mut vec![0.0; frames * self.callback.channels as usize]);
         }
     }
 }
 
-/// Сколько у устройства выходных потоков.
-fn streams(device: u32) -> usize {
+impl Drop for Stream {
+    fn drop(&mut self) {
+        SYSTEM_EVENTS.iter().for_each(|a| unlisten(SYSTEM, a, moved_on, self.tag));
+        DEVICE_EVENTS.iter().for_each(|a| unlisten(self.device, a, moved_on, self.tag));
+        if !self.id.is_null() {
+            // SAFETY: процедура зарегистрирована в `open` и снимается один раз.
+            unsafe {
+                AudioDeviceStop(self.device, self.id);
+                AudioDeviceDestroyIOProcID(self.device, self.id);
+            }
+        }
+        let fill = lock(&self.callback.fill).take();
+        drop(fill);
+    }
+}
+
+fn lock(fill: &Mutex<Option<Fill>>) -> MutexGuard<'_, Option<Fill>> {
+    fill.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Процедура подписана и на вход устройства: у гарнитуры это включило бы микрофон и запрос доступа к нему.
+fn skip_input(device: u32, id: *mut c_void) -> Result<(), String> {
+    let inputs = streams(device, &INPUTS);
+    if inputs == 0 {
+        return Ok(());
+    }
+    // AudioHardwareIOProcStreamUsage: указатель процедуры, число потоков и по u32 на поток, все нули.
+    let size = 12 + 4 * inputs;
+    let mut usage = vec![0u64; size.div_ceil(8)];
+    usage[0] = id as u64;
+    usage[1] = u64::from((inputs as u32).to_le());
+    // SAFETY: буфер не короче `size` и выровнен под указатель.
+    check(unsafe { AudioObjectSetPropertyData(device, &INPUT_USAGE, 0, std::ptr::null(), size as u32, usage.as_ptr().cast()) })
+}
+
+/// Сколько у устройства потоков: выходных или входных.
+fn streams(device: u32, address: &Address) -> usize {
     let mut size = 0;
     // SAFETY: пишется только размер.
-    let status = unsafe { AudioObjectGetPropertyDataSize(device, &STREAMS, 0, std::ptr::null(), &mut size) };
+    let status = unsafe { AudioObjectGetPropertyDataSize(device, address, 0, std::ptr::null(), &mut size) };
     if status == 0 { size as usize / size_of::<u32>() } else { 0 }
 }
 
@@ -234,4 +307,43 @@ fn only_plain_float_is_taken() {
     assert!(!Format { flags: 9 | PLANAR, bytes_per_frame: 4, ..plain() }.plain());
     assert!(!Format { flags: 12, bits: 16, bytes_per_frame: 4, ..plain() }.plain());
     assert!(!Format { channels: 0, bytes_per_frame: 0, ..plain() }.plain());
+}
+
+/// Живой выход, вслух ничего не играет: `cargo test -p yamusic-core hal_output -- --ignored`.
+#[cfg(test)]
+#[test]
+#[ignore = "нужен звуковой выход"]
+fn hal_output_plays_and_never_hangs() {
+    use rodio::source::Zero;
+    use std::sync::mpsc;
+    let out = crate::audio::output::PendingOutput::start(|| crate::audio::output::Output::open_hal().map_err(|e| panic!("{e}"))).wait().unwrap().0;
+    let sink = out.sink();
+    sink.append(Zero::<f32>::new(2, 48_000));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(sink.get_pos() > Duration::from_millis(200), "{:?}", sink.get_pos());
+    // Остановленное железо — как пропавшее: `clear` должен дождаться `tend`.
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut mixer = None;
+    let stream = Stream::open(&flag, |rate, channels| {
+        let (control, mut source) = rodio::dynamic_mixer::mixer::<f32>(channels, rate);
+        mixer = Some(control);
+        Box::new(move |data| data.iter_mut().for_each(|d| *d = source.next().unwrap_or(0.0)))
+    })
+    .unwrap();
+    let (dead, queue) = rodio::Sink::new_idle();
+    mixer.unwrap().add(queue);
+    dead.append(Zero::<f32>::new(2, 48_000));
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || {
+        dead.clear();
+        let _ = done.send(());
+    });
+    flag.store(true, Ordering::Relaxed);
+    for _ in 0..20 {
+        stream.tend();
+        if finished.recv_timeout(Duration::from_millis(50)).is_ok() {
+            return;
+        }
+    }
+    panic!("clear завис");
 }

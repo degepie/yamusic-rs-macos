@@ -146,6 +146,10 @@ impl Engine {
                 log(format!("audio device: {e}"));
                 res = None;
             }
+            // Пока ждали трека, выход мог смениться: старый открывать незачем.
+            if matches!(&res, Some(Ok((out, _))) if out.moved() || out.broken()) {
+                res = None;
+            }
             let res = res.unwrap_or_else(open_blocking);
             match res {
                 Ok((out, took)) => {

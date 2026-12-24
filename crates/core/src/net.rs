@@ -1,6 +1,6 @@
 //! Общий HTTP-клиент процесса: один пул соединений, один фоновый поток tokio и один разбор системных корней TLS.
 
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, ClientBuilder};
 use rustls::{ClientConfig, RootCertStore};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -21,11 +21,17 @@ pub fn tls() -> Arc<ClientConfig> {
     TLS.clone()
 }
 
+fn client() -> ClientBuilder {
+    let mut tls = (*tls()).clone();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Client::builder().use_preconfigured_tls(tls)
+}
+
 /// Клиент без общего таймаута и без User-Agent: каждое место ставит свой таймаут через
 /// `RequestBuilder::timeout`, а User-Agent, если нужен, — заголовком запроса.
 pub fn http() -> Client {
     static HTTP: LazyLock<Client> = LazyLock::new(|| {
-        Client::builder().use_preconfigured_tls((*tls()).clone()).connect_timeout(Duration::from_secs(10)).gzip(true).build().expect("http client")
+        client().connect_timeout(Duration::from_secs(10)).gzip(true).build().expect("http client")
     });
     HTTP.clone()
 }
@@ -37,7 +43,7 @@ pub const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
 /// всю загрузку, и длинный трек обрывался бы каждые 30 секунд.
 pub fn stream() -> Client {
     static STREAM: LazyLock<Client> = LazyLock::new(|| {
-        Client::builder().use_preconfigured_tls((*tls()).clone()).timeout(STREAM_TIMEOUT).connect_timeout(Duration::from_secs(10)).build().expect("stream http client")
+        client().timeout(STREAM_TIMEOUT).connect_timeout(Duration::from_secs(10)).build().expect("stream http client")
     });
     STREAM.clone()
 }
