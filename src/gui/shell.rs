@@ -1106,7 +1106,13 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
         // Пятно перечитает флаг в ближайшем 250-мс тике (sync_player → sync_vibe_anim).
         #[cfg(target_os = "macos")]
         match ev {
-            WindowEvent::Occluded(o) => OCCLUDED.set(*o),
+            WindowEvent::Occluded(o) => {
+                OCCLUDED.set(*o);
+                // Строка текста встаёт на место сразу, не дожидаясь тика.
+                if !*o {
+                    Timer::single_shot(Duration::ZERO, || with_ctx(|c| c.sync_player()));
+                }
+            }
             WindowEvent::Focused(f) => {
                 FOCUSED.set(*f);
                 // Потерю фокуса разберёт ближайший тик: экран нового активного окна ещё не известен.
@@ -1207,6 +1213,9 @@ pub(super) fn bind_window(ui: &AppWindow, places: &Rc<Places>, player: &Player) 
             let ui = c.ui();
             let app = ui.global::<App>();
             let want = c.lyrics_visible() && app.get_playing();
+            // Окно целиком закрыто другими: строки обновит основной тик.
+            #[cfg(target_os = "macos")]
+            let want = want && !OCCLUDED.get();
             if want && !lyric_tick.running() {
                 c.update_lyric_current(c.player.with_state(|s| s.position));
                 lyric_tick.start(TimerMode::Repeated, Duration::from_millis(50), || {
