@@ -29,6 +29,8 @@ use yamusic_core::player::{Player, Shared};
 
 type Handler = Arc<dyn Fn(MediaEvent) + Send + Sync>;
 
+/// Таймаут загрузки обложки.
+const COVER_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Подписаться на команды системы и запустить поток, который ведёт карточку «Сейчас играет».
 /// Вызывать из главного потока: обработчики команд macOS зовёт в главном потоке.
@@ -78,6 +80,8 @@ struct Meta {
     album: String,
     duration: f32,
     art: Option<Retained<MPMediaItemArtwork>>,
+    /// До какого времени ждать обложку; `None` — ждать нечего.
+    art_until: Option<Instant>,
 }
 
 fn run(player: Player) {
@@ -105,7 +109,8 @@ fn run(player: Player) {
 
         if let Some(track) = changed_track {
             meta = track.as_ref().map(|t| {
-                fetch_cover(t, art_tx.clone());
+                // Секунда сверх таймаута запроса: ответ в последний момент тоже ждём.
+                let art_until = fetch_cover(t, art_tx.clone()).then(|| Instant::now() + COVER_TIMEOUT + Duration::from_secs(1));
                 Meta {
                     id: t.id.clone(),
                     title: if t.version.is_empty() { t.title.clone() } else { format!("{} ({})", t.title, t.version) },
@@ -113,6 +118,7 @@ fn run(player: Player) {
                     album: t.album_title.clone(),
                     duration: 0.0,
                     art: None,
+                    art_until,
                 }
             });
             last_pos = None;
@@ -130,6 +136,7 @@ fn run(player: Player) {
         while let Ok((art_id, bytes)) = art_rx.try_recv() {
             if let Some(m) = meta.as_mut().filter(|m| m.id == art_id) {
                 m.art = artwork(&bytes);
+                m.art_until = None;
                 dirty = true;
             }
         }
@@ -165,16 +172,20 @@ fn run(player: Player) {
         }
 
         keep_awake(&mut awake, meta.is_some() && playing);
-        // Ждём изменения состояния. Позиция его не двигает, поэтому на игре просыпаемся раз в
-        // 1,5 с ради проверки рассинхрона; на паузе спим долго, а пока обложка не пришла, часто.
-        let timeout = if playing {
-            Duration::from_millis(1500)
-        } else if meta.as_ref().is_some_and(|m| m.art.is_none()) {
-            Duration::from_millis(500)
-        } else {
-            Duration::from_secs(10)
-        };
-        seen = player.wait_change(seen, timeout);
+        let art_pending = meta.as_ref().and_then(|m| m.art_until).is_some_and(|t| Instant::now() < t);
+        seen = player.wait_change(seen, wait_for(playing, art_pending));
+    }
+}
+
+/// Сколько ждать изменения состояния. Позиция его не двигает, поэтому на игре просыпаемся раз в
+/// 1,5 с ради проверки рассинхрона; на паузе спим долго, а пока ждём обложку, часто.
+fn wait_for(playing: bool, art_pending: bool) -> Duration {
+    if playing {
+        Duration::from_millis(1500)
+    } else if art_pending {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_secs(10)
     }
 }
 
@@ -227,14 +238,14 @@ fn effective_duration(s: &Shared) -> f32 {
     }
 }
 
-/// Скачать обложку в фоне и отдать её циклу карточки.
-fn fetch_cover(t: &Track, tx: mpsc::Sender<(String, Vec<u8>)>) {
-    let Some(url) = t.cover_url(600) else { return };
+/// Скачать обложку в фоне и отдать её циклу карточки; `false` — у трека её нет.
+fn fetch_cover(t: &Track, tx: mpsc::Sender<(String, Vec<u8>)>) -> bool {
+    let Some(url) = t.cover_url(600) else { return false };
     let id = t.id.clone();
     std::thread::spawn(move || {
         let bytes = yamusic_core::net::http()
             .get(&url)
-            .timeout(Duration::from_secs(15))
+            .timeout(COVER_TIMEOUT)
             .send()
             .and_then(|r| r.error_for_status())
             .and_then(|r| r.bytes())
@@ -246,6 +257,7 @@ fn fetch_cover(t: &Track, tx: mpsc::Sender<(String, Vec<u8>)>) {
             Err(e) => log(format!("Сейчас играет: обложка не скачалась: {e}")),
         }
     });
+    true
 }
 
 fn artwork(bytes: &[u8]) -> Option<Retained<MPMediaItemArtwork>> {
@@ -256,4 +268,17 @@ fn artwork(bytes: &[u8]) -> Option<Retained<MPMediaItemArtwork>> {
     let block = RcBlock::new(move |_: CGSize| NonNull::from(&*image));
     let art = unsafe { MPMediaItemArtwork::initWithBoundsSize_requestHandler(MPMediaItemArtwork::alloc(), size, &block) };
     Some(art)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wait_for;
+    use std::time::Duration;
+
+    #[test]
+    fn paused_without_a_pending_cover_sleeps_long() {
+        assert_eq!(wait_for(true, true), Duration::from_millis(1500));
+        assert_eq!(wait_for(false, true), Duration::from_millis(500));
+        assert_eq!(wait_for(false, false), Duration::from_secs(10));
+    }
 }
