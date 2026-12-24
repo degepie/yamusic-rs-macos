@@ -174,10 +174,10 @@ impl Engine {
     /// Источник для звука: эквалайзер, декодирование наперёд и затухание для кроссфейда.
     pub(super) fn source(&mut self, src: Decoded, fade_in: Duration) -> impl rodio::Source<Item = f32> + Send + 'static {
         self.fade_out = Arc::default();
-        self.cut = Arc::default();
+        self.feed = Arc::default();
         let rate = self.audio.as_ref().map_or_else(|| src.sample_rate(), |(out, _)| out.sample_rate());
         let eq = Eq::new(src, self.eq.clone());
-        Fade::new(Ahead::new(eq, rate).cut_by(self.cut.clone()), fade_in, self.fade_out.clone())
+        Fade::new(Ahead::new(eq, rate).fed_by(self.feed.clone()), fade_in, self.fade_out.clone())
     }
 
     pub(super) fn crossfade_due(&self) -> bool {
@@ -212,7 +212,7 @@ impl Engine {
             self.held_pos = Some(self.pos());
         }
         // Закрытие выхода дожидается колбэка, а тот может стоять на недокачанном.
-        self.cut.store(true, Ordering::SeqCst);
+        self.feed.cut.store(true, Ordering::SeqCst);
         self.audio = None;
         self.fading = None;
     }
@@ -280,7 +280,7 @@ impl Engine {
     }
 
     fn reopen_output(&mut self, pos: f32, available: bool) {
-        self.cut.store(true, Ordering::SeqCst);
+        self.feed.cut.store(true, Ordering::SeqCst);
         self.audio = None;
         self.fading = None;
         #[cfg(windows)]
@@ -337,7 +337,7 @@ impl Engine {
         if let Some(s) = self.sink() {
             // Пустой `Sink` — сразу после кроссфейда: флаг оборвал бы затухающий трек.
             if !s.empty() {
-                self.cut.store(true, Ordering::SeqCst);
+                self.feed.cut.store(true, Ordering::SeqCst);
             }
             s.clear();
         }
@@ -356,9 +356,11 @@ impl Engine {
 
     pub(super) fn do_seek(&mut self, sec: f32) {
         // Звук у края докачанного: колбэк ждёт байтов, и `try_seek` ждал бы их вместе с ним.
-        // Источник открываем заново, это место уже скачано.
-        if let Some(s) = self.sink().filter(|_| !self.seek_ready(self.pos() + 1.0)) {
-            self.cut.store(true, Ordering::SeqCst);
+        // Источник открываем заново, это место уже скачано. Близость края прикидываем заранее: ожидание
+        // могло вот-вот начаться, а при переменном битрейте прикидка ошибается, и важен сам флаг.
+        let starving = self.feed.starving.load(Ordering::SeqCst) || !self.seek_ready(self.pos() + 1.0);
+        if let Some(s) = self.sink().filter(|_| starving) {
+            self.feed.cut.store(true, Ordering::SeqCst);
             s.clear();
             // Второй clear — обнулить счётчик очистки в rodio: иначе он съел бы новый источник.
             self.track_sink();

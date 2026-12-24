@@ -19,7 +19,9 @@ impl Engine {
         // волны должна начать играть, даже если придёт не с первой попытки.
         if std::mem::take(&mut self.load_failed) {
             self.q.current = None;
-            self.sh().track = None;
+            let mut s = self.sh();
+            s.track = None;
+            s.loading = true;
         }
         self.set_source(src);
         self.feedback("radioStarted", None, None);

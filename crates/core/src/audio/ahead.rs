@@ -25,6 +25,16 @@ struct Shared {
     closed: AtomicBool,
 }
 
+/// Связь движка с источником, пока тот ждёт докачки: в это время звуковой колбэк стоит, и команды
+/// `Sink` с ответом (`clear`, `try_seek`) ждали бы вместе с ним.
+#[derive(Default)]
+pub struct Feed {
+    /// Движок: бросить ожидание, источник больше не нужен.
+    pub cut: AtomicBool,
+    /// Источник: порций нет, колбэк ждёт декодер.
+    pub starving: AtomicBool,
+}
+
 pub struct Ahead<S> {
     resampler: Arc<Mutex<Resampler<S>>>,
     shared: Arc<Shared>,
@@ -36,7 +46,7 @@ pub struct Ahead<S> {
     channels: u16,
     rate: u32,
     total: Option<Duration>,
-    cut: Arc<AtomicBool>,
+    feed: Arc<Feed>,
 }
 
 impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
@@ -72,13 +82,13 @@ impl<S: Source<Item = f32> + Send + 'static> Ahead<S> {
             .expect("decode thread")
             .thread()
             .clone();
-        Ahead { resampler, shared, rx, worker, chunk: Vec::new(), at: 0, ended: false, channels, rate: output_rate, total, cut: Arc::default() }
+        Ahead { resampler, shared, rx, worker, chunk: Vec::new(), at: 0, ended: false, channels, rate: output_rate, total, feed: Arc::default() }
     }
 
-    /// Поднятый флаг заканчивает источник, если декодер ждёт докачки: иначе колбэк стоит вместе
+    /// Поднятый `cut` заканчивает источник, если декодер ждёт докачки: иначе колбэк стоит вместе
     /// с ним, а с колбэком — `Sink::clear` и закрытие выхода.
-    pub fn cut_by(mut self, cut: Arc<AtomicBool>) -> Self {
-        self.cut = cut;
+    pub fn fed_by(mut self, feed: Arc<Feed>) -> Self {
+        self.feed = feed;
         self
     }
 }
@@ -104,8 +114,14 @@ impl<S> Iterator for Ahead<S> {
             let (gen, chunk) = match self.rx.try_recv() {
                 Ok(x) => x,
                 Err(_) => match self.rx.recv_timeout(CUT_CHECK) {
-                    Ok(x) => x,
-                    Err(RecvTimeoutError::Timeout) if !self.cut.load(Ordering::SeqCst) => continue,
+                    Ok(x) => {
+                        self.feed.starving.store(false, Ordering::SeqCst);
+                        x
+                    }
+                    Err(RecvTimeoutError::Timeout) if !self.feed.cut.load(Ordering::SeqCst) => {
+                        self.feed.starving.store(true, Ordering::SeqCst);
+                        continue;
+                    }
                     Err(_) => {
                         self.ended = true;
                         return None;
@@ -555,11 +571,50 @@ mod tests {
     }
 
     #[test]
+    fn starving_ends_with_the_next_chunk() {
+        struct Late(mpsc::Receiver<f32>);
+        impl Iterator for Late {
+            type Item = f32;
+            fn next(&mut self) -> Option<f32> {
+                self.0.recv().ok()
+            }
+        }
+        impl Source for Late {
+            fn current_frame_len(&self) -> Option<usize> {
+                None
+            }
+            fn channels(&self) -> u16 {
+                1
+            }
+            fn sample_rate(&self) -> u32 {
+                48_000
+            }
+            fn total_duration(&self) -> Option<Duration> {
+                None
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        let feed = Arc::new(Feed::default());
+        let seen = feed.clone();
+        thread::spawn(move || {
+            while !seen.starving.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            for _ in 0..64 {
+                let _ = tx.send(0.5);
+            }
+        });
+        let mut src = Ahead::new(Late(rx), 48_000).fed_by(feed.clone());
+        assert_eq!(src.next(), Some(0.5));
+        assert!(!feed.starving.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn a_cut_source_lets_the_sink_clear_while_the_decoder_waits() {
         let (hold, wait) = mpsc::channel();
-        let cut = Arc::new(AtomicBool::new(false));
+        let feed = Arc::new(Feed::default());
         let (sink, mut queue) = rodio::Sink::new_idle();
-        sink.append(Ahead::new(Stuck(wait), 48_000).cut_by(cut.clone()));
+        sink.append(Ahead::new(Stuck(wait), 48_000).fed_by(feed.clone()));
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         // Звуковой колбэк: без него `clear` не выполнится.
@@ -570,8 +625,11 @@ mod tests {
         });
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            thread::sleep(Duration::from_millis(50));
-            cut.store(true, Ordering::SeqCst);
+            // Голод виден движку: по нему перемотка решает открыть источник заново.
+            while !feed.starving.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            feed.cut.store(true, Ordering::SeqCst);
             sink.clear();
             tx.send(sink).unwrap();
         });

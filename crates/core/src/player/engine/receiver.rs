@@ -530,7 +530,8 @@ impl Engine {
             self.receiver_start(st, at, true);
         }
         let position_ms = st.position_ms(at.elapsed());
-        if st.paused != self.standing() {
+        // Пауза с телефона нужна и после неудачной загрузки: иначе следующее «Назад» заиграет само.
+        if st.paused != self.standing() || (st.paused && !self.paused) {
             if st.paused {
                 if let Some(rx) = self.receiver.as_mut() {
                     rx.timing = None;
