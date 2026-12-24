@@ -162,23 +162,33 @@ fn changing_quality_discards_ready_and_inflight_prefetch() {
 fn login_retries_after_network_error() {
     let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     e.api = Some(Api::new(""));
-    e.handle(Msg::Account(Err("сеть: operation timed out".into())));
+    e.handle(Msg::Account(0, Err("сеть: operation timed out".into())));
     assert!(matches!(e.sh().status, Status::Failed(_)));
     assert!(e.api.is_some());
     let (at, n) = e.account_retry.expect("повтор назначен");
     assert_eq!(n, 1);
     assert!(at > Instant::now() + Duration::from_millis(1500));
-    e.handle(Msg::Account(Err("сеть: connection refused".into())));
+    e.handle(Msg::Account(0, Err("сеть: connection refused".into())));
     assert_eq!(e.sh().status, Status::Connecting);
     assert_eq!(e.account_retry.map(|(_, n)| n), Some(2));
-    e.handle(Msg::Account(Err("HTTP 502 Bad Gateway: <html>".into())));
+    e.handle(Msg::Account(0, Err("HTTP 502 Bad Gateway: <html>".into())));
     assert!(e.api.is_some());
     assert_eq!(e.account_retry.map(|(_, n)| n), Some(3));
-    e.handle(Msg::Account(Err("нет доступа (HTTP 401) — токен не подошёл или истёк.".into())));
+    e.handle(Msg::Account(0, Err("нет доступа (HTTP 401) — токен не подошёл или истёк.".into())));
     assert!(e.account_retry.is_none() && e.api.is_none());
     assert_eq!(account_retry_delay(1), Duration::from_secs(2));
     assert_eq!(account_retry_delay(5), Duration::from_secs(30));
     assert_eq!(account_retry_delay(9), Duration::from_secs(60));
+}
+
+#[test]
+fn account_answer_that_arrives_after_logout_is_dropped() {
+    let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    e.cmd(Cmd::Logout);
+    let acc = crate::api::Account { uid: "old".into(), login: "old".into(), has_plus: false };
+    e.handle(Msg::Account(0, Ok(acc)));
+    assert_eq!(e.sh().status, Status::LoggedOut);
+    assert!(e.uid.is_empty());
 }
 
 #[test]

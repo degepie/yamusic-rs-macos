@@ -252,7 +252,8 @@ impl Reaction {
 enum Msg {
     Cmd(Cmd),
     Seek { seconds: f32, track_generation: u64, request: u64 },
-    Account(Res<Account>),
+    /// Номер входа, при котором запрошен, и ответ.
+    Account(u64, Res<Account>),
     Likes(String, Res<Vec<String>>),
     Dislikes(String, Res<Vec<String>>),
     ReactionFinished { uid: String, id: String, seq: u64, kind: Reaction, remove: bool, result: Res<()> },

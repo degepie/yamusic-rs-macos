@@ -105,6 +105,8 @@ pub(super) struct Engine {
     ynison_due: Option<Instant>,
     ynison_at: Instant,
     account_retry: Option<(Instant, u32)>,
+    /// Растёт при каждом входе и выходе: ответ об аккаунте с прежним номером не принимается.
+    login: u64,
     gen: u64,
     loaded: bool,
     paused: bool,
@@ -202,6 +204,7 @@ impl Engine {
             ynison_due: None,
             ynison_at: Instant::now(),
             account_retry: None,
+            login: 0,
             gen: 0,
             loaded: false,
             paused: true,
@@ -407,9 +410,9 @@ impl Engine {
             if Instant::now() >= at {
                 self.account_retry = Some((Instant::now() + Duration::from_secs(3600), n));
                 self.sh().status = Status::Connecting;
-                let tx = self.tx.clone();
+                let (tx, login) = (self.tx.clone(), self.login);
                 thread::spawn(move || {
-                    let _ = tx.send(Msg::Account(api.account()));
+                    let _ = tx.send(Msg::Account(login, api.account()));
                 });
             }
         }
@@ -494,7 +497,8 @@ impl Engine {
                 }
                 self.handled_seek = request;
             }
-            Msg::Account(res) => match res {
+            Msg::Account(login, _) if login != self.login => {}
+            Msg::Account(_, res) => match res {
                 Ok(acc) => {
                     self.startup("вход");
                     self.account_retry = None;
@@ -653,6 +657,7 @@ impl Engine {
     pub(super) fn cmd(&mut self, c: Cmd) {
         match c {
             Cmd::Login(token) => {
+                self.login += 1;
                 self.account_retry = None;
                 self.pending = None;
                 // Новый токен — новое соединение, и прежний отказ уже не в счёт.
@@ -672,12 +677,13 @@ impl Engine {
                     s.status = Status::Connecting;
                     s.error = None;
                 }
-                let tx = self.tx.clone();
+                let (tx, login) = (self.tx.clone(), self.login);
                 thread::spawn(move || {
-                    let _ = tx.send(Msg::Account(api.account()));
+                    let _ = tx.send(Msg::Account(login, api.account()));
                 });
             }
             Cmd::Logout => {
+                self.login += 1;
                 self.pending = None;
                 self.devices_cmd(false);
                 self.account_retry = None;
